@@ -1,0 +1,107 @@
+// Copyright Epic Games, Inc. All Rights Reserved.
+
+#pragma once
+
+#include "CoreMinimal.h"
+#include "GameFramework/PlayerController.h"
+#include "WeirdPackagePlayerController.generated.h"
+
+class UDeliveryHUDViewModel;
+class UDeliveryJournalWidget;
+class UDeliveryRoundEndConfirmationWidget;
+class UUserWidget;
+class ADeliveryRoundEndZone;
+class AWeirdPackageGameState;
+
+/** Owns local HUD presentation data. Gameplay state remains in GameState and Character. */
+UCLASS()
+class WEIRDPACKAGE_API AWeirdPackagePlayerController : public APlayerController
+{
+	GENERATED_BODY()
+
+public:
+	UFUNCTION(BlueprintPure, Category = "UI")
+	UDeliveryHUDViewModel* GetDeliveryHUDViewModel() const { return DeliveryHUDViewModel; }
+
+	/** Opens or closes the local order journal. Bind this to an input action from BP_WeirdPackagePlayerController. */
+	UFUNCTION(BlueprintCallable, Category = "UI")
+	void ToggleDeliveryJournal();
+
+	/** Opens the local confirmation panel after this controller's pawn enters a round-end zone. */
+	UFUNCTION(Client, Reliable)
+	void ClientShowRoundEndConfirmation(ADeliveryRoundEndZone* EndZone);
+
+	/** Closes this zone's local modal if the pawn leaves before confirming. */
+	UFUNCTION(Client, Reliable)
+	void ClientHideRoundEndConfirmation(ADeliveryRoundEndZone* EndZone);
+
+	/** Called by the confirmation widget's buttons. */
+	UFUNCTION(BlueprintCallable, Category = "UI")
+	void ConfirmRoundEnd();
+
+	UFUNCTION(BlueprintCallable, Category = "UI")
+	void CancelRoundEndConfirmation();
+
+	/** Called by the round-result button to submit this player's one-way warehouse-return vote. */
+	UFUNCTION(BlueprintCallable, Category = "Delivery|Round")
+	void RequestReturnToWarehouse();
+
+protected:
+	virtual void BeginPlay() override;
+	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
+
+	void TryInitializeHUDViewModel();
+	void CreateDeliveryHUDWidget();
+	void CreateDeliveryJournalWidget();
+	void CreateRoundEndConfirmationWidget();
+
+	UFUNCTION(Server, Reliable)
+	void ServerConfirmRoundEnd(ADeliveryRoundEndZone* EndZone);
+
+	UFUNCTION(Server, Reliable)
+	void ServerRequestReturnToWarehouse();
+
+	UFUNCTION()
+	void HandleDeliveryRoundResolved();
+
+	void StopLocalPawnMovement();
+
+	UPROPERTY(Transient, BlueprintReadOnly, Category = "UI")
+	TObjectPtr<UDeliveryHUDViewModel> DeliveryHUDViewModel;
+
+	/** Widget Blueprint class configured by the project's PlayerController Blueprint. */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "UI")
+	TSubclassOf<UUserWidget> DeliveryHUDWidgetClass;
+
+	UPROPERTY(Transient, BlueprintReadOnly, Category = "UI")
+	TObjectPtr<UUserWidget> DeliveryHUDWidget;
+
+	/** Widget Blueprint class configured by the project's PlayerController Blueprint. */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "UI")
+	TSubclassOf<UDeliveryJournalWidget> DeliveryJournalWidgetClass;
+
+	UPROPERTY(Transient, BlueprintReadOnly, Category = "UI")
+	TObjectPtr<UDeliveryJournalWidget> DeliveryJournalWidget;
+
+	/** Widget Blueprint class configured by the project's PlayerController Blueprint. */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "UI")
+	TSubclassOf<UDeliveryRoundEndConfirmationWidget> RoundEndConfirmationWidgetClass;
+
+	UPROPERTY(Transient, BlueprintReadOnly, Category = "UI")
+	TObjectPtr<UDeliveryRoundEndConfirmationWidget> RoundEndConfirmationWidget;
+
+	/** The zone whose request is awaiting this local player's confirmation. */
+	UPROPERTY(Transient)
+	TObjectPtr<ADeliveryRoundEndZone> PendingRoundEndZone;
+
+	/** Prevents repeated confirmation requests from stacking the controller's move-input lock. */
+	bool bRoundEndConfirmationInputLocked = false;
+
+	/** Keeps the player stopped while the shared result panel is active. */
+	bool bRoundResultInputLocked = false;
+
+	UPROPERTY(Transient)
+	TObjectPtr<AWeirdPackageGameState> ObservedDeliveryGameState;
+
+	FTimerHandle HUDInitializationTimerHandle;
+};

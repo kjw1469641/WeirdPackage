@@ -1,0 +1,24 @@
+# Unreal: 다시 생성되는 폴더
+Binaries/
+Build/
+DerivedDataCache/
+Intermediate/
+Saved/
+Plugins/*/Binaries/
+Plugins/*/Intermediate/
+
+# IDE
+.vs/
+.idea/
+*.sln
+*.suo
+*.user
+*.VC.db
+*.VC.opendb
+*.opensdf
+*.sdf
+*.DotSettings.user
+
+# 기타
+*.tmp
+*.log
