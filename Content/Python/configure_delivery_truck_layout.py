@@ -10,7 +10,9 @@ LOCATIONS = {
     "PassengerSeat2": (-95.0, -48.0, 100.0),
     "PassengerSeat3": (-95.0, 48.0, 100.0),
     "EntryPoint": (100.0, -155.0, 80.0),
-    "ExitPoint": (100.0, -155.0, 80.0),
+    "ExitPoint": (100.0, -155.0, 110.0),
+    "PassengerExitPoint": (100.0, 155.0, 110.0),
+    "CargoExitPoint": (-400.0, 0.0, 110.0),
     "CargoRoot": (-95.0, 0.0, 75.0),
     "CameraBoom": (-20.0, 0.0, 230.0),
 }
