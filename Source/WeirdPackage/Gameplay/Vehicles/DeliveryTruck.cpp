@@ -43,6 +43,9 @@ ADeliveryTruck::ADeliveryTruck(const FObjectInitializer& ObjectInitializer)
 		VehicleMovement->WheelSetups[2].BoneName = TEXT("PhysWheel_BL");
 		VehicleMovement->WheelSetups[3].WheelClass = UDeliveryTruckRearWheel::StaticClass();
 		VehicleMovement->WheelSetups[3].BoneName = TEXT("PhysWheel_BR");
+
+		// Only the rear wheels are engine-driven (see UDeliveryTruckRearWheel).
+		VehicleMovement->DifferentialSetup.DifferentialType = EVehicleDifferential::RearWheelDrive;
 	}
 
 	CargoRoot = CreateDefaultSubobject<USceneComponent>(TEXT("CargoRoot"));
@@ -84,7 +87,15 @@ ADeliveryTruck::ADeliveryTruck(const FObjectInitializer& ObjectInitializer)
 
 	ExitPoint = CreateDefaultSubobject<USceneComponent>(TEXT("ExitPoint"));
 	ExitPoint->SetupAttachment(GetMesh());
-	ExitPoint->SetRelativeLocation(FVector(100.0f, -155.0f, 80.0f));
+	ExitPoint->SetRelativeLocation(FVector(100.0f, -155.0f, 110.0f));
+
+	PassengerExitPoint = CreateDefaultSubobject<USceneComponent>(TEXT("PassengerExitPoint"));
+	PassengerExitPoint->SetupAttachment(GetMesh());
+	PassengerExitPoint->SetRelativeLocation(FVector(100.0f, 155.0f, 110.0f));
+
+	CargoExitPoint = CreateDefaultSubobject<USceneComponent>(TEXT("CargoExitPoint"));
+	CargoExitPoint->SetupAttachment(GetMesh());
+	CargoExitPoint->SetRelativeLocation(FVector(-400.0f, 0.0f, 110.0f));
 
 	PassengerCharacters.SetNum(3);
 
@@ -100,7 +111,7 @@ ADeliveryTruck::ADeliveryTruck(const FObjectInitializer& ObjectInitializer)
 		LookAction = LookActionFinder.Object;
 	}
 
-	static ConstructorHelpers::FObjectFinder<UInputAction> HandbrakeActionFinder(TEXT("/Game/EnhancedInput/IA_Sprint.IA_Sprint"));
+	static ConstructorHelpers::FObjectFinder<UInputAction> HandbrakeActionFinder(TEXT("/Game/EnhancedInput/IA_Jump.IA_Jump"));
 	if (HandbrakeActionFinder.Succeeded())
 	{
 		HandbrakeAction = HandbrakeActionFinder.Object;
@@ -111,6 +122,12 @@ ADeliveryTruck::ADeliveryTruck(const FObjectInitializer& ObjectInitializer)
 	{
 		ExitAction = ExitActionFinder.Object;
 	}
+}
+
+void ADeliveryTruck::BeginPlay()
+{
+	Super::BeginPlay();
+	ApplyCoastingBrake();
 }
 
 void ADeliveryTruck::SetupPlayerInputComponent(UInputComponent* PlayerInputComponent)
@@ -146,6 +163,12 @@ void ADeliveryTruck::SetupPlayerInputComponent(UInputComponent* PlayerInputCompo
 void ADeliveryTruck::PossessedBy(AController* NewController)
 {
 	Super::PossessedBy(NewController);
+	GetWorldTimerManager().ClearTimer(ParkCheckTimerHandle);
+	if (UChaosVehicleMovementComponent* VehicleMovement = GetVehicleMovementComponent())
+	{
+		VehicleMovement->SetRequiresControllerForInputs(true);
+		VehicleMovement->SetParked(false);
+	}
 	ClearDrivingInput();
 }
 
@@ -293,7 +316,7 @@ bool ADeliveryTruck::ExitVehicle()
 	}
 
 	FVector ExitLocation;
-	if (!FindExitLocation(DriverCharacter, ExitLocation))
+	if (!FindExitLocation(DriverCharacter, ExitPoint, ExitLocation))
 	{
 		return false;
 	}
@@ -324,7 +347,7 @@ bool ADeliveryTruck::ExitPassenger(AWeirdPackageCharacter* PassengerCharacter)
 	}
 
 	FVector ExitLocation;
-	if (!FindExitLocation(PassengerCharacter, ExitLocation))
+	if (!FindExitLocation(PassengerCharacter, GetPassengerExitPoint(PassengerIndex), ExitLocation))
 	{
 		return false;
 	}
@@ -335,6 +358,48 @@ bool ADeliveryTruck::ExitPassenger(AWeirdPackageCharacter* PassengerCharacter)
 	ApplyUnsafeExit(PassengerCharacter, PassengerController, ExitLocation);
 	ForceNetUpdate();
 	return true;
+}
+
+AWeirdPackageCharacter* ADeliveryTruck::ReleaseOccupantForLeavingController(AController* LeavingController)
+{
+	if (!HasAuthority() || !LeavingController)
+	{
+		return nullptr;
+	}
+
+	AWeirdPackageCharacter* ReleasedCharacter = nullptr;
+
+	if (GetController() == LeavingController && IsValid(DriverCharacter))
+	{
+		ReleasedCharacter = DriverCharacter;
+		DriverCharacter = nullptr;
+		ClearDrivingInput();
+
+		// Hand the truck back before the engine destroys the leaving controller's pawn.
+		// UnPossessed() applies the unoccupied brake.
+		LeavingController->UnPossess();
+	}
+	else
+	{
+		for (int32 Index = 0; Index < PassengerCharacters.Num(); ++Index)
+		{
+			AWeirdPackageCharacter* Passenger = PassengerCharacters[Index].Get();
+			if (IsValid(Passenger) && Passenger->GetController() == LeavingController)
+			{
+				ReleasedCharacter = Passenger;
+				PassengerCharacters[Index] = nullptr;
+				break;
+			}
+		}
+	}
+
+	if (ReleasedCharacter)
+	{
+		ReleasedCharacter->DetachFromActor(FDetachmentTransformRules::KeepWorldTransform);
+		ForceNetUpdate();
+	}
+
+	return ReleasedCharacter;
 }
 
 void ADeliveryTruck::RestoreCharacterAtExit(AWeirdPackageCharacter* ExitingCharacter, const FVector& ExitLocation)
@@ -384,9 +449,9 @@ void ADeliveryTruck::ApplyUnsafeExit(AWeirdPackageCharacter* ExitingCharacter, A
 	}
 }
 
-bool ADeliveryTruck::FindExitLocation(const AWeirdPackageCharacter* ExitingCharacter, FVector& OutExitLocation) const
+bool ADeliveryTruck::FindExitLocation(const AWeirdPackageCharacter* ExitingCharacter, const USceneComponent* PreferredExitPoint, FVector& OutExitLocation) const
 {
-	if (!ExitPoint || !IsValid(ExitingCharacter) || !GetWorld())
+	if (!IsValid(ExitingCharacter) || !GetWorld())
 	{
 		return false;
 	}
@@ -404,25 +469,30 @@ bool ADeliveryTruck::FindExitLocation(const AWeirdPackageCharacter* ExitingChara
 		Capsule->GetScaledCapsuleRadius(),
 		Capsule->GetScaledCapsuleHalfHeight());
 
-	const FVector PrimaryLocation = ExitPoint->GetComponentLocation();
-	if (!GetWorld()->OverlapBlockingTestByChannel(PrimaryLocation, FQuat::Identity, ECC_Pawn, CharacterShape, QueryParams))
+	// Preferred door first; the other exits are fallbacks when that side is blocked.
+	const USceneComponent* Candidates[] = { PreferredExitPoint, ExitPoint, PassengerExitPoint, CargoExitPoint };
+	for (const USceneComponent* Candidate : Candidates)
 	{
-		OutExitLocation = PrimaryLocation;
-		return true;
-	}
+		if (!Candidate)
+		{
+			continue;
+		}
 
-	const FVector RelativeExitOffset = PrimaryLocation - GetActorLocation();
-	const float SideDistance = FMath::Max(FMath::Abs(FVector::DotProduct(RelativeExitOffset, GetActorRightVector())), 200.0f);
-	const FVector OppositeLocation = GetActorLocation()
-		+ (GetActorRightVector() * SideDistance)
-		+ (FVector::UpVector * Capsule->GetScaledCapsuleHalfHeight());
-	if (!GetWorld()->OverlapBlockingTestByChannel(OppositeLocation, FQuat::Identity, ECC_Pawn, CharacterShape, QueryParams))
-	{
-		OutExitLocation = OppositeLocation;
-		return true;
+		const FVector CandidateLocation = Candidate->GetComponentLocation();
+		if (!GetWorld()->OverlapBlockingTestByChannel(CandidateLocation, FQuat::Identity, ECC_Pawn, CharacterShape, QueryParams))
+		{
+			OutExitLocation = CandidateLocation;
+			return true;
+		}
 	}
 
 	return false;
+}
+
+USceneComponent* ADeliveryTruck::GetPassengerExitPoint(int32 PassengerIndex) const
+{
+	// PassengerSeat1 is the front passenger seat; the remaining seats sit in the cargo area.
+	return PassengerIndex == 0 ? PassengerExitPoint.Get() : CargoExitPoint.Get();
 }
 
 int32 ADeliveryTruck::FindPassengerIndex(const AWeirdPackageCharacter* Character) const
@@ -513,14 +583,22 @@ void ADeliveryTruck::Drive(const FInputActionValue& Value)
 	if (UChaosVehicleMovementComponent* VehicleMovement = GetVehicleMovementComponent())
 	{
 		VehicleMovement->SetSteeringInput(FMath::Clamp(DriveInput.X, -1.0f, 1.0f));
-		VehicleMovement->SetThrottleInput(FMath::Clamp(DriveInput.Y, 0.0f, 1.0f));
-		VehicleMovement->SetBrakeInput(FMath::Clamp(-DriveInput.Y, 0.0f, 1.0f));
+		const float ThrottleInput = FMath::Clamp(DriveInput.Y, 0.0f, 1.0f);
+		const float ReverseBrakeInput = FMath::Clamp(-DriveInput.Y, 0.0f, 1.0f);
+		VehicleMovement->SetThrottleInput(ThrottleInput);
+		// Released input leaves brake at zero so the movement component applies IdleBrakeInput.
+		VehicleMovement->SetBrakeInput(ReverseBrakeInput);
 	}
 }
 
 void ADeliveryTruck::StopDriving(const FInputActionValue& Value)
 {
-	ClearDrivingInput();
+	if (UChaosVehicleMovementComponent* VehicleMovement = GetVehicleMovementComponent())
+	{
+		VehicleMovement->SetThrottleInput(0.0f);
+		VehicleMovement->SetSteeringInput(0.0f);
+		VehicleMovement->SetBrakeInput(0.0f);
+	}
 }
 
 void ADeliveryTruck::Look(const FInputActionValue& Value)
@@ -548,12 +626,49 @@ void ADeliveryTruck::StopHandbrake(const FInputActionValue& Value)
 
 void ADeliveryTruck::ApplyUnoccupiedBrake()
 {
-	if (UChaosVehicleMovementComponent* VehicleMovement = GetVehicleMovementComponent())
+	ClearDrivingInput();
+
+	UChaosVehicleMovementComponent* VehicleMovement = GetVehicleMovementComponent();
+	if (!HasAuthority() || !VehicleMovement)
 	{
-		VehicleMovement->SetThrottleInput(0.0f);
-		VehicleMovement->SetSteeringInput(0.0f);
-		VehicleMovement->SetBrakeInput(FMath::Clamp(UnoccupiedBrakeInput, 0.0f, 1.0f));
-		VehicleMovement->SetHandbrakeInput(false);
+		return;
+	}
+
+	// Without a controller Chaos skips input processing entirely, so IdleBrakeInput would never apply.
+	// Only the server runs inputs here; clients keep requiring a controller so they do not send input RPCs.
+	VehicleMovement->SetRequiresControllerForInputs(false);
+	GetWorldTimerManager().SetTimer(ParkCheckTimerHandle, this, &ADeliveryTruck::TryParkUnoccupied, ParkCheckInterval, true);
+}
+
+void ADeliveryTruck::TryParkUnoccupied()
+{
+	UChaosVehicleMovementComponent* VehicleMovement = GetVehicleMovementComponent();
+	if (!VehicleMovement || GetController())
+	{
+		GetWorldTimerManager().ClearTimer(ParkCheckTimerHandle);
+		return;
+	}
+
+	if (FMath::Abs(VehicleMovement->GetForwardSpeed()) <= ParkSpeedThreshold)
+	{
+		VehicleMovement->SetParked(true);
+		GetWorldTimerManager().ClearTimer(ParkCheckTimerHandle);
+	}
+}
+
+void ADeliveryTruck::ApplyCoastingBrake()
+{
+	UChaosVehicleMovementComponent* VehicleMovement = GetVehicleMovementComponent();
+	if (!VehicleMovement)
+	{
+		return;
+	}
+
+	// IdleBrakeInput is protected with no setter, so write it through reflection.
+	static FFloatProperty* IdleBrakeProperty = FindFProperty<FFloatProperty>(UChaosVehicleMovementComponent::StaticClass(), TEXT("IdleBrakeInput"));
+	if (IdleBrakeProperty)
+	{
+		IdleBrakeProperty->SetPropertyValue_InContainer(VehicleMovement, FMath::Clamp(CoastingBrakeInput, 0.0f, 1.0f));
 	}
 }
 

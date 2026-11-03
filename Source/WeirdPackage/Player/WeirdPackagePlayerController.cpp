@@ -14,6 +14,7 @@
 #include "WeirdPackage/UI/DeliveryRoundEndConfirmationWidget.h"
 #include "WeirdPackage/UI/ViewModels/DeliveryHUDViewModel.h"
 #include "WeirdPackage/Gameplay/DeliveryRoundEndZone.h"
+#include "WeirdPackage/Gameplay/Vehicles/DeliveryTruck.h"
 
 void AWeirdPackagePlayerController::BeginPlay()
 {
@@ -23,6 +24,35 @@ void AWeirdPackagePlayerController::BeginPlay()
 	{
 		GetWorldTimerManager().SetTimer(HUDInitializationTimerHandle, this, &AWeirdPackagePlayerController::TryInitializeHUDViewModel, 0.1f, true);
 	}
+}
+
+void AWeirdPackagePlayerController::PawnLeavingGame()
+{
+	if (HasAuthority())
+	{
+		APawn* LeavingPawn = GetPawn();
+		ADeliveryTruck* Truck = Cast<ADeliveryTruck>(LeavingPawn);
+		if (!Truck && LeavingPawn)
+		{
+			// Passengers keep possessing their own character, which is attached to the truck.
+			Truck = Cast<ADeliveryTruck>(LeavingPawn->GetAttachParentActor());
+		}
+
+		if (Truck)
+		{
+			AWeirdPackageCharacter* ReleasedCharacter = Truck->ReleaseOccupantForLeavingController(this);
+
+			// A driver's character is no longer possessed after the release, so the base
+			// implementation would not clean it up. Remove it the same way a walking player's
+			// pawn is removed on disconnect.
+			if (IsValid(ReleasedCharacter) && ReleasedCharacter != GetPawn())
+			{
+				ReleasedCharacter->Destroy();
+			}
+		}
+	}
+
+	Super::PawnLeavingGame();
 }
 
 void AWeirdPackagePlayerController::EndPlay(const EEndPlayReason::Type EndPlayReason)

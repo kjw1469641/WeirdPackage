@@ -50,6 +50,9 @@ protected:
 	virtual void BeginPlay() override;
 	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
 
+	/** Frees a truck seat first so a disconnecting driver does not destroy the truck. */
+	virtual void PawnLeavingGame() override;
+
 	void TryInitializeHUDViewModel();
 	void CreateDeliveryHUDWidget();
 	void CreateDeliveryJournalWidget();

@@ -53,9 +53,17 @@ public:
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Delivery Truck|Passengers")
 	TObjectPtr<USceneComponent> PassengerSeat3;
 
-	/** Preferred location for restoring the character when leaving the truck. */
+	/** Driver-side capsule centre used when the driver leaves the truck. */
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Delivery Truck|Driver")
 	TObjectPtr<USceneComponent> ExitPoint;
+
+	/** Capsule centre beside the front passenger door (PassengerSeat1). */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Delivery Truck|Passengers")
+	TObjectPtr<USceneComponent> PassengerExitPoint;
+
+	/** Capsule centre behind the truck, used by the cargo-area seats (PassengerSeat2, PassengerSeat3). */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Delivery Truck|Passengers")
+	TObjectPtr<USceneComponent> CargoExitPoint;
 
 	/** Character currently driving this truck. One truck accepts only one driver. */
 	UPROPERTY(ReplicatedUsing = OnRep_DriverCharacter, VisibleAnywhere, BlueprintReadOnly, Category = "Delivery Truck|Driver")
@@ -69,7 +77,14 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "Delivery Truck|Input")
 	void ClearDrivingInput();
 
+	/**
+	 * Server-only. Frees the seat owned by a disconnecting controller so the truck itself
+	 * is not destroyed with the leaving player's possessed pawn. Returns the released character.
+	 */
+	AWeirdPackageCharacter* ReleaseOccupantForLeavingController(AController* LeavingController);
+
 protected:
+	virtual void BeginPlay() override;
 	virtual void SetupPlayerInputComponent(UInputComponent* PlayerInputComponent) override;
 	virtual void PossessedBy(AController* NewController) override;
 	virtual void PawnClientRestart() override;
@@ -91,7 +106,9 @@ protected:
 	void EnterPassenger(AWeirdPackageCharacter* InteractingCharacter);
 	bool ExitVehicle();
 	bool ExitPassenger(AWeirdPackageCharacter* PassengerCharacter);
-	bool FindExitLocation(const AWeirdPackageCharacter* ExitingCharacter, FVector& OutExitLocation) const;
+	/** Tries the preferred exit point first, then the other exit points. */
+	bool FindExitLocation(const AWeirdPackageCharacter* ExitingCharacter, const USceneComponent* PreferredExitPoint, FVector& OutExitLocation) const;
+	USceneComponent* GetPassengerExitPoint(int32 PassengerIndex) const;
 	void RestoreCharacterAtExit(AWeirdPackageCharacter* ExitingCharacter, const FVector& ExitLocation);
 	void ApplyUnsafeExit(AWeirdPackageCharacter* ExitingCharacter, AController* ExitingController, const FVector& ExitLocation);
 	void SetOccupantPresentation(AWeirdPackageCharacter* Character, bool bRiding) const;
@@ -118,7 +135,7 @@ protected:
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Delivery Truck|Input")
 	TObjectPtr<UInputAction> LookAction;
 
-	/** Uses the current sprint action as the temporary handbrake binding. */
+	/** Uses the normal jump/space action as the vehicle handbrake. */
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Delivery Truck|Input")
 	TObjectPtr<UInputAction> HandbrakeAction;
 
@@ -154,7 +171,24 @@ protected:
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Delivery Truck|Driver", meta = (ClampMin = "0.0"))
 	float UnsafeExitUpwardVelocity = 180.0f;
 
-	/** Service-brake input held while nobody possesses the truck. */
+	/**
+	 * Light brake while neither throttle nor reverse is held, also used after the driver leaves.
+	 * Written to the movement component's IdleBrakeInput. Calling SetBrakeInput for this would not work:
+	 * with ReverseAsBrake any brake input above zero becomes a full brake while moving forward.
+	 */
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Delivery Truck|Driver", meta = (ClampMin = "0.0", ClampMax = "1.0"))
-	float UnoccupiedBrakeInput = 0.65f;
+	float CoastingBrakeInput = 0.15f;
+
+	/** An unoccupied truck is parked once its forward speed drops below this value (cm/s). */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Delivery Truck|Driver", meta = (ClampMin = "0.0"))
+	float ParkSpeedThreshold = 30.0f;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Delivery Truck|Driver", meta = (ClampMin = "0.05"))
+	float ParkCheckInterval = 0.2f;
+
+private:
+	void ApplyCoastingBrake();
+	void TryParkUnoccupied();
+
+	FTimerHandle ParkCheckTimerHandle;
 };
