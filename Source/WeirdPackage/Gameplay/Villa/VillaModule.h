@@ -1,0 +1,310 @@
+// Copyright Epic Games, Inc. All Rights Reserved.
+
+#pragma once
+
+#include "CoreMinimal.h"
+#include "GameFramework/Actor.h"
+#include "VillaModule.generated.h"
+
+class UBoxComponent;
+class UInstancedStaticMeshComponent;
+class UPointLightComponent;
+class USceneComponent;
+class UStaticMeshComponent;
+class UMaterialInterface;
+
+UENUM(BlueprintType)
+enum class EVillaModuleKind : uint8
+{
+	Entrance,
+	Lobby,
+	Corridor,
+	Corner,
+	Junction,
+	Stair,
+	Anomaly,
+	EndCap
+};
+
+UENUM(BlueprintType)
+enum class EVillaStairStyle : uint8
+{
+	Ramp,
+	StraightSteps,
+	HalfTurn,
+	Grand
+};
+
+USTRUCT(BlueprintType)
+struct FVillaModuleConnector
+{
+	GENERATED_BODY()
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Villa Module|Connections")
+	FName ConnectorId;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Villa Module|Connections")
+	FVector RelativeLocation = FVector(600.0f, 0.0f, 0.0f);
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Villa Module|Connections")
+	FRotator RelativeRotation = FRotator::ZeroRotator;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Villa Module|Connections", meta = (ClampMin = "100.0"))
+	float OpeningWidth = 600.0f;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Villa Module|Connections", meta = (ClampMin = "100.0"))
+	float OpeningHeight = 400.0f;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Villa Module|Connections")
+	FName ConnectionType = TEXT("Interior");
+};
+
+/** One conservative occupancy region. Multiple regions approximate T/Y-shaped modules. */
+USTRUCT(BlueprintType)
+struct FVillaModuleOccupancyBox
+{
+	GENERATED_BODY()
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Villa Module|Placement")
+	FVector RelativeCenter = FVector(300.0f, 0.0f, 150.0f);
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Villa Module|Placement")
+	FVector Extent = FVector(300.0f, 200.0f, 150.0f);
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Villa Module|Placement")
+	FRotator RelativeRotation = FRotator::ZeroRotator;
+};
+
+/**
+ * One runtime-placeable piece of a generated villa interior.
+ *
+ * The native meshes are intentionally simple production blockout geometry.
+ * Blueprint children can replace or hide them while retaining the same entry,
+ * exit, bounds, and delivery-marker contract.
+ */
+UCLASS(Blueprintable)
+class WEIRDPACKAGE_API AVillaModule : public AActor
+{
+	GENERATED_BODY()
+
+public:
+	AVillaModule();
+	virtual void OnConstruction(const FTransform& Transform) override;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Villa Module")
+	TObjectPtr<USceneComponent> ModuleRoot;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Villa Module")
+	TObjectPtr<USceneComponent> EntryConnector;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Villa Module")
+	TObjectPtr<USceneComponent> ExitConnector;
+
+	/** Outputs available after entering this module. Empty uses the legacy single exit settings. */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Villa Module|Connections")
+	TArray<FVillaModuleConnector> ExitConnectors;
+
+	/** Optional detailed placement volumes. Empty uses ModuleLength/Width/Height. */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Villa Module|Placement")
+	TArray<FVillaModuleOccupancyBox> OccupancyBoxes;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Villa Module")
+	TObjectPtr<USceneComponent> DeliveryMarker;
+
+	/** Editor-only placement bounds. Collision is disabled. */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Villa Module")
+	TObjectPtr<UBoxComponent> ModuleBounds;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Villa Module|Blockout")
+	TObjectPtr<UStaticMeshComponent> FloorMesh;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Villa Module|Blockout")
+	TObjectPtr<UStaticMeshComponent> LeftWallMesh;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Villa Module|Blockout")
+	TObjectPtr<UStaticMeshComponent> RightWallMesh;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Villa Module|Blockout")
+	TObjectPtr<UStaticMeshComponent> CeilingMesh;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Villa Module|Blockout")
+	TObjectPtr<UStaticMeshComponent> EndWallMesh;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Villa Module|Blockout")
+	TObjectPtr<UStaticMeshComponent> LeftWallAfterMesh;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Villa Module|Blockout")
+	TObjectPtr<UStaticMeshComponent> RightWallAfterMesh;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Villa Module|Blockout")
+	TObjectPtr<UStaticMeshComponent> FrontWallSecondMesh;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Villa Module|Blockout")
+	TObjectPtr<UStaticMeshComponent> BackWallFirstMesh;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Villa Module|Blockout")
+	TObjectPtr<UStaticMeshComponent> BackWallSecondMesh;
+
+	/** Repeated blockout treads used by stepped stair variants. */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Villa Module|Blockout")
+	TObjectPtr<UInstancedStaticMeshComponent> StairStepsMesh;
+
+	/** Deterministic wall pieces owned by this module's fixed connector contract. */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Villa Module|Blockout")
+	TObjectPtr<UInstancedStaticMeshComponent> FixedShellMesh;
+
+	/** Divider between the two flights of a half-turn stair. */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Villa Module|Blockout")
+	TObjectPtr<UStaticMeshComponent> StairDividerMesh;
+
+	/** Invisible walkable ramps; visible stair treads do not provide collision. */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Villa Module|Blockout")
+	TObjectPtr<UStaticMeshComponent> StairRampCollisionA;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Villa Module|Blockout")
+	TObjectPtr<UStaticMeshComponent> StairRampCollisionB;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Villa Module|Blockout")
+	TObjectPtr<UStaticMeshComponent> StairLandingCollision;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Villa Module|Blockout")
+	TObjectPtr<UPointLightComponent> CeilingLight;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Villa Module")
+	EVillaModuleKind ModuleKind = EVillaModuleKind::Corridor;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Villa Module|Dimensions", meta = (ClampMin = "20.0"))
+	float ModuleLength = 600.0f;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Villa Module|Dimensions", meta = (ClampMin = "150.0"))
+	float ModuleWidth = 400.0f;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Villa Module|Dimensions", meta = (ClampMin = "200.0"))
+	float ModuleHeight = 300.0f;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Villa Module|Dimensions", meta = (ClampMin = "5.0"))
+	float SurfaceThickness = 20.0f;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Villa Module|Connections")
+	FVector EntryRelativeLocation = FVector::ZeroVector;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Villa Module|Connections")
+	FRotator EntryRelativeRotation = FRotator::ZeroRotator;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Villa Module|Connections", meta = (ClampMin = "100.0"))
+	float EntryOpeningWidth = 600.0f;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Villa Module|Connections", meta = (ClampMin = "100.0"))
+	float EntryOpeningHeight = 400.0f;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Villa Module|Connections")
+	FName EntryConnectionType = TEXT("Interior");
+
+	/** Height gained by this module. A positive value produces a walkable blockout ramp. */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Villa Module|Connections")
+	float VerticalRise = 0.0f;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Villa Module|Stairs")
+	EVillaStairStyle StairStyle = EVillaStairStyle::Ramp;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Villa Module|Stairs", meta = (ClampMin = "4", ClampMax = "32"))
+	int32 StairStepCount = 14;
+
+	/** Rotation applied to the next module after reaching this module's exit. */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Villa Module|Connections")
+	float ExitYawOffset = 0.0f;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Villa Module|Generation", meta = (ClampMin = "0.01"))
+	float SelectionWeight = 1.0f;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Villa Module|Generation", meta = (ClampMin = "0"))
+	int32 MinimumDepth = 0;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Villa Module|Generation", meta = (ClampMin = "0"))
+	int32 MaximumDepth = 100;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Villa Module|Generation")
+	bool bIsAnomalyModule = false;
+
+	/** Terminal pieces deliberately expose no further connectors. */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Villa Module|Generation")
+	bool bTerminalModule = false;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Villa Module|Blockout")
+	bool bHasLeftWall = true;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Villa Module|Blockout")
+	bool bHasRightWall = true;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Villa Module|Blockout")
+	bool bHasCeiling = true;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Villa Module|Blockout")
+	bool bClosesExit = false;
+
+	/** Builds a sealed room shell with openings cut only where its connectors meet a wall. */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Villa Module|Blockout")
+	bool bBuildConnectorShell = false;
+
+	/** Small floor extension beyond connectors that hides numerical seams, especially on ramps. */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Villa Module|Blockout", meta = (ClampMin = "0.0", ClampMax = "50.0"))
+	float FloorConnectorOverlap = 12.0f;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Villa Module|Lighting")
+	bool bHasCeilingLight = true;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Villa Module|Lighting", meta = (ClampMin = "0.0"))
+	float CeilingLightIntensity = 1800.0f;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Villa Module|Blockout")
+	TObjectPtr<UMaterialInterface> BlockoutMaterial;
+
+	/** Modules marked true can receive one generated delivery address. */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Villa Module|Delivery")
+	bool bCanHostDelivery = false;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Villa Module|Delivery")
+	FVector DeliveryMarkerLocation = FVector(300.0f, 0.0f, 75.0f);
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Villa Module|Delivery")
+	FRotator DeliveryMarkerRotation = FRotator::ZeroRotator;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Villa Module|Generated")
+	FName GeneratedModuleId;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Villa Module|Generated")
+	int32 GeneratedFloorIndex = 0;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Villa Module|Generated")
+	FName GeneratedDeliveryAddressId;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Villa Module|Generated")
+	FText GeneratedDisplayAddress;
+
+	/** Runtime connector state supplied by the generated proxy plan. */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Villa Module|Generated")
+	TArray<int32> GeneratedOpenExitConnectorIndices;
+
+	FTransform GetExitConnectorRelativeTransform() const;
+	FTransform GetEntryConnectorRelativeTransform() const;
+	FVillaModuleConnector GetEntryConnectorDefinition() const;
+	TArray<FVillaModuleConnector> GetExitConnectorDefinitions() const;
+	TArray<FTransform> GetExitConnectorRelativeTransforms() const;
+	FTransform GetDeliveryMarkerRelativeTransform() const;
+	FBox GetPlacementBounds(const FTransform& RelativePlacement, float BoundsInset) const;
+	TArray<FBox> GetPlacementBoundsList(const FTransform& RelativePlacement, float BoundsInset) const;
+	void ApplyGeneratedPlacement(FName ModuleId, int32 FloorIndex, FName DeliveryAddressId, const FText& DisplayAddress,
+		const TArray<int32>& OpenExitConnectorIndices);
+	/** Must be called before FinishSpawning so static shell components are constructed only once. */
+	void PrepareGeneratedConnectorState(const TArray<int32>& OpenExitConnectorIndices);
+
+	UFUNCTION(BlueprintImplementableEvent, Category = "Villa Module|Generated", meta = (DisplayName = "On Generated Placement Applied"))
+	void BP_OnGeneratedPlacementApplied();
+
+private:
+	bool bHasGeneratedConnectorState = false;
+	void UpdateBlockoutGeometry();
+	void RebuildFixedConnectorShell(float SafeLength, float SafeWidth, float SafeHeight, float SafeThickness);
+	void ConfigureBlockoutMesh(UStaticMeshComponent* MeshComponent, bool bVisible) const;
+
+};

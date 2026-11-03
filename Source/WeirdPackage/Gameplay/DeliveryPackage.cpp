@@ -1,0 +1,1027 @@
+// Copyright Epic Games, Inc. All Rights Reserved.
+
+#include "DeliveryPackage.h"
+
+#include "Components/StaticMeshComponent.h"
+#include "DeliveryDropoffZone.h"
+#include "Engine/Engine.h"
+#include "Engine/World.h"
+#include "GameFramework/DamageType.h"
+#include "Kismet/GameplayStatics.h"
+#include "Net/UnrealNetwork.h"
+#include "PackageEnvironmentVolume.h"
+#include "PhysicsEngine/RadialForceComponent.h"
+#include "TimerManager.h"
+#include "WeirdPackage/Core/WeirdPackageGameState.h"
+#include "WeirdPackage/Gameplay/Data/PackageDefinition.h"
+#include "WeirdPackage/Gameplay/Data/WorldFeedbackCue.h"
+#include "WeirdPackage/Player/WeirdPackageCharacter.h"
+
+ADeliveryPackage::ADeliveryPackage()
+{
+	PrimaryActorTick.bCanEverTick = true;
+	PrimaryActorTick.bStartWithTickEnabled = false;
+	PrimaryActorTick.TickInterval = 0.1f;
+	bReplicates = true;
+	SetReplicateMovement(true);
+
+	PackageMesh = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("PackageMesh"));
+	SetRootComponent(PackageMesh);
+	PackageMesh->SetCollisionProfileName(TEXT("PhysicsActor"));
+	PackageMesh->SetSimulatePhysics(true);
+	PackageMesh->SetIsReplicated(true);
+	PackageMesh->SetNotifyRigidBodyCollision(true);
+	PackageMesh->OnComponentHit.AddDynamic(this, &ADeliveryPackage::HandlePackageHit);
+
+	ExplosionForce = CreateDefaultSubobject<URadialForceComponent>(TEXT("ExplosionForce"));
+	ExplosionForce->SetupAttachment(PackageMesh);
+	ExplosionForce->bAutoActivate = false;
+	ExplosionForce->bImpulseVelChange = true;
+}
+
+void ADeliveryPackage::BeginPlay()
+{
+	Super::BeginPlay();
+	ApplyPackageDefinition();
+
+	SetActorTickEnabled(HasAuthority() && !bIsMirrorDecoy && !bIsLost && UsesTimedPackageRule());
+	if (bIsLost)
+	{
+		ApplyLostState();
+		return;
+	}
+
+	// Initial contacts are solver settling, not player-caused delivery damage.
+	if (DamageArmingDelay <= 0.0f)
+	{
+		ArmDamage();
+	}
+	else
+	{
+		GetWorldTimerManager().SetTimer(DamageArmingTimerHandle, this, &ADeliveryPackage::ArmDamage, DamageArmingDelay, false);
+	}
+
+	if (!bIsMirrorDecoy && bRequiredForRound)
+	{
+		if (AWeirdPackageGameState* DeliveryGameState = GetWorld()->GetGameState<AWeirdPackageGameState>())
+		{
+			DeliveryGameState->RegisterRequiredPackage(this);
+		}
+	}
+
+	if (!bIsMirrorDecoy)
+	{
+		if (AWeirdPackageGameState* DeliveryGameState = GetWorld()->GetGameState<AWeirdPackageGameState>())
+		{
+			DeliveryGameState->RegisterPackageForManifest(this);
+		}
+	}
+}
+
+void ADeliveryPackage::Tick(float DeltaSeconds)
+{
+	Super::Tick(DeltaSeconds);
+
+	if (HasAuthority() && !bIsLost)
+	{
+		UpdateCarbonatedPressure(DeltaSeconds);
+		UpdateFragileGlass(DeltaSeconds);
+		UpdateVentilationSensitiveFlowers(DeltaSeconds);
+		UpdateVintageMirror();
+	}
+}
+
+void ADeliveryPackage::ResetDamageState()
+{
+	if (bIsLost)
+	{
+		return;
+	}
+
+	bIsDamaged = false;
+	LastImpactStrength = 0.0f;
+	LastImpactSpeed = 0.0f;
+	GlassFloorExposureTime = 0.0f;
+	SetGlassFloorExposureProgress(0.0f);
+	bGlassWarningTriggered = false;
+	FlowerDangerExposureTime = 0.0f;
+	SetFlowerDangerExposureProgress(0.0f);
+	bFlowerWarningTriggered = false;
+	bFlowerOvergrown = false;
+	SetCarbonatedPressure(0.0f);
+
+	SetActorTickEnabled(HasAuthority() && !bIsMirrorDecoy && UsesTimedPackageRule());
+}
+
+bool ADeliveryPackage::MarkDelivered()
+{
+	if (bIsMirrorDecoy || bIsDelivered || bIsDetonated || bIsLost)
+	{
+		return false;
+	}
+
+	bIsDelivered = true;
+	OnPackageDelivered.Broadcast(this);
+	return true;
+}
+
+bool ADeliveryPackage::MarkLost()
+{
+	if (!HasAuthority() || bIsLost || bIsDelivered)
+	{
+		return false;
+	}
+
+	bIsLost = true;
+	bIsLoadedForDispatch = false;
+	if (!bIsMirrorDecoy)
+	{
+		if (AWeirdPackageGameState* DeliveryGameState = GetWorld() ? GetWorld()->GetGameState<AWeirdPackageGameState>() : nullptr)
+		{
+			DeliveryGameState->RegisterLostPackage(this);
+		}
+	}
+
+	ApplyLostState();
+	ForceNetUpdate();
+	return true;
+}
+
+bool ADeliveryPackage::SetDeliveryZonePresence(ADeliveryDropoffZone* DeliveryZone, bool bPresent)
+{
+	if (!HasAuthority() || !IsValid(DeliveryZone) || bIsMirrorDecoy || bIsDetonated || bIsLost)
+	{
+		return false;
+	}
+
+	const bool bWasDelivered = bIsDelivered;
+	if (bPresent)
+	{
+		ActiveDeliveryZones.Add(DeliveryZone);
+	}
+	else
+	{
+		ActiveDeliveryZones.Remove(DeliveryZone);
+	}
+
+	bIsDelivered = ActiveDeliveryZones.Num() > 0;
+	return bWasDelivered != bIsDelivered;
+}
+
+void ADeliveryPackage::SetEnvironmentVolumePresence(APackageEnvironmentVolume* EnvironmentVolume, bool bPresent)
+{
+	if (!HasAuthority() || !IsValid(EnvironmentVolume))
+	{
+		return;
+	}
+
+	if (bPresent)
+	{
+		ActiveEnvironmentVolumes.Add(EnvironmentVolume);
+	}
+	else
+	{
+		ActiveEnvironmentVolumes.Remove(EnvironmentVolume);
+	}
+}
+
+bool ADeliveryPackage::HearSpokenRecipientName(const FText& SpokenName, const FVector& SourceLocation, float SourceBroadcastRadius)
+{
+	if (!HasAuthority()
+		|| !PackageDefinition
+		|| PackageDefinition->HandlingRule != EPackageHandlingRule::RecipientNameToy
+		|| bIsMirrorDecoy
+		|| bToyAwakened
+		|| bIsDelivered
+		|| bIsDetonated
+		|| bIsLost)
+	{
+		return false;
+	}
+
+	const AWeirdPackageGameState* DeliveryGameState = GetWorld()
+		? GetWorld()->GetGameState<AWeirdPackageGameState>()
+		: nullptr;
+	if (!DeliveryGameState || !DeliveryGameState->IsDeliveryPhaseActive())
+	{
+		return false;
+	}
+
+	const FString HeardName = SpokenName.ToString().TrimStartAndEnd();
+	const FString ExpectedName = RecipientName.ToString().TrimStartAndEnd();
+	if (HeardName.IsEmpty() || ExpectedName.IsEmpty() || !HeardName.Equals(ExpectedName, ESearchCase::IgnoreCase))
+	{
+		return false;
+	}
+
+	const float EffectiveHearingRange = FMath::Min(FMath::Max(ToyHearingRange, 0.0f), FMath::Max(SourceBroadcastRadius, 0.0f));
+	if (EffectiveHearingRange <= 0.0f
+		|| FVector::DistSquared(GetActorLocation(), SourceLocation) > FMath::Square(EffectiveHearingRange))
+	{
+		return false;
+	}
+
+	bToyAwakened = true;
+	OnToyAwakened.Broadcast(this);
+	PlayConfiguredFeedback(PackageDefinition->OutcomeFeedback);
+	BP_OnToyAwakenedEffect();
+	ForceNetUpdate();
+
+	if (bShowRuleStateDebug && GEngine)
+	{
+		GEngine->AddOnScreenDebugMessage(-1, 2.0f, FColor::Magenta, TEXT("[DEBUG] 장난감 상자: 수신인 이름을 듣고 깨어났습니다."));
+	}
+
+	return true;
+}
+
+bool ADeliveryPackage::TryClaim(AWeirdPackageCharacter* ClaimingCharacter)
+{
+	if (!HasAuthority() || !IsValid(ClaimingCharacter) || bIsDelivered || bIsDetonated || bIsLost)
+	{
+		return false;
+	}
+
+	if (IsValid(HoldingCharacter) && HoldingCharacter != ClaimingCharacter)
+	{
+		return false;
+	}
+
+	HoldingCharacter = ClaimingCharacter;
+	return true;
+}
+
+void ADeliveryPackage::ReleaseClaim(AWeirdPackageCharacter* ReleasingCharacter)
+{
+	if (HasAuthority() && HoldingCharacter == ReleasingCharacter)
+	{
+		HoldingCharacter = nullptr;
+	}
+}
+
+void ADeliveryPackage::SetLoadedForDispatch(bool bNewLoadedForDispatch)
+{
+	if (HasAuthority() && !bIsLost)
+	{
+		bIsLoadedForDispatch = bNewLoadedForDispatch;
+	}
+}
+
+void ADeliveryPackage::HandlePackageHit(
+	UPrimitiveComponent* HitComponent,
+	AActor* OtherActor,
+	UPrimitiveComponent* OtherComponent,
+	FVector NormalImpulse,
+	const FHitResult& Hit)
+{
+	// All package rules are server-authoritative; clients only receive their resulting state.
+	if (!HasAuthority() || bIsDelivered || bIsDetonated || bIsLost)
+	{
+		return;
+	}
+
+	// Warehouse loading is intentionally consequence-free. Damage rules start only after truck departure.
+	if (const AWeirdPackageGameState* DeliveryGameState = GetWorld()->GetGameState<AWeirdPackageGameState>())
+	{
+		if (!DeliveryGameState->IsDeliveryPhaseActive())
+		{
+			return;
+		}
+	}
+
+	LastImpactStrength = NormalImpulse.Size();
+	const float PackageMass = FMath::Max(PackageMesh->GetMass(), 1.0f);
+	LastImpactSpeed = LastImpactStrength / PackageMass;
+	OnPackageImpact.Broadcast(this, LastImpactStrength);
+
+	const bool bWillBeDamaged = bIsDamageArmed && !bIsDamaged && LastImpactSpeed >= DamageImpactSpeedThreshold;
+	if (bIsDamageArmed && !bIsDamaged)
+	{
+		AddCarbonatedPressure(LastImpactSpeed);
+	}
+
+	// DEBUG: This is intentionally event-driven, so one line is shown for each physical collision.
+	if (bShowImpactDebug && GEngine)
+	{
+		const TCHAR* DamageResult = !bIsDamageArmed ? TEXT("Ignored: arming") : (bWillBeDamaged ? TEXT("DAMAGED") : (bIsDamaged ? TEXT("Already damaged") : TEXT("Safe")));
+		const FColor DebugColor = bWillBeDamaged ? FColor::Red : FColor::Yellow;
+		const FString DebugText = FString::Printf(
+			TEXT("[DEBUG] Raw: %.0f | Impact: %.0f cm/s / Threshold: %.0f cm/s -> %s"),
+			LastImpactStrength,
+			LastImpactSpeed,
+			DamageImpactSpeedThreshold,
+			DamageResult);
+		GEngine->AddOnScreenDebugMessage(-1, ImpactDebugDisplayDuration, DebugColor, DebugText);
+	}
+
+	if (bWillBeDamaged)
+	{
+		DamagePackage(LastImpactStrength);
+	}
+}
+
+void ADeliveryPackage::ArmDamage()
+{
+	bIsDamageArmed = true;
+}
+
+void ADeliveryPackage::ApplyPackageDefinition()
+{
+	if (!PackageDefinition)
+	{
+		return;
+	}
+
+	DamageImpactSpeedThreshold = PackageDefinition->DamageImpactSpeedThreshold;
+	DamageRatingPenalty = PackageDefinition->DamageRatingPenalty;
+	LossRatingPenalty = PackageDefinition->LossRatingPenalty;
+	GlassFloorWarningTime = PackageDefinition->GlassFloorWarningTime;
+	GlassFloorBreakTime = PackageDefinition->GlassFloorBreakTime;
+	GlassGroundCheckDistance = PackageDefinition->GlassGroundCheckDistance;
+	FlowerWarningTime = PackageDefinition->FlowerWarningTime;
+	FlowerOvergrowthTime = PackageDefinition->FlowerOvergrowthTime;
+	MirrorDecoyOffset = PackageDefinition->MirrorDecoyOffset;
+	ToyHearingRange = PackageDefinition->ToyHearingRange;
+	CarbonatedMinimumImpactFraction = PackageDefinition->CarbonatedMinimumImpactFraction;
+	CarbonatedPressurePerImpact = PackageDefinition->CarbonatedPressurePerImpact;
+	CarbonatedPressureDecayRate = PackageDefinition->CarbonatedPressureDecayRate;
+	CarbonatedWarningThreshold = PackageDefinition->CarbonatedWarningThreshold;
+	CarbonatedCriticalThreshold = PackageDefinition->CarbonatedCriticalThreshold;
+}
+
+void ADeliveryPackage::PlayConfiguredFeedback(const FWorldFeedbackCue& Cue, ADeliveryPackage* VisualTarget)
+{
+	ADeliveryPackage* TargetPackage = IsValid(VisualTarget) ? VisualTarget : this;
+	UWorldFeedbackLibrary::PlayFeedbackCue(
+		this,
+		Cue,
+		TargetPackage->GetActorTransform(),
+		TargetPackage->PackageMesh);
+}
+
+void ADeliveryPackage::AddCarbonatedPressure(float ImpactSpeed)
+{
+	if (!PackageDefinition
+		|| PackageDefinition->HandlingRule != EPackageHandlingRule::Carbonated
+		|| bIsDamaged
+		|| bIsDelivered
+		|| bIsDetonated
+		|| bIsLost)
+	{
+		return;
+	}
+
+	const float SafeDamageThreshold = FMath::Max(DamageImpactSpeedThreshold, 1.0f);
+	const float ImpactFraction = FMath::Clamp(ImpactSpeed / SafeDamageThreshold, 0.0f, 1.0f);
+	const float MinimumFraction = FMath::Clamp(CarbonatedMinimumImpactFraction, 0.0f, 0.99f);
+	if (ImpactFraction < MinimumFraction)
+	{
+		return;
+	}
+
+	const float EffectiveImpact = (ImpactFraction - MinimumFraction) / (1.0f - MinimumFraction);
+	SetCarbonatedPressure(CarbonatedPressure + EffectiveImpact * CarbonatedPressurePerImpact);
+}
+
+void ADeliveryPackage::UpdateCarbonatedPressure(float DeltaSeconds)
+{
+	if (!PackageDefinition
+		|| PackageDefinition->HandlingRule != EPackageHandlingRule::Carbonated
+		|| CarbonatedPressure <= 0.0f
+		|| bIsDamaged
+		|| bIsDelivered
+		|| bIsDetonated
+		|| bIsLost)
+	{
+		return;
+	}
+
+	SetCarbonatedPressure(CarbonatedPressure - CarbonatedPressureDecayRate * DeltaSeconds);
+}
+
+void ADeliveryPackage::SetCarbonatedPressure(float NewPressure)
+{
+	const float ClampedPressure = FMath::Clamp(NewPressure, 0.0f, 1.0f);
+	const ECarbonatedPressureState NewState = CalculateCarbonatedPressureState(ClampedPressure);
+	const bool bPressureChanged = !FMath::IsNearlyEqual(CarbonatedPressure, ClampedPressure, 0.001f);
+	const bool bStateChanged = CarbonatedPressureState != NewState;
+
+	CarbonatedPressure = ClampedPressure;
+	CarbonatedPressureState = NewState;
+
+	if (bPressureChanged)
+	{
+		NotifyCarbonatedPressureChanged();
+	}
+
+	if (bStateChanged)
+	{
+		NotifyCarbonatedPressureStateChanged();
+		ForceNetUpdate();
+	}
+}
+
+ECarbonatedPressureState ADeliveryPackage::CalculateCarbonatedPressureState(float Pressure) const
+{
+	const float WarningThreshold = FMath::Clamp(CarbonatedWarningThreshold, 0.0f, 1.0f);
+	const float CriticalThreshold = FMath::Clamp(FMath::Max(CarbonatedCriticalThreshold, WarningThreshold), 0.0f, 1.0f);
+	if (Pressure >= CriticalThreshold)
+	{
+		return ECarbonatedPressureState::Critical;
+	}
+
+	return Pressure >= WarningThreshold ? ECarbonatedPressureState::Warning : ECarbonatedPressureState::Stable;
+}
+
+void ADeliveryPackage::NotifyCarbonatedPressureChanged()
+{
+	OnCarbonatedPressureChanged.Broadcast(this, CarbonatedPressure);
+	BP_OnCarbonatedPressureChanged(CarbonatedPressure);
+}
+
+void ADeliveryPackage::NotifyCarbonatedPressureStateChanged()
+{
+	OnCarbonatedPressureStateChanged.Broadcast(this, CarbonatedPressureState);
+	if (PackageDefinition)
+	{
+		if (CarbonatedPressureState == ECarbonatedPressureState::Warning)
+		{
+			PlayConfiguredFeedback(PackageDefinition->WarningFeedback);
+		}
+		else if (CarbonatedPressureState == ECarbonatedPressureState::Critical)
+		{
+			PlayConfiguredFeedback(PackageDefinition->CriticalFeedback);
+		}
+	}
+	BP_OnCarbonatedPressureStateChanged(CarbonatedPressureState);
+
+	if (bShowRuleStateDebug && GEngine && CarbonatedPressureState != ECarbonatedPressureState::Stable)
+	{
+		const bool bCritical = CarbonatedPressureState == ECarbonatedPressureState::Critical;
+		GEngine->AddOnScreenDebugMessage(
+			-1,
+			2.0f,
+			bCritical ? FColor::Red : FColor::Yellow,
+			bCritical ? TEXT("[DEBUG] 탄산 상자: 압력이 위험 수준입니다.") : TEXT("[DEBUG] 탄산 상자: 내부에서 흔들리는 소리가 납니다."));
+	}
+}
+
+void ADeliveryPackage::DamagePackage(float DamageSourceStrength)
+{
+	if (!HasAuthority() || bIsDamaged || bIsDelivered || bIsDetonated || bIsLost)
+	{
+		return;
+	}
+
+	bIsDamaged = true;
+
+	if (PackageDefinition && PackageDefinition->HandlingRule == EPackageHandlingRule::Carbonated)
+	{
+		Detonate();
+	}
+	else if (PackageDefinition && PackageDefinition->HandlingRule == EPackageHandlingRule::FragileGlass)
+	{
+		MulticastGlassBroken();
+	}
+
+	if (!bIsMirrorDecoy)
+	{
+		if (AWeirdPackageGameState* DeliveryGameState = GetWorld()->GetGameState<AWeirdPackageGameState>())
+		{
+			DeliveryGameState->ChangeTeamRating(DamageRatingPenalty);
+			DeliveryGameState->SetPackageDamagedForManifest(this, true);
+		}
+	}
+
+	MulticastPackageDamaged(DamageSourceStrength);
+	ForceNetUpdate();
+}
+
+void ADeliveryPackage::UpdateFragileGlass(float DeltaSeconds)
+{
+	if (!PackageDefinition
+		|| PackageDefinition->HandlingRule != EPackageHandlingRule::FragileGlass
+		|| bIsDamaged
+		|| bIsDelivered
+		|| bIsDetonated
+		|| bIsLost)
+	{
+		return;
+	}
+
+	const AWeirdPackageGameState* DeliveryGameState = GetWorld()
+		? GetWorld()->GetGameState<AWeirdPackageGameState>()
+		: nullptr;
+	const bool bShouldAccumulate = DeliveryGameState
+		&& DeliveryGameState->IsDeliveryPhaseActive()
+		&& !IsValid(HoldingCharacter)
+		&& IsRestingOnSupportingSurface();
+	if (!bShouldAccumulate)
+	{
+		ResetFragileGlassExposure();
+		return;
+	}
+
+	GlassFloorExposureTime += DeltaSeconds;
+	const float BreakTime = FMath::Max(GlassFloorBreakTime, 0.0f);
+	const float WarningTime = FMath::Clamp(GlassFloorWarningTime, 0.0f, BreakTime);
+	SetGlassFloorExposureProgress(BreakTime > 0.0f ? GlassFloorExposureTime / BreakTime : 1.0f);
+
+	if (!bGlassWarningTriggered && GlassFloorExposureTime >= WarningTime)
+	{
+		bGlassWarningTriggered = true;
+		MulticastGlassWarning();
+		ForceNetUpdate();
+	}
+
+	if (GlassFloorExposureTime >= BreakTime)
+	{
+		DamagePackage(0.0f);
+		SetActorTickEnabled(false);
+	}
+}
+
+void ADeliveryPackage::ResetFragileGlassExposure()
+{
+	if (GlassFloorExposureTime <= 0.0f && !bGlassWarningTriggered && GlassFloorExposureProgress <= 0.0f)
+	{
+		return;
+	}
+
+	GlassFloorExposureTime = 0.0f;
+	bGlassWarningTriggered = false;
+	SetGlassFloorExposureProgress(0.0f);
+	ForceNetUpdate();
+}
+
+void ADeliveryPackage::SetGlassFloorExposureProgress(float NewProgress)
+{
+	const float ClampedProgress = FMath::Clamp(NewProgress, 0.0f, 1.0f);
+	if (FMath::IsNearlyEqual(GlassFloorExposureProgress, ClampedProgress, 0.001f))
+	{
+		return;
+	}
+
+	GlassFloorExposureProgress = ClampedProgress;
+	NotifyGlassFloorExposureProgressChanged();
+}
+
+void ADeliveryPackage::NotifyGlassFloorExposureProgressChanged()
+{
+	OnGlassFloorExposureChanged.Broadcast(this, GlassFloorExposureProgress);
+	BP_OnGlassFloorExposureChanged(GlassFloorExposureProgress);
+}
+
+void ADeliveryPackage::UpdateVentilationSensitiveFlowers(float DeltaSeconds)
+{
+	if (!PackageDefinition
+		|| PackageDefinition->HandlingRule != EPackageHandlingRule::VentilationSensitiveFlowers
+		|| bFlowerOvergrown
+		|| bIsDelivered
+		|| bIsDetonated
+		|| bIsLost)
+	{
+		return;
+	}
+
+	const AWeirdPackageGameState* DeliveryGameState = GetWorld()
+		? GetWorld()->GetGameState<AWeirdPackageGameState>()
+		: nullptr;
+	if (!DeliveryGameState || !DeliveryGameState->IsDeliveryPhaseActive() || !IsInDarkEnclosedEnvironment())
+	{
+		return;
+	}
+
+	FlowerDangerExposureTime += DeltaSeconds;
+	const float OvergrowthTime = FMath::Max(FlowerOvergrowthTime, 0.0f);
+	const float WarningTime = FMath::Clamp(FlowerWarningTime, 0.0f, OvergrowthTime);
+	SetFlowerDangerExposureProgress(OvergrowthTime > 0.0f ? FlowerDangerExposureTime / OvergrowthTime : 1.0f);
+
+	if (!bFlowerWarningTriggered && FlowerDangerExposureTime >= WarningTime)
+	{
+		bFlowerWarningTriggered = true;
+		NotifyFlowerWarning();
+		ForceNetUpdate();
+	}
+
+	if (FlowerDangerExposureTime >= OvergrowthTime)
+	{
+		bFlowerOvergrown = true;
+		NotifyFlowerOvergrown();
+		SetActorTickEnabled(false);
+		ForceNetUpdate();
+	}
+}
+
+void ADeliveryPackage::SetFlowerDangerExposureProgress(float NewProgress)
+{
+	const float ClampedProgress = FMath::Clamp(NewProgress, 0.0f, 1.0f);
+	if (FMath::IsNearlyEqual(FlowerDangerExposureProgress, ClampedProgress, 0.001f))
+	{
+		return;
+	}
+
+	FlowerDangerExposureProgress = ClampedProgress;
+	NotifyFlowerDangerExposureProgressChanged();
+}
+
+void ADeliveryPackage::NotifyFlowerDangerExposureProgressChanged()
+{
+	OnFlowerDangerExposureChanged.Broadcast(this, FlowerDangerExposureProgress);
+	BP_OnFlowerDangerExposureChanged(FlowerDangerExposureProgress);
+}
+
+void ADeliveryPackage::UpdateVintageMirror()
+{
+	if (!PackageDefinition
+		|| PackageDefinition->HandlingRule != EPackageHandlingRule::VintageMirror
+		|| bIsMirrorDecoy
+		|| bMirrorDecoyCreated
+		|| bIsDelivered
+		|| bIsDetonated
+		|| bIsLost
+		|| !IsInReflectiveEnvironment())
+	{
+		return;
+	}
+
+	const AWeirdPackageGameState* DeliveryGameState = GetWorld()
+		? GetWorld()->GetGameState<AWeirdPackageGameState>()
+		: nullptr;
+	if (DeliveryGameState && DeliveryGameState->IsDeliveryPhaseActive())
+	{
+		SpawnMirrorDecoy();
+	}
+}
+
+void ADeliveryPackage::SpawnMirrorDecoy()
+{
+	if (!HasAuthority() || bIsMirrorDecoy || bMirrorDecoyCreated || !GetWorld())
+	{
+		return;
+	}
+
+	const FVector DecoyLocation = GetActorTransform().TransformPosition(MirrorDecoyOffset);
+	FTransform DecoyTransform(GetActorQuat(), DecoyLocation, FVector::OneVector);
+	ADeliveryPackage* DecoyPackage = GetWorld()->SpawnActorDeferred<ADeliveryPackage>(
+		GetClass(),
+		DecoyTransform,
+		nullptr,
+		nullptr,
+		ESpawnActorCollisionHandlingMethod::AdjustIfPossibleButAlwaysSpawn);
+	if (!DecoyPackage)
+	{
+		return;
+	}
+
+	DecoyPackage->PackageDefinition = PackageDefinition;
+	DecoyPackage->DeliveryAddressId = DeliveryAddressId;
+	DecoyPackage->DeliveryOrderId = DeliveryOrderId;
+	DecoyPackage->RecipientName = RecipientName;
+	DecoyPackage->DisplayAddress = DisplayAddress;
+	DecoyPackage->bRequiredForRound = false;
+	DecoyPackage->DeliveryRatingReward = 0.0f;
+	DecoyPackage->bIsMirrorDecoy = true;
+	UGameplayStatics::FinishSpawningActor(DecoyPackage, DecoyTransform);
+	if (DecoyPackage->PackageMesh && PackageMesh)
+	{
+		DecoyPackage->PackageMesh->SetWorldScale3D(PackageMesh->GetComponentScale());
+	}
+
+	bMirrorDecoyCreated = true;
+	MirrorDecoyPackage = DecoyPackage;
+	OnMirrorDuplicated.Broadcast(this, DecoyPackage);
+	if (PackageDefinition)
+	{
+		PlayConfiguredFeedback(PackageDefinition->OutcomeFeedback, DecoyPackage);
+	}
+	BP_OnMirrorDuplicatedEffect(DecoyPackage);
+	ForceNetUpdate();
+	DecoyPackage->ForceNetUpdate();
+
+	if (bShowRuleStateDebug && GEngine)
+	{
+		GEngine->AddOnScreenDebugMessage(-1, 2.0f, FColor::Cyan, TEXT("[DEBUG] 빈티지 거울 상자: 반사된 가짜 상자가 생성되었습니다."));
+	}
+}
+
+bool ADeliveryPackage::IsRestingOnSupportingSurface() const
+{
+	if (!PackageMesh || !GetWorld())
+	{
+		return false;
+	}
+
+	const FBoxSphereBounds MeshBounds = PackageMesh->Bounds;
+	const FVector TraceStart = MeshBounds.Origin;
+	const FVector TraceEnd = TraceStart - FVector::UpVector * (MeshBounds.BoxExtent.Z + GlassGroundCheckDistance);
+
+	FCollisionQueryParams QueryParams(SCENE_QUERY_STAT(FragileGlassGroundCheck), false, this);
+	QueryParams.AddIgnoredActor(this);
+
+	FHitResult GroundHit;
+	return GetWorld()->LineTraceSingleByChannel(GroundHit, TraceStart, TraceEnd, ECC_Visibility, QueryParams)
+		&& GroundHit.ImpactNormal.Z >= 0.5f;
+}
+
+bool ADeliveryPackage::IsInDarkEnclosedEnvironment() const
+{
+	bool bHasDarkCondition = false;
+	bool bHasEnclosedCondition = false;
+	for (const TWeakObjectPtr<APackageEnvironmentVolume>& WeakVolume : ActiveEnvironmentVolumes)
+	{
+		const APackageEnvironmentVolume* EnvironmentVolume = WeakVolume.Get();
+		if (!EnvironmentVolume)
+		{
+			continue;
+		}
+
+		bHasDarkCondition |= EnvironmentVolume->bDark;
+		bHasEnclosedCondition |= EnvironmentVolume->bEnclosed;
+		if (bHasDarkCondition && bHasEnclosedCondition)
+		{
+			return true;
+		}
+	}
+
+	return false;
+}
+
+bool ADeliveryPackage::IsInReflectiveEnvironment() const
+{
+	for (const TWeakObjectPtr<APackageEnvironmentVolume>& WeakVolume : ActiveEnvironmentVolumes)
+	{
+		const APackageEnvironmentVolume* EnvironmentVolume = WeakVolume.Get();
+		if (EnvironmentVolume && EnvironmentVolume->bReflective)
+		{
+			return true;
+		}
+	}
+
+	return false;
+}
+
+bool ADeliveryPackage::UsesTimedPackageRule() const
+{
+	if (!PackageDefinition)
+	{
+		return false;
+	}
+
+	return PackageDefinition->HandlingRule == EPackageHandlingRule::Carbonated
+		|| PackageDefinition->HandlingRule == EPackageHandlingRule::FragileGlass
+		|| PackageDefinition->HandlingRule == EPackageHandlingRule::VentilationSensitiveFlowers
+		|| PackageDefinition->HandlingRule == EPackageHandlingRule::VintageMirror;
+}
+
+void ADeliveryPackage::NotifyFlowerWarning()
+{
+	if (bShowRuleStateDebug && GEngine)
+	{
+		GEngine->AddOnScreenDebugMessage(-1, 2.0f, FColor::Yellow, TEXT("[DEBUG] 생화 상자: 잎과 뿌리가 움직이기 시작합니다."));
+	}
+
+	OnFlowerWarning.Broadcast(this);
+	if (PackageDefinition)
+	{
+		PlayConfiguredFeedback(PackageDefinition->WarningFeedback);
+	}
+	BP_OnFlowerWarningEffect();
+}
+
+void ADeliveryPackage::NotifyFlowerOvergrown()
+{
+	if (bShowRuleStateDebug && GEngine)
+	{
+		GEngine->AddOnScreenDebugMessage(-1, 2.0f, FColor::Red, TEXT("[DEBUG] 생화 상자: 덩굴이 과성장했습니다."));
+	}
+
+	OnFlowerOvergrown.Broadcast(this);
+	if (PackageDefinition)
+	{
+		PlayConfiguredFeedback(PackageDefinition->OutcomeFeedback);
+	}
+	BP_OnFlowerOvergrownEffect();
+}
+
+void ADeliveryPackage::OnRep_FlowerWarningTriggered()
+{
+	if (bFlowerWarningTriggered)
+	{
+		NotifyFlowerWarning();
+	}
+}
+
+void ADeliveryPackage::OnRep_FlowerOvergrown()
+{
+	if (bFlowerOvergrown)
+	{
+		NotifyFlowerOvergrown();
+	}
+}
+
+void ADeliveryPackage::OnRep_FlowerDangerExposureProgress()
+{
+	NotifyFlowerDangerExposureProgressChanged();
+}
+
+void ADeliveryPackage::OnRep_MirrorDecoyPackage()
+{
+	if (IsValid(MirrorDecoyPackage.Get()))
+	{
+		OnMirrorDuplicated.Broadcast(this, MirrorDecoyPackage.Get());
+		if (PackageDefinition)
+		{
+			PlayConfiguredFeedback(PackageDefinition->OutcomeFeedback, MirrorDecoyPackage.Get());
+		}
+		BP_OnMirrorDuplicatedEffect(MirrorDecoyPackage.Get());
+	}
+}
+
+void ADeliveryPackage::OnRep_ToyAwakened()
+{
+	if (bToyAwakened)
+	{
+		OnToyAwakened.Broadcast(this);
+		if (PackageDefinition)
+		{
+			PlayConfiguredFeedback(PackageDefinition->OutcomeFeedback);
+		}
+		BP_OnToyAwakenedEffect();
+
+		if (bShowRuleStateDebug && GEngine)
+		{
+			GEngine->AddOnScreenDebugMessage(-1, 2.0f, FColor::Magenta, TEXT("[DEBUG] 장난감 상자: 수신인 이름을 듣고 깨어났습니다."));
+		}
+	}
+}
+
+void ADeliveryPackage::OnRep_IsLost()
+{
+	if (bIsLost)
+	{
+		ApplyLostState();
+	}
+}
+
+void ADeliveryPackage::OnRep_CarbonatedPressure()
+{
+	NotifyCarbonatedPressureChanged();
+}
+
+void ADeliveryPackage::OnRep_CarbonatedPressureState()
+{
+	NotifyCarbonatedPressureStateChanged();
+}
+
+void ADeliveryPackage::OnRep_GlassFloorExposureProgress()
+{
+	NotifyGlassFloorExposureProgressChanged();
+}
+
+void ADeliveryPackage::ApplyLostState()
+{
+	if (HasAuthority() && IsValid(HoldingCharacter))
+	{
+		HoldingCharacter->ForceReleasePackage(this);
+	}
+
+	GetWorldTimerManager().ClearTimer(DamageArmingTimerHandle);
+	SetActorTickEnabled(false);
+	if (PackageMesh)
+	{
+		PackageMesh->SetSimulatePhysics(false);
+		PackageMesh->SetEnableGravity(false);
+		PackageMesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	}
+
+	if (!bLostPresentationApplied)
+	{
+		bLostPresentationApplied = true;
+		OnPackageLost.Broadcast(this);
+		if (PackageDefinition)
+		{
+			PlayConfiguredFeedback(PackageDefinition->LossFeedback);
+		}
+		BP_OnPackageLostEffect();
+	}
+
+	SetActorHiddenInGame(true);
+}
+
+void ADeliveryPackage::MulticastGlassWarning_Implementation()
+{
+	OnGlassWarning.Broadcast(this);
+	if (PackageDefinition)
+	{
+		PlayConfiguredFeedback(PackageDefinition->WarningFeedback);
+	}
+	BP_OnGlassWarningEffect();
+}
+
+void ADeliveryPackage::MulticastGlassBroken_Implementation()
+{
+	OnGlassBroken.Broadcast(this);
+	if (PackageDefinition)
+	{
+		PlayConfiguredFeedback(PackageDefinition->OutcomeFeedback);
+	}
+	BP_OnGlassBrokenEffect();
+}
+
+void ADeliveryPackage::MulticastCarbonatedDetonated_Implementation()
+{
+	OnPackageDetonated.Broadcast(this);
+	if (PackageDefinition)
+	{
+		PlayConfiguredFeedback(PackageDefinition->OutcomeFeedback);
+	}
+	BP_OnCarbonatedDetonatedEffect();
+}
+
+void ADeliveryPackage::MulticastPackageDamaged_Implementation(float DamageSourceStrength)
+{
+	OnPackageDamaged.Broadcast(this, DamageSourceStrength);
+	if (PackageDefinition)
+	{
+		PlayConfiguredFeedback(PackageDefinition->DamageFeedback);
+	}
+	BP_OnPackageDamagedEffect(DamageSourceStrength);
+}
+
+void ADeliveryPackage::Detonate()
+{
+	if (bIsDetonated)
+	{
+		return;
+	}
+
+	bIsDetonated = true;
+	SetCarbonatedPressure(1.0f);
+	UE_LOG(LogTemp, Log, TEXT("탄산 상자가 터졌어요"));
+	if (!bIsMirrorDecoy)
+	{
+		if (AWeirdPackageGameState* DeliveryGameState = GetWorld() ? GetWorld()->GetGameState<AWeirdPackageGameState>() : nullptr)
+		{
+			DeliveryGameState->SetPackageDestroyedForManifest(this, true);
+		}
+	}
+
+	const float ExplosionRadius = PackageDefinition ? PackageDefinition->ExplosionRadius : 450.0f;
+	const float ExplosionImpulse = PackageDefinition ? PackageDefinition->ExplosionImpulse : 120000.0f;
+	const float ExplosionDamage = PackageDefinition ? PackageDefinition->ExplosionPlayerDamage : 30.0f;
+	if (ExplosionForce)
+	{
+		ExplosionForce->Radius = ExplosionRadius;
+		ExplosionForce->ImpulseStrength = ExplosionImpulse;
+		ExplosionForce->FireImpulse();
+	}
+
+	if (ExplosionDamage > 0.0f && ExplosionRadius > 0.0f)
+	{
+		TArray<AActor*> IgnoredActors;
+		IgnoredActors.Add(this);
+		UGameplayStatics::ApplyRadialDamage(
+			this,
+			ExplosionDamage,
+			GetActorLocation(),
+			ExplosionRadius,
+			UDamageType::StaticClass(),
+			IgnoredActors,
+			this,
+			nullptr,
+			true);
+	}
+
+	MulticastCarbonatedDetonated();
+	ForceNetUpdate();
+}
+
+void ADeliveryPackage::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const
+{
+	Super::GetLifetimeReplicatedProps(OutLifetimeProps);
+	DOREPLIFETIME(ADeliveryPackage, DeliveryAddressId);
+	DOREPLIFETIME(ADeliveryPackage, DeliveryOrderId);
+	DOREPLIFETIME(ADeliveryPackage, RecipientName);
+	DOREPLIFETIME(ADeliveryPackage, DisplayAddress);
+	DOREPLIFETIME(ADeliveryPackage, bRequiredForRound);
+	DOREPLIFETIME(ADeliveryPackage, DeliveryRatingReward);
+	DOREPLIFETIME(ADeliveryPackage, LossRatingPenalty);
+	DOREPLIFETIME(ADeliveryPackage, bIsDamaged);
+	DOREPLIFETIME(ADeliveryPackage, bIsDelivered);
+	DOREPLIFETIME(ADeliveryPackage, bIsDetonated);
+	DOREPLIFETIME(ADeliveryPackage, CarbonatedPressure);
+	DOREPLIFETIME(ADeliveryPackage, CarbonatedPressureState);
+	DOREPLIFETIME(ADeliveryPackage, bIsLost);
+	DOREPLIFETIME(ADeliveryPackage, bGlassWarningTriggered);
+	DOREPLIFETIME(ADeliveryPackage, GlassFloorExposureProgress);
+	DOREPLIFETIME(ADeliveryPackage, bFlowerWarningTriggered);
+	DOREPLIFETIME(ADeliveryPackage, bFlowerOvergrown);
+	DOREPLIFETIME(ADeliveryPackage, FlowerDangerExposureProgress);
+	DOREPLIFETIME(ADeliveryPackage, bIsMirrorDecoy);
+	DOREPLIFETIME(ADeliveryPackage, bMirrorDecoyCreated);
+	DOREPLIFETIME(ADeliveryPackage, MirrorDecoyPackage);
+	DOREPLIFETIME(ADeliveryPackage, bToyAwakened);
+	DOREPLIFETIME(ADeliveryPackage, HoldingCharacter);
+	DOREPLIFETIME(ADeliveryPackage, bIsLoadedForDispatch);
+}

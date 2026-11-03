@@ -1,0 +1,118 @@
+// Copyright Epic Games, Inc. All Rights Reserved.
+
+#pragma once
+
+#include "CoreMinimal.h"
+#include "GameFramework/GameModeBase.h"
+#include "WeirdPackage/Core/Data/DeliveryRoundDefinition.h"
+#include "WeirdPackageGameMode.generated.h"
+
+class AWeirdPackageGameState;
+class ADeliveryPackageSpawnPoint;
+class ADeliveryTruckArrivalAnchor;
+class ATruckCargoZone;
+class APlayerController;
+class APlayerState;
+class UDeliveryRoundDefinition;
+class UWorld;
+
+/** Owns server-side delivery round flow. */
+UCLASS(Blueprintable)
+class WEIRDPACKAGE_API AWeirdPackageGameMode : public AGameModeBase
+{
+	GENERATED_BODY()
+
+public:
+	AWeirdPackageGameMode();
+
+	/** Optional round data. Existing manually placed packages continue to work when this is empty. */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Delivery|Round")
+	TObjectPtr<UDeliveryRoundDefinition> RoundDefinition;
+
+	/** Spawn every optional candidate into the warehouse. Players choose an optional order by physically loading it. */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Delivery|Round")
+	bool bSpawnAllOptionalOrderCandidates = true;
+
+	/** Legacy test filter. Used only while bSpawnAllOptionalOrderCandidates is disabled. */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Delivery|Round", meta = (EditCondition = "!bSpawnAllOptionalOrderCandidates", EditConditionHides))
+	TArray<FName> PreselectedOptionalOrderIds;
+
+	/** Destination world loaded when the truck departs. Leave empty to retain the current one-map test flow. */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Delivery|Dispatch", meta = (AllowedClasses = "/Script/Engine.World"))
+	TSoftObjectPtr<UWorld> DeliveryMap;
+
+	/** Warehouse world loaded after the result screen. */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Delivery|Dispatch", meta = (AllowedClasses = "/Script/Engine.World"))
+	TSoftObjectPtr<UWorld> WarehouseMap;
+
+	/** Legacy failure test option. Leave disabled while the result UI handles the round transition. */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Delivery|Failure")
+	bool bPauseOnDeliveryFailure = false;
+
+	/** Legacy test option that restarts the current map instead of waiting for the result UI. */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Delivery|Round")
+	bool bAutoRestartRoundOnEnd = false;
+
+	/** Delay before the temporary automatic restart. */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Delivery|Round", meta = (ClampMin = "0.1"))
+	float RoundRestartDelay = 3.0f;
+
+	/** Called by the game state exactly once when the team rating reaches its minimum. */
+	void HandleDeliveryFailure(AWeirdPackageGameState* DeliveryGameState);
+
+	/** Called by the game state once every required package has been delivered. */
+	void HandleDeliverySuccess(AWeirdPackageGameState* DeliveryGameState);
+
+	/** Restarts the current level and therefore begins a fresh delivery round. */
+	UFUNCTION(BlueprintCallable, Category = "Delivery|Round")
+	void RestartCurrentRound();
+
+	/** Starts delivery from a loaded truck, travelling when DeliveryMap is configured. Server-only. */
+	bool BeginDispatchFromCargo(ATruckCargoZone* CargoZone);
+
+	/** Saves the settled rating and sends every player back to the warehouse. Server-only. */
+	bool ReturnToWarehouse();
+
+	/** Records one player's one-way approval to return after the round. Server-only. */
+	void RegisterReturnToWarehouseVote(APlayerController* VotingPlayer);
+
+	/** Time allowed for remaining players to vote after at least half of the players approve. */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Delivery|Return Vote", meta = (ClampMin = "1.0"))
+	float ReturnVoteCountdownDuration = 10.0f;
+
+	/** Blueprint hook for later failure UI, sound, or a result screen. */
+	UFUNCTION(BlueprintImplementableEvent, Category = "Delivery|Failure")
+	void OnDeliveryFailed(AWeirdPackageGameState* DeliveryGameState);
+
+	/** Blueprint hook for later success UI, sound, or a result screen. */
+	UFUNCTION(BlueprintImplementableEvent, Category = "Delivery|Success")
+	void OnDeliverySucceeded(AWeirdPackageGameState* DeliveryGameState);
+
+protected:
+	virtual void InitGame(const FString& MapName, const FString& Options, FString& ErrorMessage) override;
+	virtual void BeginPlay() override;
+	virtual void PostLogin(APlayerController* NewPlayer) override;
+	virtual void Logout(AController* Exiting) override;
+
+	void SpawnConfiguredRoundPackages();
+	void PrepareRoundDisplayAddresses();
+	FText ResolveDisplayAddress(FName AddressId, const FText& FallbackAddress) const;
+	void AssignRandomRecipientNames(TArray<FDeliveryOrderDefinition>& Orders) const;
+	void AssignRandomPackageClasses(TArray<FDeliveryOrderDefinition>& Orders) const;
+	void BuildOrdersForCurrentRound(TArray<FDeliveryOrderDefinition>& OutOrders) const;
+	void SpawnOrder(const FDeliveryOrderDefinition& Order, const TMap<FName, ADeliveryPackageSpawnPoint*>& SpawnPoints);
+	bool SpawnPendingDispatchPackages();
+	ADeliveryTruckArrivalAnchor* FindDeliveryTruckArrivalAnchor() const;
+	void ScheduleRoundRestart();
+	void InitializeReturnToWarehouseVote();
+	void EvaluateReturnToWarehouseVote();
+	void HandleReturnVoteCountdownTick();
+	void GetReturnVoteCounts(int32& OutVoteCount, int32& OutTotalPlayerCount, int32& OutRequiredVoteCount) const;
+
+	FTimerHandle RoundRestartTimerHandle;
+	FTimerHandle ReturnVoteCountdownTimerHandle;
+	TSet<TWeakObjectPtr<APlayerState>> ReturnToWarehouseVoters;
+	int32 ReturnVoteSecondsRemaining = 0;
+	bool bReturnVoteCountdownActive = false;
+	bool bReturnToWarehouseRequested = false;
+};
