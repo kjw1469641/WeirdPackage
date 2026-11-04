@@ -7,8 +7,12 @@
 #include "WheeledVehiclePawn.h"
 #include "DeliveryTruck.generated.h"
 
+class ADeliveryPackage;
 class AWeirdPackageCharacter;
+class UBoxComponent;
+class UMaterialInterface;
 class UCameraComponent;
+class UStaticMeshComponent;
 class UInputAction;
 class USceneComponent;
 class USpringArmComponent;
@@ -65,6 +69,92 @@ public:
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Delivery Truck|Passengers")
 	TObjectPtr<USceneComponent> CargoExitPoint;
 
+	/** Rear overhead door. Pivot is the top hinge edge; positive pitch folds it in under the cargo roof. */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Delivery Truck|Cargo")
+	TObjectPtr<UStaticMeshComponent> CargoDoorMesh;
+
+	/** Blocks the door opening while the door is fully closed. Not welded to the vehicle body. */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Delivery Truck|Cargo")
+	TObjectPtr<UBoxComponent> CargoDoorCollision;
+
+	/** Flat deck at floor height that carries the ramp out past the rear bumper. Ramp mesh scaled along X. */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Delivery Truck|Cargo")
+	TObjectPtr<UStaticMeshComponent> CargoDeckMesh;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Delivery Truck|Cargo")
+	TObjectPtr<UBoxComponent> CargoDeckCollision;
+
+	/** Loading ramp hinged on the deck's outer edge. Pivot is its truck-side top edge; it extends towards -X. */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Delivery Truck|Cargo")
+	TObjectPtr<UStaticMeshComponent> CargoRampMesh;
+
+	/** Walkable ramp surface, enabled only while the ramp is fully deployed. */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Delivery Truck|Cargo")
+	TObjectPtr<UBoxComponent> CargoRampCollision;
+
+	/** Cargo shelf on the left wall. Pivot is the bottom of its wall side; it extends +X (centred) and +Y. */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Delivery Truck|Cargo Slots")
+	TObjectPtr<UStaticMeshComponent> CargoShelfLeft;
+
+	/** Cargo shelf on the right wall (yaw 180). */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Delivery Truck|Cargo Slots")
+	TObjectPtr<UStaticMeshComponent> CargoShelfRight;
+
+	/** Cab seats (SM_DeliveryTruck_Seat, faces +X). Decorative, no collision: nobody walks in the cab. */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Delivery Truck|Seats")
+	TObjectPtr<UStaticMeshComponent> CabSeatDriver;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Delivery Truck|Seats")
+	TObjectPtr<UStaticMeshComponent> CabSeatPassenger;
+
+	/** Cab dressing seen through the windows. Pivot: centre of its windshield-side top edge. */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Delivery Truck|Seats")
+	TObjectPtr<UStaticMeshComponent> CabDashboard;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Delivery Truck|Seats")
+	TObjectPtr<UStaticMeshComponent> CabSteeringWheel;
+
+	/** Cargo seats deep inside the cargo area, facing each other across the aisle. They collide. */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Delivery Truck|Seats")
+	TObjectPtr<UStaticMeshComponent> CargoSeatLeft;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Delivery Truck|Seats")
+	TObjectPtr<UStaticMeshComponent> CargoSeatRight;
+
+	/** Local-only translucent copy of the held package shown in the slot it would go into. */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Delivery Truck|Cargo Slots")
+	TObjectPtr<UStaticMeshComponent> CargoSlotPreview;
+
+	/** Package in each cargo slot: left shelf slots first, then right. Index = shelf * 9 + level * 3 + column. */
+	UPROPERTY(Replicated, VisibleInstanceOnly, BlueprintReadOnly, Category = "Delivery Truck|Cargo Slots")
+	TArray<TObjectPtr<ADeliveryPackage>> CargoSlotPackages;
+
+	UFUNCTION(BlueprintPure, Category = "Delivery Truck|Cargo Slots")
+	int32 GetCargoSlotCount() const;
+
+	/** World transform of a slot's package centre. */
+	UFUNCTION(BlueprintPure, Category = "Delivery Truck|Cargo Slots")
+	FTransform GetCargoSlotTransform(int32 SlotIndex) const;
+
+	UFUNCTION(BlueprintPure, Category = "Delivery Truck|Cargo Slots")
+	bool IsCargoSlotFree(int32 SlotIndex) const;
+
+	/**
+	 * Free slot the view ray points at, or INDEX_NONE. The slot centre must lie within CargoSlotFocusRadius of the
+	 * ray and be visible (truck walls block it; the shelves, stored packages, Viewer and HeldActor do not).
+	 */
+	int32 FindFreeCargoSlotInView(const FVector& ViewLocation, const FVector& ViewDirection, float MaxDistance, const AActor* Viewer, const AActor* HeldActor) const;
+
+	/** Server-only. Seats the package in the slot: physics off, attached to the shelf, rules paused. */
+	bool StorePackageInCargoSlot(ADeliveryPackage* Package, int32 SlotIndex);
+
+	/** Server-only. Frees the package's slot and restores physics. Returns false if it was not stored here. */
+	bool RemovePackageFromCargo(ADeliveryPackage* Package);
+
+	/** Local presentation only. */
+	void ShowCargoSlotPreview(int32 SlotIndex, const ADeliveryPackage* Package);
+	void HideCargoSlotPreview();
+
 	/** Character currently driving this truck. One truck accepts only one driver. */
 	UPROPERTY(ReplicatedUsing = OnRep_DriverCharacter, VisibleAnywhere, BlueprintReadOnly, Category = "Delivery Truck|Driver")
 	TObjectPtr<AWeirdPackageCharacter> DriverCharacter;
@@ -85,6 +175,7 @@ public:
 
 protected:
 	virtual void BeginPlay() override;
+	virtual void Tick(float DeltaSeconds) override;
 	virtual void SetupPlayerInputComponent(UInputComponent* PlayerInputComponent) override;
 	virtual void PossessedBy(AController* NewController) override;
 	virtual void PawnClientRestart() override;
@@ -186,9 +277,84 @@ protected:
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Delivery Truck|Driver", meta = (ClampMin = "0.05"))
 	float ParkCheckInterval = 0.2f;
 
+	/** Cargo opens once the truck has no driver and stays at or below this speed (cm/s)... */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Delivery Truck|Cargo", meta = (ClampMin = "0.0"))
+	float CargoOpenSpeed = 30.0f;
+
+	/** ...for this many seconds. */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Delivery Truck|Cargo", meta = (ClampMin = "0.0"))
+	float CargoOpenDelay = 1.0f;
+
+	/** Cargo closes when a driver gets in or the truck moves faster than this (cm/s). */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Delivery Truck|Cargo", meta = (ClampMin = "0.0"))
+	float CargoCloseSpeed = 100.0f;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Delivery Truck|Cargo", meta = (ClampMin = "0.05"))
+	float CargoDoorDuration = 1.2f;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Delivery Truck|Cargo", meta = (ClampMin = "0.05"))
+	float CargoRampDuration = 1.2f;
+
+	/** Door pitch when fully open. The closed door leans back ~6 degrees, so 96 leaves it level under the roof. */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Delivery Truck|Cargo")
+	float CargoDoorOpenPitch = 96.0f;
+
+	/** Deck hinge (top of the door sill) in vehicle space. */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Delivery Truck|Cargo")
+	FVector CargoRampHinge = FVector(-362.8f, 0.0f, 95.6f);
+
+	/** Flat deck length. Must clear the rear bumper, which sticks out ~48 cm behind the sill. */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Delivery Truck|Cargo", meta = (ClampMin = "1.0"))
+	float CargoDeckLength = 60.0f;
+
+	/** Must match SM_DeliveryTruck_Ramp. Deck and ramp stow end to end under the floor. */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Delivery Truck|Cargo", meta = (ClampMin = "1.0"))
+	float CargoRampLength = 220.0f;
+
+	/** Ramp pitch when deployed; asin(hinge height / ramp length) puts its end on flat ground. */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Delivery Truck|Cargo")
+	float CargoRampDeployedPitch = 25.8f;
+
+	/** Replicated target state. Each machine animates towards it locally. */
+	UPROPERTY(Replicated, VisibleInstanceOnly, BlueprintReadOnly, Category = "Delivery Truck|Cargo")
+	bool bCargoOpen = false;
+
+	/** Slot column centres along each shelf's X axis. */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Delivery Truck|Cargo Slots")
+	TArray<float> CargoSlotColumnOffsets = { -68.0f, 0.0f, 68.0f };
+
+	/** Package centre heights above the shelf pivot: board tops 4/66/128 cm plus half a 51.2 cm box. */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Delivery Truck|Cargo Slots")
+	TArray<float> CargoSlotLevelHeights = { 29.6f, 91.6f, 153.6f };
+
+	/** Package centre distance from the wall (shelf depth is 60 cm). */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Delivery Truck|Cargo Slots")
+	float CargoSlotDepth = 30.0f;
+
+	/** How close the view ray must pass to a slot centre to target it. */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Delivery Truck|Cargo Slots", meta = (ClampMin = "1.0"))
+	float CargoSlotFocusRadius = 35.0f;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Delivery Truck|Cargo Slots")
+	TObjectPtr<UMaterialInterface> CargoSlotPreviewMaterial;
+
 private:
+	UStaticMeshComponent* GetCargoShelfForSlot(int32 SlotIndex) const;
+	FTransform GetCargoSlotLocalTransform(int32 SlotIndex) const;
+	/** Places a package-mesh component so its bounds centre sits on the slot centre. */
+	FTransform GetCargoSlotMeshTransform(int32 SlotIndex, const UStaticMeshComponent* PackageMesh) const;
+
 	void ApplyCoastingBrake();
 	void TryParkUnoccupied();
+	void UpdateCargoOpenState(float DeltaSeconds);
+	void UpdateCargoAnimation(float DeltaSeconds);
+	void ApplyCargoPose();
 
 	FTimerHandle ParkCheckTimerHandle;
+
+	/** Seconds the truck has been unoccupied and slow enough to open the cargo. Server only. */
+	float CargoOpenTimer = 0.0f;
+
+	/** 0 = closed, 0..1 door opening, 1..2 ramp deploying, 2 = fully open. */
+	float CargoAnimProgress = 0.0f;
 };

@@ -8,10 +8,16 @@
 #include "Camera/CameraComponent.h"
 #include "ChaosVehicleMovementComponent.h"
 #include "ChaosWheeledVehicleMovementComponent.h"
+#include "Components/BoxComponent.h"
 #include "Components/CapsuleComponent.h"
 #include "Components/SceneComponent.h"
 #include "Components/SkeletalMeshComponent.h"
+#include "Components/StaticMeshComponent.h"
+#include "Engine/StaticMesh.h"
+#include "Materials/MaterialInterface.h"
+#include "WeirdPackage/Gameplay/DeliveryPackage.h"
 #include "EnhancedInputComponent.h"
+#include "Engine/CollisionProfile.h"
 #include "Engine/DamageEvents.h"
 #include "Engine/World.h"
 #include "GameFramework/CharacterMovementComponent.h"
@@ -50,13 +56,13 @@ ADeliveryTruck::ADeliveryTruck(const FObjectInitializer& ObjectInitializer)
 
 	CargoRoot = CreateDefaultSubobject<USceneComponent>(TEXT("CargoRoot"));
 	CargoRoot->SetupAttachment(GetMesh());
-	CargoRoot->SetRelativeLocation(FVector(-95.0f, 0.0f, 75.0f));
+	CargoRoot->SetRelativeLocation(FVector(-119.0f, 0.0f, 96.0f));
 
 	CameraBoom = CreateDefaultSubobject<USpringArmComponent>(TEXT("CameraBoom"));
 	CameraBoom->SetupAttachment(GetMesh());
-	CameraBoom->SetRelativeLocation(FVector(-20.0f, 0.0f, 230.0f));
+	CameraBoom->SetRelativeLocation(FVector(-25.0f, 0.0f, 288.0f));
 	CameraBoom->SetRelativeRotation(FRotator(-12.0f, 0.0f, 0.0f));
-	CameraBoom->TargetArmLength = 650.0f;
+	CameraBoom->TargetArmLength = 800.0f;
 	CameraBoom->bUsePawnControlRotation = true;
 	CameraBoom->bEnableCameraLag = true;
 	CameraBoom->CameraLagSpeed = 8.0f;
@@ -67,35 +73,204 @@ ADeliveryTruck::ADeliveryTruck(const FObjectInitializer& ObjectInitializer)
 
 	DriverSeat = CreateDefaultSubobject<USceneComponent>(TEXT("DriverSeat"));
 	DriverSeat->SetupAttachment(GetMesh());
-	DriverSeat->SetRelativeLocation(FVector(105.0f, -48.0f, 105.0f));
+	DriverSeat->SetRelativeLocation(FVector(131.0f, -60.0f, 131.0f));
 
 	EntryPoint = CreateDefaultSubobject<USceneComponent>(TEXT("EntryPoint"));
 	EntryPoint->SetupAttachment(GetMesh());
-	EntryPoint->SetRelativeLocation(FVector(100.0f, -155.0f, 80.0f));
+	EntryPoint->SetRelativeLocation(FVector(125.0f, -194.0f, 100.0f));
 
 	PassengerSeat1 = CreateDefaultSubobject<USceneComponent>(TEXT("PassengerSeat1"));
 	PassengerSeat1->SetupAttachment(GetMesh());
-	PassengerSeat1->SetRelativeLocation(FVector(105.0f, 48.0f, 105.0f));
+	PassengerSeat1->SetRelativeLocation(FVector(131.0f, 60.0f, 131.0f));
 
 	PassengerSeat2 = CreateDefaultSubobject<USceneComponent>(TEXT("PassengerSeat2"));
 	PassengerSeat2->SetupAttachment(GetMesh());
-	PassengerSeat2->SetRelativeLocation(FVector(-95.0f, -48.0f, 100.0f));
+	PassengerSeat2->SetRelativeLocation(FVector(-25.0f, -85.0f, 140.0f));
 
 	PassengerSeat3 = CreateDefaultSubobject<USceneComponent>(TEXT("PassengerSeat3"));
 	PassengerSeat3->SetupAttachment(GetMesh());
-	PassengerSeat3->SetRelativeLocation(FVector(-95.0f, 48.0f, 100.0f));
+	PassengerSeat3->SetRelativeLocation(FVector(-25.0f, 85.0f, 140.0f));
 
 	ExitPoint = CreateDefaultSubobject<USceneComponent>(TEXT("ExitPoint"));
 	ExitPoint->SetupAttachment(GetMesh());
-	ExitPoint->SetRelativeLocation(FVector(100.0f, -155.0f, 110.0f));
+	ExitPoint->SetRelativeLocation(FVector(125.0f, -210.0f, 110.0f));
 
 	PassengerExitPoint = CreateDefaultSubobject<USceneComponent>(TEXT("PassengerExitPoint"));
 	PassengerExitPoint->SetupAttachment(GetMesh());
-	PassengerExitPoint->SetRelativeLocation(FVector(100.0f, 155.0f, 110.0f));
+	PassengerExitPoint->SetRelativeLocation(FVector(125.0f, 210.0f, 110.0f));
 
 	CargoExitPoint = CreateDefaultSubobject<USceneComponent>(TEXT("CargoExitPoint"));
 	CargoExitPoint->SetupAttachment(GetMesh());
-	CargoExitPoint->SetRelativeLocation(FVector(-400.0f, 0.0f, 110.0f));
+	CargoExitPoint->SetRelativeLocation(FVector(-680.0f, 0.0f, 110.0f));
+
+	// Door, ramp and shelves collide through separate kinematic shapes. They are not welded to the
+	// vehicle body (welded shapes would change the chassis mass and moving ones would re-weld) and
+	// ignore the vehicle channel so they never push the truck itself.
+	auto ConfigureCargoCollision = [](UPrimitiveComponent* Primitive)
+	{
+		Primitive->BodyInstance.bAutoWeld = false;
+		Primitive->SetCollisionProfileName(UCollisionProfile::BlockAll_ProfileName);
+		Primitive->SetCollisionResponseToChannel(ECC_Vehicle, ECR_Ignore);
+		Primitive->SetCanEverAffectNavigation(false);
+		if (UBoxComponent* Box = Cast<UBoxComponent>(Primitive))
+		{
+			Box->SetHiddenInGame(true);
+		}
+	};
+
+	CargoDoorMesh = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("CargoDoorMesh"));
+	CargoDoorMesh->SetupAttachment(GetMesh());
+	CargoDoorMesh->SetRelativeLocation(FVector(-344.15f, 0.0f, 289.17f));
+	CargoDoorMesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	CargoDoorMesh->SetCanEverAffectNavigation(false);
+
+	CargoDoorCollision = CreateDefaultSubobject<UBoxComponent>(TEXT("CargoDoorCollision"));
+	CargoDoorCollision->SetupAttachment(CargoDoorMesh);
+	CargoDoorCollision->SetRelativeLocation(FVector(-10.5f, 0.0f, -96.8f));
+	CargoDoorCollision->SetBoxExtent(FVector(10.5f, 84.0f, 96.8f));
+	ConfigureCargoCollision(CargoDoorCollision);
+
+	// The deck reuses the ramp mesh scaled along X; its collision box inherits that scale.
+	CargoDeckMesh = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("CargoDeckMesh"));
+	CargoDeckMesh->SetupAttachment(GetMesh());
+	CargoDeckMesh->SetRelativeLocation(CargoRampHinge + FVector(CargoDeckLength + CargoRampLength, 0.0f, 0.0f));
+	CargoDeckMesh->SetRelativeScale3D(FVector(CargoDeckLength / CargoRampLength, 1.0f, 1.0f));
+	CargoDeckMesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	CargoDeckMesh->SetCanEverAffectNavigation(false);
+	CargoDeckMesh->SetVisibility(false);
+
+	CargoDeckCollision = CreateDefaultSubobject<UBoxComponent>(TEXT("CargoDeckCollision"));
+	CargoDeckCollision->SetupAttachment(CargoDeckMesh);
+	CargoDeckCollision->SetRelativeLocation(FVector(-110.0f, 0.0f, -2.0f));
+	CargoDeckCollision->SetBoxExtent(FVector(110.0f, 70.0f, 2.0f));
+	ConfigureCargoCollision(CargoDeckCollision);
+	CargoDeckCollision->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+
+	CargoRampMesh = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("CargoRampMesh"));
+	CargoRampMesh->SetupAttachment(GetMesh());
+	CargoRampMesh->SetRelativeLocation(CargoRampHinge + FVector(CargoRampLength, 0.0f, 0.0f));
+	CargoRampMesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	CargoRampMesh->SetCanEverAffectNavigation(false);
+	CargoRampMesh->SetVisibility(false);
+
+	CargoRampCollision = CreateDefaultSubobject<UBoxComponent>(TEXT("CargoRampCollision"));
+	CargoRampCollision->SetupAttachment(CargoRampMesh);
+	CargoRampCollision->SetRelativeLocation(FVector(-110.0f, 0.0f, -2.0f));
+	CargoRampCollision->SetBoxExtent(FVector(110.0f, 70.0f, 2.0f));
+	ConfigureCargoCollision(CargoRampCollision);
+	CargoRampCollision->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+
+	static ConstructorHelpers::FObjectFinder<UStaticMesh> CargoDoorFinder(TEXT("/Game/Vehicles/DeliveryTruck/SM_DeliveryTruck_CargoDoor.SM_DeliveryTruck_CargoDoor"));
+	if (CargoDoorFinder.Succeeded())
+	{
+		CargoDoorMesh->SetStaticMesh(CargoDoorFinder.Object);
+	}
+
+	static ConstructorHelpers::FObjectFinder<UStaticMesh> CargoRampFinder(TEXT("/Game/Vehicles/DeliveryTruck/SM_DeliveryTruck_Ramp.SM_DeliveryTruck_Ramp"));
+	if (CargoRampFinder.Succeeded())
+	{
+		CargoDeckMesh->SetStaticMesh(CargoRampFinder.Object);
+		CargoRampMesh->SetStaticMesh(CargoRampFinder.Object);
+	}
+
+	CargoShelfLeft = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("CargoShelfLeft"));
+	CargoShelfLeft->SetupAttachment(GetMesh());
+	CargoShelfLeft->SetRelativeLocation(FVector(-225.0f, -125.0f, 95.6f));
+	ConfigureCargoCollision(CargoShelfLeft);
+
+	CargoShelfRight = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("CargoShelfRight"));
+	CargoShelfRight->SetupAttachment(GetMesh());
+	CargoShelfRight->SetRelativeLocationAndRotation(FVector(-225.0f, 125.0f, 95.6f), FRotator(0.0f, 180.0f, 0.0f));
+	ConfigureCargoCollision(CargoShelfRight);
+
+	static ConstructorHelpers::FObjectFinder<UStaticMesh> CargoShelfFinder(TEXT("/Game/Vehicles/DeliveryTruck/SM_DeliveryTruck_Shelf.SM_DeliveryTruck_Shelf"));
+	if (CargoShelfFinder.Succeeded())
+	{
+		CargoShelfLeft->SetStaticMesh(CargoShelfFinder.Object);
+		CargoShelfRight->SetStaticMesh(CargoShelfFinder.Object);
+	}
+
+	// Seats sit on the 95.6 cm floor level. The seat mesh (real-world size, 67x53x105 cm) faces +X with
+	// its pivot at the floor centre. All four are drawn 1.5x; the cab seats sit against the partition.
+	CabSeatDriver = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("CabSeatDriver"));
+	CabSeatDriver->SetupAttachment(GetMesh());
+	CabSeatDriver->SetRelativeLocation(FVector(100.0f, -60.0f, 95.6f));
+	CabSeatDriver->SetRelativeScale3D(FVector(1.5f));
+	CabSeatDriver->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	CabSeatDriver->SetCanEverAffectNavigation(false);
+
+	CabSeatPassenger = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("CabSeatPassenger"));
+	CabSeatPassenger->SetupAttachment(GetMesh());
+	CabSeatPassenger->SetRelativeLocation(FVector(100.0f, 60.0f, 95.6f));
+	CabSeatPassenger->SetRelativeScale3D(FVector(1.5f));
+	CabSeatPassenger->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	CabSeatPassenger->SetCanEverAffectNavigation(false);
+
+	// Dashboard and wheel transforms were tuned by hand in BP_DeliveryTruck. The truck mesh has a firewall
+	// at x ~201 (windshield bottom edge) that hides the dashboard front and the hood cavity.
+	CabDashboard = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("CabDashboard"));
+	CabDashboard->SetupAttachment(GetMesh());
+	CabDashboard->SetRelativeLocation(FVector(207.0f, 0.0f, 173.0f));
+	CabDashboard->SetRelativeScale3D(FVector(3.031f, 1.931f, 1.75f));
+	CabDashboard->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	CabDashboard->SetCanEverAffectNavigation(false);
+
+	CabSteeringWheel = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("CabSteeringWheel"));
+	CabSteeringWheel->SetupAttachment(GetMesh());
+	CabSteeringWheel->SetRelativeLocationAndRotation(FVector(182.0f, -60.0f, 174.0f), FRotator(0.0f, 0.0f, -10.0f));
+	CabSteeringWheel->SetRelativeScale3D(FVector(1.5f));
+	CabSteeringWheel->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	CabSteeringWheel->SetCanEverAffectNavigation(false);
+
+	static ConstructorHelpers::FObjectFinder<UStaticMesh> DashboardFinder(TEXT("/Game/Vehicles/DeliveryTruck/SM_DeliveryTruck_Dashboard.SM_DeliveryTruck_Dashboard"));
+	if (DashboardFinder.Succeeded())
+	{
+		CabDashboard->SetStaticMesh(DashboardFinder.Object);
+	}
+
+	static ConstructorHelpers::FObjectFinder<UStaticMesh> SteeringWheelFinder(TEXT("/Game/Vehicles/DeliveryTruck/SM_DeliveryTruck_SteeringWheel.SM_DeliveryTruck_SteeringWheel"));
+	if (SteeringWheelFinder.Succeeded())
+	{
+		CabSteeringWheel->SetStaticMesh(SteeringWheelFinder.Object);
+	}
+
+	CargoSeatLeft = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("CargoSeatLeft"));
+	CargoSeatLeft->SetupAttachment(GetMesh());
+	CargoSeatLeft->SetRelativeLocationAndRotation(FVector(-25.0f, -74.6f, 95.6f), FRotator(0.0f, 90.0f, 0.0f));
+	CargoSeatLeft->SetRelativeScale3D(FVector(1.5f));
+	ConfigureCargoCollision(CargoSeatLeft);
+
+	CargoSeatRight = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("CargoSeatRight"));
+	CargoSeatRight->SetupAttachment(GetMesh());
+	CargoSeatRight->SetRelativeLocationAndRotation(FVector(-25.0f, 74.6f, 95.6f), FRotator(0.0f, -90.0f, 0.0f));
+	CargoSeatRight->SetRelativeScale3D(FVector(1.5f));
+	ConfigureCargoCollision(CargoSeatRight);
+
+	static ConstructorHelpers::FObjectFinder<UStaticMesh> SeatFinder(TEXT("/Game/Vehicles/DeliveryTruck/SM_DeliveryTruck_Seat.SM_DeliveryTruck_Seat"));
+	if (SeatFinder.Succeeded())
+	{
+		CabSeatDriver->SetStaticMesh(SeatFinder.Object);
+		CabSeatPassenger->SetStaticMesh(SeatFinder.Object);
+		CargoSeatLeft->SetStaticMesh(SeatFinder.Object);
+		CargoSeatRight->SetStaticMesh(SeatFinder.Object);
+	}
+
+	CargoSlotPreview = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("CargoSlotPreview"));
+	CargoSlotPreview->SetupAttachment(GetMesh());
+	CargoSlotPreview->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	CargoSlotPreview->SetCanEverAffectNavigation(false);
+	CargoSlotPreview->SetCastShadow(false);
+	CargoSlotPreview->SetVisibility(false);
+
+	static ConstructorHelpers::FObjectFinder<UMaterialInterface> CargoSlotPreviewMaterialFinder(TEXT("/Game/Vehicles/DeliveryTruck/M_CargoSlotPreview.M_CargoSlotPreview"));
+	if (CargoSlotPreviewMaterialFinder.Succeeded())
+	{
+		CargoSlotPreviewMaterial = CargoSlotPreviewMaterialFinder.Object;
+	}
+
+	CargoSlotPackages.SetNum(GetCargoSlotCount());
+
+	PrimaryActorTick.bCanEverTick = true;
 
 	PassengerCharacters.SetNum(3);
 
@@ -128,6 +303,111 @@ void ADeliveryTruck::BeginPlay()
 {
 	Super::BeginPlay();
 	ApplyCoastingBrake();
+	CargoAnimProgress = bCargoOpen ? 2.0f : 0.0f;
+	ApplyCargoPose();
+	if (HasAuthority())
+	{
+		// Blueprint defaults may change the shelf layout after construction.
+		CargoSlotPackages.SetNum(GetCargoSlotCount());
+	}
+}
+
+void ADeliveryTruck::Tick(float DeltaSeconds)
+{
+	Super::Tick(DeltaSeconds);
+	if (HasAuthority())
+	{
+		UpdateCargoOpenState(DeltaSeconds);
+	}
+	UpdateCargoAnimation(DeltaSeconds);
+}
+
+void ADeliveryTruck::UpdateCargoOpenState(float DeltaSeconds)
+{
+	const UChaosVehicleMovementComponent* VehicleMovement = GetVehicleMovementComponent();
+	const float Speed = VehicleMovement ? FMath::Abs(VehicleMovement->GetForwardSpeed()) : 0.0f;
+
+	bool bShouldOpen = bCargoOpen;
+	if (IsValid(DriverCharacter) || Speed > CargoCloseSpeed)
+	{
+		CargoOpenTimer = 0.0f;
+		bShouldOpen = false;
+	}
+	else if (Speed <= CargoOpenSpeed)
+	{
+		CargoOpenTimer += DeltaSeconds;
+		bShouldOpen = bShouldOpen || CargoOpenTimer >= CargoOpenDelay;
+	}
+	else
+	{
+		CargoOpenTimer = 0.0f;
+	}
+
+	if (bShouldOpen != bCargoOpen)
+	{
+		bCargoOpen = bShouldOpen;
+		ForceNetUpdate();
+	}
+}
+
+void ADeliveryTruck::UpdateCargoAnimation(float DeltaSeconds)
+{
+	const float Target = bCargoOpen ? 2.0f : 0.0f;
+	if (FMath::IsNearlyEqual(CargoAnimProgress, Target))
+	{
+		return;
+	}
+
+	// Opening runs door then ramp; closing runs ramp then door. Each stage stops at the
+	// boundary for this frame so the two stages keep their own durations.
+	const bool bOpening = Target > CargoAnimProgress;
+	const bool bDoorStage = bOpening ? CargoAnimProgress < 1.0f : CargoAnimProgress <= 1.0f;
+	const float StageDuration = bDoorStage ? CargoDoorDuration : CargoRampDuration;
+	const float StageLimit = bOpening ? (bDoorStage ? 1.0f : 2.0f) : (bDoorStage ? 0.0f : 1.0f);
+	CargoAnimProgress = FMath::FInterpConstantTo(CargoAnimProgress, StageLimit, DeltaSeconds, 1.0f / FMath::Max(StageDuration, KINDA_SMALL_NUMBER));
+	ApplyCargoPose();
+}
+
+void ADeliveryTruck::ApplyCargoPose()
+{
+	const float DoorAlpha = FMath::Clamp(CargoAnimProgress, 0.0f, 1.0f);
+	const float RampAlpha = FMath::Clamp(CargoAnimProgress - 1.0f, 0.0f, 1.0f);
+
+	if (CargoDoorMesh)
+	{
+		CargoDoorMesh->SetRelativeRotation(FRotator(CargoDoorOpenPitch * FMath::SmoothStep(0.0f, 1.0f, DoorAlpha), 0.0f, 0.0f));
+	}
+	if (CargoDoorCollision)
+	{
+		CargoDoorCollision->SetCollisionEnabled(DoorAlpha <= 0.0f ? ECollisionEnabled::QueryAndPhysics : ECollisionEnabled::NoCollision);
+	}
+
+	// Deck and ramp stow end to end under the floor. First 60%: both slide out flat (sunk slightly
+	// to avoid z-fighting with the floor). Rest: the ramp tilts down from the deck's outer edge.
+	const float Slide = FMath::SmoothStep(0.0f, 0.6f, RampAlpha);
+	const float Tilt = FMath::SmoothStep(0.6f, 1.0f, RampAlpha);
+	const FVector DeckPivot = CargoRampHinge + FVector((CargoDeckLength + CargoRampLength) * (1.0f - Slide), 0.0f, -5.0f * (1.0f - Slide));
+	const ECollisionEnabled::Type RampCollision = RampAlpha >= 1.0f ? ECollisionEnabled::QueryAndPhysics : ECollisionEnabled::NoCollision;
+
+	if (CargoDeckMesh)
+	{
+		CargoDeckMesh->SetRelativeLocation(DeckPivot);
+		CargoDeckMesh->SetVisibility(RampAlpha > 0.0f);
+	}
+	if (CargoDeckCollision)
+	{
+		CargoDeckCollision->SetCollisionEnabled(RampCollision);
+	}
+	if (CargoRampMesh)
+	{
+		CargoRampMesh->SetRelativeLocation(DeckPivot - FVector(CargoDeckLength, 0.0f, 0.0f));
+		CargoRampMesh->SetRelativeRotation(FRotator(CargoRampDeployedPitch * Tilt, 0.0f, 0.0f));
+		CargoRampMesh->SetVisibility(RampAlpha > 0.0f);
+	}
+	if (CargoRampCollision)
+	{
+		CargoRampCollision->SetCollisionEnabled(RampCollision);
+	}
 }
 
 void ADeliveryTruck::SetupPlayerInputComponent(UInputComponent* PlayerInputComponent)
@@ -688,4 +968,199 @@ void ADeliveryTruck::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLi
 	Super::GetLifetimeReplicatedProps(OutLifetimeProps);
 	DOREPLIFETIME(ADeliveryTruck, DriverCharacter);
 	DOREPLIFETIME(ADeliveryTruck, PassengerCharacters);
+	DOREPLIFETIME(ADeliveryTruck, bCargoOpen);
+	DOREPLIFETIME(ADeliveryTruck, CargoSlotPackages);
+}
+
+int32 ADeliveryTruck::GetCargoSlotCount() const
+{
+	return 2 * CargoSlotColumnOffsets.Num() * CargoSlotLevelHeights.Num();
+}
+
+UStaticMeshComponent* ADeliveryTruck::GetCargoShelfForSlot(int32 SlotIndex) const
+{
+	const int32 SlotsPerShelf = CargoSlotColumnOffsets.Num() * CargoSlotLevelHeights.Num();
+	if (SlotsPerShelf <= 0 || SlotIndex < 0 || SlotIndex >= GetCargoSlotCount())
+	{
+		return nullptr;
+	}
+	return SlotIndex < SlotsPerShelf ? CargoShelfLeft.Get() : CargoShelfRight.Get();
+}
+
+FTransform ADeliveryTruck::GetCargoSlotLocalTransform(int32 SlotIndex) const
+{
+	const int32 Columns = CargoSlotColumnOffsets.Num();
+	const int32 SlotsPerShelf = Columns * CargoSlotLevelHeights.Num();
+	if (SlotsPerShelf <= 0 || SlotIndex < 0 || SlotIndex >= GetCargoSlotCount())
+	{
+		return FTransform::Identity;
+	}
+	const int32 ShelfSlot = SlotIndex % SlotsPerShelf;
+	return FTransform(FVector(
+		CargoSlotColumnOffsets[ShelfSlot % Columns],
+		CargoSlotDepth,
+		CargoSlotLevelHeights[ShelfSlot / Columns]));
+}
+
+FTransform ADeliveryTruck::GetCargoSlotTransform(int32 SlotIndex) const
+{
+	const UStaticMeshComponent* Shelf = GetCargoShelfForSlot(SlotIndex);
+	if (!Shelf)
+	{
+		return GetActorTransform();
+	}
+	FTransform SlotTransform = GetCargoSlotLocalTransform(SlotIndex) * Shelf->GetComponentTransform();
+	SlotTransform.SetScale3D(FVector::OneVector);
+	return SlotTransform;
+}
+
+FTransform ADeliveryTruck::GetCargoSlotMeshTransform(int32 SlotIndex, const UStaticMeshComponent* PackageMesh) const
+{
+	const FTransform SlotTransform = GetCargoSlotTransform(SlotIndex);
+	const FVector Scale = PackageMesh ? PackageMesh->GetComponentScale() : FVector::OneVector;
+	const UStaticMesh* PackageStaticMesh = PackageMesh ? PackageMesh->GetStaticMesh() : nullptr;
+	const FVector PivotToCentre = PackageStaticMesh ? PackageStaticMesh->GetBounds().Origin * Scale : FVector::ZeroVector;
+	return FTransform(
+		SlotTransform.GetRotation(),
+		SlotTransform.GetLocation() - SlotTransform.GetRotation().RotateVector(PivotToCentre),
+		Scale);
+}
+
+bool ADeliveryTruck::IsCargoSlotFree(int32 SlotIndex) const
+{
+	return CargoSlotPackages.IsValidIndex(SlotIndex) && !IsValid(CargoSlotPackages[SlotIndex]);
+}
+
+int32 ADeliveryTruck::FindFreeCargoSlotInView(const FVector& ViewLocation, const FVector& ViewDirection, float MaxDistance, const AActor* Viewer, const AActor* HeldActor) const
+{
+	UWorld* World = GetWorld();
+	const FVector Direction = ViewDirection.GetSafeNormal();
+	if (!World || Direction.IsNearlyZero())
+	{
+		return INDEX_NONE;
+	}
+
+	int32 BestSlot = INDEX_NONE;
+	float BestScore = TNumericLimits<float>::Max();
+	for (int32 SlotIndex = 0; SlotIndex < CargoSlotPackages.Num(); ++SlotIndex)
+	{
+		if (!IsCargoSlotFree(SlotIndex))
+		{
+			continue;
+		}
+
+		const FVector SlotLocation = GetCargoSlotTransform(SlotIndex).GetLocation();
+		const float AlongRay = FVector::DotProduct(SlotLocation - ViewLocation, Direction);
+		if (AlongRay <= 0.0f || AlongRay > MaxDistance)
+		{
+			continue;
+		}
+
+		const float OffRay = FVector::Dist(SlotLocation, ViewLocation + Direction * AlongRay);
+		if (OffRay > CargoSlotFocusRadius)
+		{
+			continue;
+		}
+
+		// Truck walls block the slot; shelves, stored packages and the held package do not.
+		FCollisionQueryParams QueryParams(SCENE_QUERY_STAT(CargoSlotVisibility), false, Viewer);
+		QueryParams.AddIgnoredActor(HeldActor);
+		QueryParams.AddIgnoredComponent(CargoShelfLeft.Get());
+		QueryParams.AddIgnoredComponent(CargoShelfRight.Get());
+		for (const ADeliveryPackage* StoredPackage : CargoSlotPackages)
+		{
+			if (StoredPackage)
+			{
+				QueryParams.AddIgnoredActor(StoredPackage);
+			}
+		}
+		FHitResult Hit;
+		if (World->LineTraceSingleByChannel(Hit, ViewLocation, SlotLocation, ECC_Visibility, QueryParams))
+		{
+			continue;
+		}
+
+		const float Score = OffRay + AlongRay * 0.05f;
+		if (Score < BestScore)
+		{
+			BestScore = Score;
+			BestSlot = SlotIndex;
+		}
+	}
+	return BestSlot;
+}
+
+bool ADeliveryTruck::StorePackageInCargoSlot(ADeliveryPackage* Package, int32 SlotIndex)
+{
+	UStaticMeshComponent* Shelf = GetCargoShelfForSlot(SlotIndex);
+	if (!HasAuthority() || !IsValid(Package) || !Package->PackageMesh || !Shelf
+		|| !IsCargoSlotFree(SlotIndex) || Package->IsStoredInCargo())
+	{
+		return false;
+	}
+
+	UStaticMeshComponent* PackageMesh = Package->PackageMesh;
+	PackageMesh->SetSimulatePhysics(false);
+	// The stored package rides as a kinematic shape and must not push the truck it sits in.
+	PackageMesh->SetCollisionResponseToChannel(ECC_Vehicle, ECR_Ignore);
+
+	const FTransform MeshTransform = GetCargoSlotMeshTransform(SlotIndex, PackageMesh);
+	Package->SetActorLocationAndRotation(MeshTransform.GetLocation(), MeshTransform.GetRotation(), false, nullptr, ETeleportType::TeleportPhysics);
+	Package->AttachToComponent(Shelf, FAttachmentTransformRules(EAttachmentRule::KeepWorld, false));
+
+	CargoSlotPackages[SlotIndex] = Package;
+	Package->SetStoredInTruck(this);
+	Package->ForceNetUpdate();
+	ForceNetUpdate();
+	return true;
+}
+
+bool ADeliveryTruck::RemovePackageFromCargo(ADeliveryPackage* Package)
+{
+	const int32 SlotIndex = CargoSlotPackages.Find(Package);
+	if (!HasAuthority() || !IsValid(Package) || SlotIndex == INDEX_NONE)
+	{
+		return false;
+	}
+
+	CargoSlotPackages[SlotIndex] = nullptr;
+	Package->DetachFromActor(FDetachmentTransformRules::KeepWorldTransform);
+	if (UStaticMeshComponent* PackageMesh = Package->PackageMesh)
+	{
+		PackageMesh->SetCollisionResponseToChannel(ECC_Vehicle, ECR_Block);
+		PackageMesh->SetSimulatePhysics(true);
+	}
+	Package->SetStoredInTruck(nullptr);
+	Package->ForceNetUpdate();
+	ForceNetUpdate();
+	return true;
+}
+
+void ADeliveryTruck::ShowCargoSlotPreview(int32 SlotIndex, const ADeliveryPackage* Package)
+{
+	if (!CargoSlotPreview || !IsValid(Package) || !Package->PackageMesh || !GetCargoShelfForSlot(SlotIndex))
+	{
+		HideCargoSlotPreview();
+		return;
+	}
+
+	UStaticMesh* PackageStaticMesh = Package->PackageMesh->GetStaticMesh();
+	if (CargoSlotPreview->GetStaticMesh() != PackageStaticMesh)
+	{
+		CargoSlotPreview->SetStaticMesh(PackageStaticMesh);
+		for (int32 MaterialIndex = 0; MaterialIndex < CargoSlotPreview->GetNumMaterials(); ++MaterialIndex)
+		{
+			CargoSlotPreview->SetMaterial(MaterialIndex, CargoSlotPreviewMaterial);
+		}
+	}
+	CargoSlotPreview->SetWorldTransform(GetCargoSlotMeshTransform(SlotIndex, Package->PackageMesh));
+	CargoSlotPreview->SetVisibility(true);
+}
+
+void ADeliveryTruck::HideCargoSlotPreview()
+{
+	if (CargoSlotPreview)
+	{
+		CargoSlotPreview->SetVisibility(false);
+	}
 }

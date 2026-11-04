@@ -5,42 +5,82 @@
 
 ---
 
-## 현재 진행 중: 배달 트럭 물리 (2026-11-03)
+## 현재 진행 중: 짐칸 선반 + 슬롯 시스템 (2026-11-04)
 
-### 증상
-PIE에서 트럭이 옆으로 넘어지거나 오뚝이처럼 흔들린다. `showdebug vehicle`에서 **WheelLoad 4개가 모두 0N**이다 (바퀴가 무게를 안 받음).
+사용자 설계: 양쪽 벽 선반 3×3(총 18칸). 상자를 들고 선반을 보면 빈 칸에 반투명 고스트, E로 자동 장착. 슬롯 상자는 물리 꺼짐 + 트럭에 고정 + **규칙 전부 정지(안전지대)**. 슬롯 크기 구분은 아직 없음(나중에 소형/대형 가능). 나중에 "선반에 실린 상자 = 출발 시 실린 택배 = 배달할 상자"로 루프 연결 예정(보류 이슈 #2). 의자 2개(짐칸 안쪽 양쪽, 마주 보게)는 **사용자가 메시를 찾아서 줌**.
 
-### 근본 원인 (확인됨)
-- `E:\ETC\delivery-truck\output\SK_DeliveryTruck.fbx`에서 루트 본 `DeliveryTruck`의 **Lcl Rotation이 (90, 0, 0)**이다.
-  블렌더 빌드 스크립트가 루트 본을 위쪽(`head (0,0,0)` → `tail (0,0,0.5)`)으로 만들고, FBX primary bone axis가 Y라서 생긴 회전이다.
-- 피직스 에셋을 분석해보면 루트 본에 **스케일 100**도 들어가 있다 (FBX 단위 변환 때문).
-- Chaos 차량은 앞/위/서스펜션 방향을 **루트 물리 바디(=루트 본 프레임)** 기준으로 정한다. 루트 본이 90° 누워 있으면 서스펜션 레이가 옆으로 나가서 땅을 못 찾고, 차는 충돌체 위에 얹혀 넘어진다.
-  CenterOfMassOverride도 이 회전된 프레임으로 해석돼서, (0,0,Z)를 넣으면 무게중심이 옆으로 밀린다.
+### 한 것 (빌드 + 에셋 + BP 확인, **PIE 미확인, 커밋 안 함**)
+- **선반 메시** `E:\ETC\delivery-truck\working_source\build_delivery_truck_shelf.py` → `SM_DeliveryTruck_Shelf.fbx`. 트럭 .blend에서 UV를 따와 트럭 텍스처 사용 (프레임 = 뒷문 손잡이 회색, 판 = 범퍼 짙은 회색). 210×60×185cm, 판 윗면 4/66/128. 충돌은 `UBX_` 박스 7개.
+  - UE 5.7 Interchange는 `auto_generate_collision=False`면 UBX/UCX도 안 가져온다. True로 둬야 커스텀 박스가 들어옴.
+- **UE 에셋** `configure_delivery_truck_shelf_assets.py` (에디터: `run_delivery_truck_shelf_assets_editor.py`): 선반 임포트 + `M_CargoSlotPreview`(반투명 Unlit, 하늘색, 불투명도 0.35).
+- **C++**
+  - `ADeliveryTruck`: `CargoShelfLeft` (-225,-125,95.6) / `CargoShelfRight` (yaw 180). 셔터·경사로처럼 weld 안 함 + Vehicle 채널 무시. `CargoSlotPackages`(리플리케이트, 18칸, 인덱스 = 선반*9 + 층*3 + 열). 슬롯 = 열 오프셋 {-68,0,68}, 높이 {29.6,91.6,153.6}, 벽에서 30. `FindFreeCargoSlotInView`(시선 레이와 35cm 이내 + 벽에 안 가림), `StorePackageInCargoSlot` / `RemovePackageFromCargo`(서버), `Show/HideCargoSlotPreview`(로컬).
+  - `ADeliveryPackage::StoredInTruck`(리플리케이트): 저장 중엔 Tick 규칙, 충돌 데미지, 장난감 이름 듣기 정지. 저장 시 물리 끔, Vehicle 채널 무시, 선반에 attach(weld 없음).
+  - `AWeirdPackageCharacter`: 들고 있을 때 `UpdateCargoSlotFocus`(시선이 트럭 또는 저장된 상자에 맞으면 빈 슬롯 찾기 → 고스트), 프롬프트 "선반에 넣기 [E]", `ServerStoreHeldPackageInCargo`(거리 검증). 저장된 상자도 잡기 가능(잡을 때 슬롯에서 빼고 물리 복구).
 
-### 다음 할 일
-1. ~~백업 커밋~~ 완료 (`1659341`, 푸시 안 함).
-2. ~~`fix_delivery_truck_root_bone.py` 실행~~ 완료 (2026-11-03, 로그 `Saved/Logs/TruckRoot.log`, `[TruckRoot] SUCCESS`).
-   - 루트 본: roll 90 / scale 100 → identity. 바퀴 본 4개 이동량 0.000cm.
-   - 차체 박스 center (-33.6, 1.3, 147.9), size (579.2, 246.7, 214.6). 본 로컬 값과 같아짐 (프레임이 이제 identity).
-   - 무게중심 오버라이드 (0, 0, 55.5). BP 값은 전과 같아서 diff 없음.
-   - 바뀐 파일: `SK_DeliveryTruck`, `SK_DeliveryTruck_PhysicsAsset`. **아직 커밋 안 함** (PIE 확인 후 커밋).
-3. ~~PIE 확인~~ 완료. 사용자가 주행 정상 확인 (2026-11-03). 에셋 커밋 `c01838d` (푸시 안 함).
-4. **보류 (사용자 결정, 2026-11-03).** 지금 트럭은 정상 동작하므로 블렌더 스크립트는 건드리지 않는다. **단, FBX를 다시 임포트하면(`import_delivery_truck_asset.py`) 루트 본이 다시 깨지므로 그 전에 아래 작업을 끝낼 것.** (Blender: `D:\Blender\blender.exe`, 백그라운드 빌드 3초)
-   - 확인됨: 루트/바퀴 본 tail을 +Y 방향(`(0, 0.5, 0)`)으로 바꾸면 FBX의 루트 LimbNode에 Lcl 회전이 없어진다 (스크래치 폴더에서 익스포트 후 `io_scene_fbx.parse_fbx`로 덤프).
-   - 미확인: 스케일. `FBX_SCALE_ALL`/`UNITS` → UnitScaleFactor 100 + 미터 값. `NONE`/`CUSTOM` → Armature 노드에 Lcl Scaling 100. 어느 쪽이 UE에서 루트 스케일 1이 되는지 임포트로 확인해야 한다.
-   - **FBX 임포트는 `-nullrhi` 커맨드릿에서 안 된다** (`ImportAssetTasks`에서 `SlateApplication CurrentApplication.IsValid()` assert로 크래시). 열린 에디터에서 실행해야 한다.
-   - 아직 `build_delivery_truck.py`는 수정하지 않았다.
-   (이전 3단계 확인 항목: 메시가 제자리에 있는지(스키닝 깨짐 여부), PIE에서 WheelLoad 4개가 각각 약 3,000~4,000N인지, 직진, 조향, 후진이 되는지.
-   - `SK_DeliveryTruck_Skeleton`은 수정되지 않았다. 스켈레톤 에디터에서 ref pose 불일치 경고가 뜨거나 트럭 메시가 이상하게 보이면 스켈레톤의 레퍼런스 포즈를 메시 기준으로 갱신해야 할 수 있다.
-   - 실패하면 `git checkout -- Content/Vehicles/DeliveryTruck`로 되돌릴 수 있다.)
-4. 1~3이 성공하면 **블렌더 쪽도 고친다**: `build_delivery_truck.py`에서 루트 본 방향과 익스포트 옵션을 바꿔서, 다시 임포트해도 루트 본이 identity로 나오게 한다. 그 전까지 `import_delivery_truck_asset.py`는 **실행하지 않는다** (메시와 피직스 에셋을 다시 만들어서 수정이 날아간다).
+### 좌석 (2026-11-04, 빌드 + BP 적용, PIE 미확인)
+- 출처: Fab "MLV: Refined (Personnel Module)" by Ruver, **CC BY 4.0**. 원본 `E:\ETC\mlv-refined-personnel-module`. 출처 표기 `Docs/ThirdPartyCredits.md`, `E:\ETC\delivery-truck\ATTRIBUTION.md`. 게임 크레딧에도 넣어야 함.
+- `build_delivery_truck_seat.py`: 원본 `Object192`(앞좌석 2개)에서 -X쪽 하나(1,574면)만 추출, +X를 보게, 피벗 바닥 중앙, 67×53×105cm, 트럭 범퍼 짙은 회색 UV, UBX 박스 2개. 원본 시트 텍스처는 V-Ray 맵이라 실파일 없음.
+- `configure_delivery_truck_shelf_assets.py`가 선반+좌석 임포트(`INTERIOR_MESHES`). 이미 있는 `M_CargoSlotPreview`는 다시 만들지 않음 (`DeleteAllMaterialExpressions`가 에디터를 크래시시킴).
+- C++: `CabSeatDriver` (110,-60,95.6) / `CabSeatPassenger` (110,60,95.6) 충돌 없음. `CargoSeatLeft` (-25,-91.4,95.6) yaw 90 / `CargoSeatRight` yaw -90, 충돌 있음(선반과 같은 방식). `PassengerSeat2/3` → (-25, ∓85, 140).
+- **창문 유리화 (2026-11-04, 재임포트 + 검증, PIE 미확인):** `build_delivery_truck.py`의 `assign_window_glass`가 텍스처에서 유리색(0.35,0.42,0.47 ±0.1, 높이 ≥ 2.0m)인 면 14개(앞유리 6, 문 창문, 옆 작은 창)를 두 번째 머티리얼 슬롯으로 옮김. UE에서 슬롯 0 `DeliveryTruckExterior` = `M_DeliveryTruck_Blue`, 슬롯 1 `DeliveryTruckGlass` = `M_DeliveryTruck_Glass`(반투명, Surface 라이팅, 불투명도 0.35, 양면). 운전석 칸엔 대시보드/바닥이 없어서 유리 너머로 좌석과 빈 껍데기가 보인다.
 
-### 참고 수치
-- 바퀴 본(컴포넌트 공간, cm): FL (160.1, -99.2, 35.5) / FR (160.1, 99.2, 35.5) / BL (-160.1, -92.6, 35.5) / BR (-160.1, 92.7, 35.5)
-- 메시 바운드: x[-329.1, 261.9] y[-129.9, 132.5] z 최대 255.2
-- 바퀴 반지름 35.53, Mass 1500, ChassisHeight 160
-- 의도한 차체 박스(차량 공간): center (-33.6, 1.3, 147.9), size (579.2, 246.7, 214.6)
-- 의도한 무게중심(차량 공간): (0, 0, 55.5)
+### 운전석 칸 꾸미기 (진행 중, 2026-11-04)
+- 사용자 결정: 운전석 칸은 꾸민다 + 유리 불투명도 올림. 유리는 Fab "Advanced Glass Material Pack"(스탠다드 라이선스, 무료) 사용 → 사용자가 프로젝트에 추가 예정. 대시보드는 Fab "Car-Dash"(Abhiraj Pratap Singh, 스탠다드 라이선스, OBJ zip) → 사용자가 `E:\ETC\car-dash`에 받을 예정. 핸들은 MLV에서 추출.
+- **빌드는 사용자가 직접 돌린다. Claude는 Build.bat 실행 금지.**
+- 완료: `build_delivery_truck_mlv_parts.py`(구 `_seat.py`)가 좌석 + 핸들(`SM_DeliveryTruck_SteeringWheel`, 지름 30cm, 림 짙은 회색/허브 밝은 회색) 출력. 트럭 빌드에 운전석 칸 바닥판(칸막이 ~ x 1.65*1.25) 추가 후 재빌드(FBX만, UE 재임포트는 아직). 좌석 크기 C++: 운전석 칸 2배 (117, ∓60), 짐칸 1.5배 (-25, ∓74.6) — **빌드 전**.
+- 이후 완료 (에셋 임포트 끝, **C++는 사용자 빌드 대기**):
+  - 유리: `MI_DeliveryTruck_Glass` (부모 `AdvancedGlassPack/.../M_Glass_CleanMaster`, Opacity 0.5, Color (0.25,0.32,0.38), Metallic 0.5, Roughness 0.05). 마스터에 Used With Skeletal Mesh를 켰다(팩 에셋 수정). 처음 만든 `M_DeliveryTruck_Glass`는 스크립트가 삭제.
+  - 대시보드: `build_delivery_truck_dashboard.py` — Car-Dash OBJ(cm)의 온전한 절반(Y≤0)을 미러링해 대칭으로, 180° 회전, 피벗 = 앞유리 쪽 윗변 중앙, 짙은 회색. 137×36×44cm, 5,092면. 출처는 `Docs/ThirdPartyCredits.md`(Fab 스탠다드 섹션).
+  - 운전석 칸 실제 깊이는 칸막이(x 50) ~ 앞유리 아랫단(x≈169) **119cm**. 2배 좌석(134cm)은 수치상 대시보드와 겹치지만 밖에서 보면 대시보드에 가려 자연스러워서 사용자 요청대로 2배 유지 (블렌더 비교 렌더로 확인).
+  - C++: `CabDashboard` (169,0,196) ×1.75, `CabSteeringWheel` (160,-60,215) ×2, 둘 다 충돌 없음. 좌석 크기 변경과 함께 빌드 필요.
+- 사용자 빌드 완료 (2026-11-04). BP에 `CabDashboard`/`CabSteeringWheel`/좌석 스케일 반영 확인, verify 스크립트 통과.
+- **버그 수정:** 유리 슬롯이 비어 있었다 (처음 유리 작업 때부터). UE Python에서 `mesh.get_editor_property("materials")[i]`는 복사본이라 거기에 `set_editor_property`해도 반영 안 됨 → 새 `SkeletalMaterial`을 만들어 리스트째 넣도록 수정 (`imported_material_slot_name`은 읽기 전용이라 슬롯 이름을 FBX 이름으로 유지). 스크립트 끝에서 슬롯 저장을 검증한다. 지금 슬롯 0 = `M_DeliveryTruck_Blue`, 슬롯 1 = `MI_DeliveryTruck_Glass`.
+- 사용자 확인 (2026-11-04): 유리 진하기 OK. 앞좌석도 1.5배로, 대시보드/핸들 위치 조정 요청 → C++ 기본값 변경 (**빌드 대기**): 운전석 칸 좌석 (100, ∓60, 95.6) ×1.5, `CabDashboard` (178, 0, 212) ×1.75 (윗면이 앞유리 아랫단에 닿아 보닛 안쪽을 가림), `CabSteeringWheel` (160, -60, 222) ×1.5. 블렌더 렌더(운전석 시점/정면/옆)로 확인한 값.
+- 주의: BP 에디터에서 이 컴포넌트를 직접 옮기고 저장하면 BP 값이 C++ 기본값보다 우선한다. 이후 C++에서 바꿔도 BP에 저장된 값은 안 바뀐다.
+- 사용자가 BP에서 직접 조정한 값을 C++ 기본값으로 반영 (**빌드 대기**): `CabDashboard` (207, 0, 173) 스케일 (3.031, 1.931, 1.75), `CabSteeringWheel` (182, -60, 174) Roll -10 ×1.5. 앞좌석은 (100, ∓60) ×1.5 그대로.
+- 트럭 메시에 운전석 칸 **방화벽**(앞 막) 추가: x 201(앞유리 아래 끝 x 201.5, z 180) 세로 면, 폭 ±130, 바닥~180, 짙은 회색. 대시보드 앞부분과 보닛 속을 가림. 재임포트 완료, BP의 조정값 유지 확인.
+
+### PIE에서 확인할 것
+1. 상자 들고 짐칸에서 선반 보기 → 고스트 위치/크기, 프롬프트.
+2. E → 장착, 트럭 몰아도 안 떨어지는지, 다른 클라이언트에도 붙어 보이는지.
+3. 장착 상자 보고 E → 다시 들기. 탄산/유리/꽃 상자가 선반에서 경고가 안 올라가는지.
+4. 선반 충돌(사람/상자), 셔터가 열린 채로 위쪽 선반과 안 겹치는지(선반 꼭대기 바닥+185, 접힌 셔터 바닥+193).
+
+---
+
+## 이전 작업: 트럭 1.25배 + 짐칸 자동 개폐 (2026-11-04)
+
+사용자 결정: 짐칸에 사람이 들어감 → 트럭 1.25배. 뒷문은 운전자 없음 + 정차 시 자동으로 열리고, 움직이거나 운전자가 타면 닫힘. 열리면 경사로가 나옴. 짐칸 택배 칸은 사용자가 나중에 따로 만듦.
+
+### 한 것 (빌드 + 에셋 적용 + 커맨드릿 검증 완료, **PIE 미확인, 커밋 안 함**)
+- **블렌더** (`E:\ETC\delivery-truck\working_source\build_delivery_truck.py`, git 밖. 원본 백업은 스크래치 폴더에만 있음)
+  - `VEHICLE_SCALE = 1.25`. 루트/바퀴 본 tail +Y (회전 0).
+  - **스케일 100 해결:** 리그를 cm로 익스포트 (`scene.unit_settings.scale_length = 0.01` + 리그 ×100 → 익스포트 후 원복). 미터 단위에서는 FBX 옵션 4종 × UE convert_scene_unit 켜기/끄기 모두 루트 스케일 100이었음.
+  - 셔터 면(21개)을 `SM_DeliveryTruck_CargoDoor`로 분리 (피벗 = 위쪽 힌지). 경사로 `SM_DeliveryTruck_Ramp` 220×140×4cm (피벗 = 트럭 쪽 윗변, -X로 뻗음). 짐칸 바닥판(문턱 높이)과 운전석 칸막이 면 추가.
+  - `WP_TRUCK_OUTPUT` 환경변수로 출력 폴더 바꿔 테스트 가능. `validate_delivery_truck_fbx.py -- <fbx>`로 경로 지정 가능.
+- **UE 에셋** (`configure_delivery_truck_cargo_assets.py`, 에디터에서 `run_delivery_truck_cargo_assets_editor.py`로 실행)
+  - 기존 SK 위에 덮어쓰기 임포트 + 스켈레톤 ref pose 갱신. 기존 피직스 에셋 유지 (새로 만들면 바퀴 본에도 바디가 생김). 루트 identity 검증 후 저장.
+  - 피직스: 루트 바디 박스 8개로 짐칸을 비움 (바닥 윗면 95.6, 벽/지붕/문 위/문 옆 기둥, 운전석 블록 x≥50).
+  - `M_DeliveryTruck_Blue` 양면 + `bUsedWithSkeletalMesh` (MapCheck 경고 해결). COM (0,0,69.4), ChassisHeight 200, ChassisWidth 225.
+- **C++**
+  - 바퀴 반지름 44.41, 폭 30, 서스펜션 10/15. 좌석/하차/카메라(암 800) 위치 ×1.25. 하차: 운전석 (125,-210,110), 조수석 (125,210,110), 짐칸 좌석 (-680,0,110) (경사로 끝 바깥).
+  - `CargoDoorMesh`/`CargoDeckMesh`/`CargoRampMesh` + 각 BoxComponent 충돌(BoxComponent, **weld 안 함**, Vehicle 채널 무시).
+  - 서버: 운전자 없음 + 속도 ≤ `CargoOpenSpeed`(30) 가 `CargoOpenDelay`(1초) 지속 → `bCargoOpen`(리플리케이트). 운전자 탑승 또는 속도 > `CargoCloseSpeed`(100) → 닫힘.
+  - 각 머신이 `CargoAnimProgress` 0→1 셔터(피치 +96, 천장 아래 수평) → 1→2 발판+경사로(60% 함께 슬라이드, 40% 경사로가 발판 끝에서 피치 +25.8). 발판 60cm(경사로 메시 X 스케일)가 범퍼(문턱 뒤 48cm) 위로 나가고, 경사로는 범퍼 바깥에서 시작로 보간. 닫힐 땐 역순. 셔터 충돌은 완전히 닫혔을 때만, 경사로 충돌은 완전히 펼쳐졌을 때만 켬.
+  - 레이아웃/검증 스크립트 값 갱신, BP 적용 완료.
+
+### PIE에서 확인할 것
+1. 주행: WheelLoad, 직진/조향/후진, 크기가 커져서 느낌이 달라졌는지 (Mass 1500 그대로).
+2. 내리고 1초 뒤 셔터가 **안쪽 위로** 접히는지 (방향 반대면 `CargoDoorOpenPitch`를 -96으로. 1차 PIE: 안쪽 접힘 확인, 각도 88→96으로 올림), 경사로가 나와서 끝이 땅에 닿는지.
+3. 경사로로 걸어 올라가 짐칸에 서서 다닐 수 있는지, 벽/지붕 충돌, 운전석 칸막이.
+4. 타면 경사로 → 셔터 순으로 닫히는지. 멀티 클라이언트에서 같은 모습인지.
+5. 에디터에서 지면 정차 직후 차체가 경사로/셔터 충돌에 밀리지 않는지 (Vehicle 채널 무시).
+
+### 주의
+- `import_delivery_truck_asset.py`는 **실행하지 말 것**: 피직스 에셋을 새로 만들고 BP `anim_class`를 비운다. 재임포트는 `run_delivery_truck_cargo_assets_editor.py`로.
+- `fix_delivery_truck_root_bone.py`, `fix_delivery_truck_drivetrain_and_collision.py`, `fix_delivery_truck_center_of_mass.py`는 1.25배 이전 값이라 쓰지 않는다.
+- 에디터 -ExecutePythonScript 실행은 종료 시 크래시 코드(-1073741819)를 내지만 결과는 저장됨.
 
 ---
 
@@ -61,7 +101,6 @@ PIE에서 트럭이 옆으로 넘어지거나 오뚝이처럼 흔들린다. `sho
 - 레거시 필드가 남아 있다: `MandatoryOrderCandidates` / `OptionalOrderCandidates`, `PackagePhysicsHandle`, `bAutoRestartRoundOnEnd`, `PreselectedOptionalOrderIds`. `VillaGenerationDefinition`에 트리 방식과 층 방식(MinFloors, LobbyModules 등) 설정이 같이 있다.
 - `AWeirdPackageGameState::TryEndDeliveryRound`는 필수 택배가 빠져도 `SucceedDelivery()`를 호출한다 (페널티만 적용). 결과 UI에서 헷갈릴 수 있다.
 - 메시지 포맷 경고: `"평점 {0:+0.0;-0.0;0.0}"`. FText는 이 숫자 포맷을 지원하지 않는다 (LogTextFormatter Warning).
-- `M_DeliveryTruck_Blue`에 `bUsedWithSkeletalMesh` 플래그가 빠져 있다 (MapCheck 경고).
 - `Saved/Crashes`에 커맨드릿 실행 리포트가 많이 쌓여 있다 (정리해도 됨).
 
 ---
@@ -69,6 +108,8 @@ PIE에서 트럭이 옆으로 넘어지거나 오뚝이처럼 흔들린다. `sho
 ## 완료 기록
 
 ### 2026-11-03
+- **트럭 루트 본**: FBX 루트 본 roll 90 / scale 100 때문에 Chaos 서스펜션이 옆을 향해 WheelLoad 0N → 넘어짐. UE 에셋에서 identity로 리셋해 해결 (사용자 PIE 확인). 이후 1.25배 작업에서 블렌더 빌드 자체를 고쳐 근본 해결.
+- 감속(IdleBrakeInput), 하차 후 주차, 좌석별 하차 지점, 핸드브레이크 스페이스. 커밋 `f283f03` 푸시.
 - Git 도입: GitHub private 저장소, `.gitignore`, 첫 커밋.
 - **트럭 #1**: 운전자가 접속을 끊으면 트럭이 삭제되던 문제 수정.
   `AWeirdPackagePlayerController::PawnLeavingGame()`에서 트럭 좌석을 먼저 해제한다 (`ADeliveryTruck::ReleaseOccupantForLeavingController`). 운전자 캐릭터는 지우고 트럭은 남긴다.

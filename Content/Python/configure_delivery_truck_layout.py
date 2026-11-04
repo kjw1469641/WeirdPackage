@@ -5,16 +5,16 @@ TRUCK_BP_PATH = "/Game/testBP/BP_DeliveryTruck"
 
 
 LOCATIONS = {
-    "DriverSeat": (105.0, -48.0, 105.0),
-    "PassengerSeat1": (105.0, 48.0, 105.0),
-    "PassengerSeat2": (-95.0, -48.0, 100.0),
-    "PassengerSeat3": (-95.0, 48.0, 100.0),
-    "EntryPoint": (100.0, -155.0, 80.0),
-    "ExitPoint": (100.0, -155.0, 110.0),
-    "PassengerExitPoint": (100.0, 155.0, 110.0),
-    "CargoExitPoint": (-400.0, 0.0, 110.0),
-    "CargoRoot": (-95.0, 0.0, 75.0),
-    "CameraBoom": (-20.0, 0.0, 230.0),
+    "DriverSeat": (131.0, -60.0, 131.0),
+    "PassengerSeat1": (131.0, 60.0, 131.0),
+    "PassengerSeat2": (-25.0, -85.0, 140.0),
+    "PassengerSeat3": (-25.0, 85.0, 140.0),
+    "EntryPoint": (125.0, -194.0, 100.0),
+    "ExitPoint": (125.0, -210.0, 110.0),
+    "PassengerExitPoint": (125.0, 210.0, 110.0),
+    "CargoExitPoint": (-680.0, 0.0, 110.0),
+    "CargoRoot": (-119.0, 0.0, 96.0),
+    "CameraBoom": (-25.0, 0.0, 288.0),
 }
 
 
@@ -38,10 +38,15 @@ for component_name, location in LOCATIONS.items():
 
 camera_boom = find_component(truck, "CameraBoom")
 camera_boom.set_editor_property("relative_rotation", unreal.Rotator(0.0, -12.0, 0.0))
-camera_boom.set_editor_property("target_arm_length", 650.0)
+camera_boom.set_editor_property("target_arm_length", 800.0)
 camera_boom.set_editor_property("use_pawn_control_rotation", True)
 camera_boom.set_editor_property("enable_camera_lag", True)
 camera_boom.set_editor_property("camera_lag_speed", 8.0)
+
+# Drag area for the 1.25x truck body (configure_delivery_truck_cargo_assets.py sets the same).
+movement = find_component(truck, "VehicleMovementComp")
+movement.set_editor_property("chassis_width", 225.0)
+movement.set_editor_property("chassis_height", 200.0)
 
 unreal.BlueprintEditorLibrary.compile_blueprint(blueprint)
 unreal.EditorAssetLibrary.save_asset(TRUCK_BP_PATH, only_if_is_dirty=False)

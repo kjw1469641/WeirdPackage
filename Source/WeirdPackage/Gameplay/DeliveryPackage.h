@@ -12,6 +12,7 @@ class UStaticMeshComponent;
 class UPackageDefinition;
 class AWeirdPackageCharacter;
 class ADeliveryDropoffZone;
+class ADeliveryTruck;
 class APackageEnvironmentVolume;
 struct FWorldFeedbackCue;
 
@@ -191,6 +192,16 @@ public:
 	/** True after the package has been physically placed in the truck cargo area during loading. */
 	UPROPERTY(Replicated, VisibleAnywhere, BlueprintReadOnly, Category = "Package|Dispatch")
 	bool bIsLoadedForDispatch = false;
+
+	/** Truck whose cargo shelf holds this package. Handling rules and impact damage pause while set. */
+	UPROPERTY(Replicated, VisibleAnywhere, BlueprintReadOnly, Category = "Package|Cargo")
+	TObjectPtr<ADeliveryTruck> StoredInTruck;
+
+	UFUNCTION(BlueprintPure, Category = "Package|Cargo")
+	bool IsStoredInCargo() const { return StoredInTruck != nullptr; }
+
+	/** Server-only. Set by ADeliveryTruck when the package enters (truck) or leaves (nullptr) a cargo slot. */
+	void SetStoredInTruck(ADeliveryTruck* Truck);
 
 	UPROPERTY(BlueprintAssignable, Category = "Package|Events")
 	FDeliveryPackageImpact OnPackageImpact;

@@ -7,16 +7,16 @@ EXPECTED_FRONT = "/Script/WeirdPackage.DeliveryTruckFrontWheel"
 EXPECTED_REAR = "/Script/WeirdPackage.DeliveryTruckRearWheel"
 EXPECTED_BONES = ("PhysWheel_FL", "PhysWheel_FR", "PhysWheel_BL", "PhysWheel_BR")
 EXPECTED_LOCATIONS = {
-    "DriverSeat": (105.0, -48.0, 105.0),
-    "PassengerSeat1": (105.0, 48.0, 105.0),
-    "PassengerSeat2": (-95.0, -48.0, 100.0),
-    "PassengerSeat3": (-95.0, 48.0, 100.0),
-    "EntryPoint": (100.0, -155.0, 80.0),
-    "ExitPoint": (100.0, -155.0, 110.0),
-    "PassengerExitPoint": (100.0, 155.0, 110.0),
-    "CargoExitPoint": (-400.0, 0.0, 110.0),
-    "CargoRoot": (-95.0, 0.0, 75.0),
-    "CameraBoom": (-20.0, 0.0, 230.0),
+    "DriverSeat": (131.0, -60.0, 131.0),
+    "PassengerSeat1": (131.0, 60.0, 131.0),
+    "PassengerSeat2": (-25.0, -85.0, 140.0),
+    "PassengerSeat3": (-25.0, 85.0, 140.0),
+    "EntryPoint": (125.0, -194.0, 100.0),
+    "ExitPoint": (125.0, -210.0, 110.0),
+    "PassengerExitPoint": (125.0, 210.0, 110.0),
+    "CargoExitPoint": (-680.0, 0.0, 110.0),
+    "CargoRoot": (-119.0, 0.0, 96.0),
+    "CameraBoom": (-25.0, 0.0, 288.0),
 }
 
 
@@ -65,7 +65,7 @@ for component_name, expected_location in EXPECTED_LOCATIONS.items():
         raise RuntimeError("Unexpected {} location: {}".format(component_name, actual))
 
 camera_boom = find_component(truck, "CameraBoom")
-if abs(camera_boom.get_editor_property("target_arm_length") - 650.0) > 0.01:
+if abs(camera_boom.get_editor_property("target_arm_length") - 800.0) > 0.01:
     raise RuntimeError("Unexpected camera arm length")
 
 mesh = vehicle_mesh.get_editor_property("skeletal_mesh_asset")
@@ -99,5 +99,5 @@ for forbidden_asset in (
 print("[TruckNativeVerify] anim={}".format(anim_class.get_path_name()))
 print("[TruckNativeVerify] passengers=3")
 print("[TruckNativeVerify] bone_locations={}".format(bone_locations))
-print("[TruckNativeVerify] camera_arm=650")
+print("[TruckNativeVerify] camera_arm=800")
 print("[TruckNativeVerify] SUCCESS")

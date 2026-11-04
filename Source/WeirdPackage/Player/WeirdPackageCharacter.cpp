@@ -20,6 +20,7 @@
 #include "PhysicsEngine/PhysicsHandleComponent.h"
 #include "Engine/OverlapResult.h"
 #include "WeirdPackage/Gameplay/DeliveryPackage.h"
+#include "WeirdPackage/Gameplay/Vehicles/DeliveryTruck.h"
 #include "WeirdPackage/Gameplay/Interaction/Interactable.h"
 #include "WeirdPackage/UI/InteractionPromptWidget.h"
 #include "WeirdPackage/Core/WeirdPackageGameState.h"
@@ -84,6 +85,7 @@ void AWeirdPackageCharacter::Tick(float DeltaSeconds)
 		{
 			FocusedPackage = nullptr;
 			FocusedInteractable = nullptr;
+			ClearCargoSlotFocus();
 			if (InteractionPromptWidget)
 			{
 				InteractionPromptWidget->SetVisibility(false);
@@ -93,6 +95,7 @@ void AWeirdPackageCharacter::Tick(float DeltaSeconds)
 
 		UpdatePackageFocus();
 		UpdateWorldInteractionFocus();
+		UpdateCargoSlotFocus();
 		UpdateInteractionPromptWidget();
 		UpdateHeldPackageTarget(DeltaSeconds);
 		UpdateHeldPackageInspection();
@@ -228,6 +231,20 @@ void AWeirdPackageCharacter::TryInteract()
 
 	if (HasHeldPackage())
 	{
+		if (IsValid(FocusedCargoTruck) && FocusedCargoSlot != INDEX_NONE)
+		{
+			if (HasAuthority())
+			{
+				ServerStoreHeldPackageInCargo_Implementation(FocusedCargoTruck, FocusedCargoSlot);
+			}
+			else
+			{
+				ServerStoreHeldPackageInCargo(FocusedCargoTruck, FocusedCargoSlot);
+			}
+			ClearCargoSlotFocus();
+			return;
+		}
+
 		if (HasAuthority())
 		{
 			ReleaseHeldPackage();
@@ -481,6 +498,62 @@ void AWeirdPackageCharacter::UpdateWorldInteractionFocus()
 	}
 }
 
+void AWeirdPackageCharacter::UpdateCargoSlotFocus()
+{
+	ADeliveryTruck* NewTruck = nullptr;
+	int32 NewSlot = INDEX_NONE;
+	ADeliveryPackage* HeldPackage = NetworkHeldComponent ? Cast<ADeliveryPackage>(NetworkHeldComponent->GetOwner()) : nullptr;
+	AController* PlayerController = GetController();
+	UWorld* World = GetWorld();
+	if (IsValid(HeldPackage) && PlayerController && World)
+	{
+		FVector ViewLocation;
+		FRotator ViewRotation;
+		PlayerController->GetPlayerViewPoint(ViewLocation, ViewRotation);
+		const FVector ViewDirection = ViewRotation.Vector();
+
+		// The view ray has to land on a truck (shelf, wall or floor) or on a package stored in one.
+		FHitResult Hit;
+		FCollisionQueryParams QueryParams(SCENE_QUERY_STAT(CargoSlotFocus), false, this);
+		QueryParams.AddIgnoredActor(HeldPackage);
+		const FVector TraceEnd = ViewLocation + (ViewDirection * WorldInteractionDistance);
+		if (World->LineTraceSingleByChannel(Hit, ViewLocation, TraceEnd, ECC_Visibility, QueryParams))
+		{
+			ADeliveryTruck* Truck = Cast<ADeliveryTruck>(Hit.GetActor());
+			if (const ADeliveryPackage* HitPackage = Cast<ADeliveryPackage>(Hit.GetActor()))
+			{
+				Truck = HitPackage->StoredInTruck;
+			}
+			if (IsValid(Truck))
+			{
+				NewSlot = Truck->FindFreeCargoSlotInView(ViewLocation, ViewDirection, WorldInteractionDistance, this, HeldPackage);
+				NewTruck = NewSlot != INDEX_NONE ? Truck : nullptr;
+			}
+		}
+	}
+
+	if (IsValid(FocusedCargoTruck) && FocusedCargoTruck != NewTruck)
+	{
+		FocusedCargoTruck->HideCargoSlotPreview();
+	}
+	FocusedCargoTruck = NewTruck;
+	FocusedCargoSlot = NewSlot;
+	if (IsValid(FocusedCargoTruck))
+	{
+		FocusedCargoTruck->ShowCargoSlotPreview(FocusedCargoSlot, HeldPackage);
+	}
+}
+
+void AWeirdPackageCharacter::ClearCargoSlotFocus()
+{
+	if (IsValid(FocusedCargoTruck))
+	{
+		FocusedCargoTruck->HideCargoSlotPreview();
+	}
+	FocusedCargoTruck = nullptr;
+	FocusedCargoSlot = INDEX_NONE;
+}
+
 void AWeirdPackageCharacter::UpdateInteractionPromptWidget()
 {
 	if (!InteractionPromptWidget)
@@ -492,7 +565,13 @@ void AWeirdPackageCharacter::UpdateInteractionPromptWidget()
 	FVector PromptLocation = FVector::ZeroVector;
 	bool bShouldShowPrompt = false;
 
-	if (IsValid(FocusedInteractable) && FocusedInteractable->GetClass()->ImplementsInterface(UInteractable::StaticClass()))
+	if (IsValid(FocusedCargoTruck) && FocusedCargoSlot != INDEX_NONE)
+	{
+		PromptLocation = FocusedCargoTruck->GetCargoSlotTransform(FocusedCargoSlot).GetLocation() + FVector(0.0f, 0.0f, 40.0f);
+		PromptText = NSLOCTEXT("WeirdPackageCharacter", "StoreInCargoPrompt", "선반에 넣기 [E]");
+		bShouldShowPrompt = true;
+	}
+	else if (IsValid(FocusedInteractable) && FocusedInteractable->GetClass()->ImplementsInterface(UInteractable::StaticClass()))
 	{
 		FVector BoundsOrigin;
 		FVector BoundsExtent;
@@ -630,7 +709,8 @@ bool AWeirdPackageCharacter::CanServerGrabPackage(const ADeliveryPackage* Packag
 		return false;
 	}
 
-	if (!Package->PackageMesh->IsSimulatingPhysics())
+	// Packages seated in a truck cargo slot are kinematic but may still be taken back out.
+	if (!Package->PackageMesh->IsSimulatingPhysics() && !Package->IsStoredInCargo())
 	{
 		return false;
 	}
@@ -659,6 +739,12 @@ void AWeirdPackageCharacter::ServerRequestGrabPackage_Implementation(ADeliveryPa
 	if (HasHeldPackage() || !CanServerGrabPackage(Package) || !Package->TryClaim(this))
 	{
 		return;
+	}
+
+	// Taking a package off a shelf restores its physics first, so the held state captures it as simulating.
+	if (ADeliveryTruck* CargoTruck = Package->StoredInTruck)
+	{
+		CargoTruck->RemovePackageFromCargo(Package);
 	}
 
 	UPrimitiveComponent* PackageComponent = Package->PackageMesh;
@@ -705,6 +791,25 @@ void AWeirdPackageCharacter::ServerInteractWithActor_Implementation(AActor* Inte
 	{
 		IInteractable::Execute_Interact(InteractableActor, this);
 	}
+}
+
+void AWeirdPackageCharacter::ServerStoreHeldPackageInCargo_Implementation(ADeliveryTruck* Truck, int32 SlotIndex)
+{
+	ADeliveryPackage* HeldPackage = NetworkHeldComponent ? Cast<ADeliveryPackage>(NetworkHeldComponent->GetOwner()) : nullptr;
+	if (!IsValid(Truck) || !IsValid(HeldPackage) || !Truck->IsCargoSlotFree(SlotIndex))
+	{
+		return;
+	}
+
+	// The server never trusts a client-chosen slot outside normal interaction range.
+	const FVector SlotLocation = Truck->GetCargoSlotTransform(SlotIndex).GetLocation();
+	if (FVector::DistSquared(GetPawnViewLocation(), SlotLocation) > FMath::Square(WorldInteractionDistance + 75.0f))
+	{
+		return;
+	}
+
+	ReleaseHeldPackage();
+	Truck->StorePackageInCargoSlot(HeldPackage, SlotIndex);
 }
 
 void AWeirdPackageCharacter::ServerSetSprinting_Implementation(bool bNewSprinting)
