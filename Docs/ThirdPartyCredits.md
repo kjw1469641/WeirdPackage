@@ -1,0 +1,20 @@
+# Third-party assets
+
+Assets used under Creative Commons Attribution 4.0 (CC BY 4.0, https://creativecommons.org/licenses/by/4.0/).
+These credits must also appear in the game's credits screen.
+
+| Asset in project | Original work | Creator | Source | Changes |
+|---|---|---|---|---|
+| `Content/Vehicles/DeliveryTruck/SK_DeliveryTruck`, `SM_DeliveryTruck_CargoDoor`, `SM_DeliveryTruck_Ramp` | DELIVERY TRUCK | Jasmin Daniel | https://sketchfab.com/3d-models/delivery-truck-1d53f7fa474849db812102dfa5d070d0 | Scaled 1.25x, rigged for Chaos vehicles, rear door split out, cargo floor/partition and ramp added |
+| `Content/Vehicles/DeliveryTruck/SM_DeliveryTruck_Seat`, `SM_DeliveryTruck_SteeringWheel` | MLV: Refined (Personnel Module) | Ruver | https://www.fab.com/listings/cb16ca4e-e7eb-4e7c-800c-ca2852cdae9b | One front seat and the steering wheel extracted, re-pivoted, collision added (seat), recoloured with the truck texture |
+
+Source files and build scripts live outside the repository in `E:\ETC\delivery-truck\` (see its `ATTRIBUTION.md`).
+
+## Fab Standard License assets
+
+No attribution is required by the licence; listed here so their origin is known.
+
+| Asset in project | Original work | Creator | Source | Changes |
+|---|---|---|---|---|
+| `Content/AdvancedGlassPack/` (+ `Content/Vehicles/DeliveryTruck/MI_DeliveryTruck_Glass`) | Advanced Glass Material Pack | UB | https://www.fab.com/listings/aa73c72c-0eb9-4745-88ff-34e82e32551d | `M_Glass_CleanMaster` set Used With Skeletal Mesh; truck window instance added |
+| `Content/Vehicles/DeliveryTruck/SM_DeliveryTruck_Dashboard` | Car-Dash | Abhiraj Pratap Singh | https://www.fab.com/listings/0886e61f-da70-443b-9bdc-9e762fb3c7a0 | Complete half mirrored, recoloured with the truck texture (`build_delivery_truck_dashboard.py`) |

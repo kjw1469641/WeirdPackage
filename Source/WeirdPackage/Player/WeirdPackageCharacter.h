@@ -15,6 +15,7 @@ class USpotLightComponent;
 class UWidgetComponent;
 class UPlayerHealthComponent;
 class ADeliveryPackage;
+class ADeliveryTruck;
 class AController;
 class UInteractionPromptWidget;
 struct FDamageEvent;
@@ -52,6 +53,13 @@ public:
 	/** How far off the center of view a nearby package may be before it is ignored. 0 = forward only. */
 	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "Interaction", meta = (ClampMin = "-1.0", ClampMax = "1.0"))
 	float PackageFocusMinimumDot = 0.35f;
+
+	/** Truck whose free cargo slot the local player is aiming at while carrying a package. Local only. */
+	UPROPERTY(Transient, VisibleInstanceOnly, BlueprintReadOnly, Category = "Interaction|Cargo")
+	TObjectPtr<ADeliveryTruck> FocusedCargoTruck;
+
+	UPROPERTY(Transient, VisibleInstanceOnly, BlueprintReadOnly, Category = "Interaction|Cargo")
+	int32 FocusedCargoSlot = INDEX_NONE;
 
 	/** Maximum camera distance for non-package world controls such as the dispatch terminal. */
 	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "Interaction", meta = (ClampMin = "1.0"))
@@ -113,6 +121,8 @@ protected:
 	void HandleFlashlightInput(const FInputActionValue& Value);
 	void UpdatePackageFocus();
 	void UpdateWorldInteractionFocus();
+	void UpdateCargoSlotFocus();
+	void ClearCargoSlotFocus();
 	void UpdateInteractionPromptWidget();
 	void SetInteractionPromptText(const FText& PromptText);
 	void UpdateHeldPackageInspection();
@@ -135,6 +145,9 @@ protected:
 
 	UFUNCTION(Server, Reliable)
 	void ServerInteractWithActor(AActor* InteractableActor);
+
+	UFUNCTION(Server, Reliable)
+	void ServerStoreHeldPackageInCargo(ADeliveryTruck* Truck, int32 SlotIndex);
 
 	UFUNCTION(Server, Reliable)
 	void ServerSetSprinting(bool bNewSprinting);

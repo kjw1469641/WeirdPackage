@@ -6,9 +6,9 @@ namespace
 {
 	void ConfigureTruckWheel(UChaosVehicleWheel& Wheel)
 	{
-		// Measured directly from the delivery-truck FBX, not from the old test vehicle.
-		Wheel.WheelRadius = 35.53f;
-		Wheel.WheelWidth = 24.0f;
+		// Measured directly from the delivery-truck FBX (1.25x build), not from the old test vehicle.
+		Wheel.WheelRadius = 44.41f;
+		Wheel.WheelWidth = 30.0f;
 		Wheel.WheelMass = 32.0f;
 		Wheel.CorneringStiffness = 900.0f;
 		Wheel.FrictionForceMultiplier = 2.2f;
@@ -20,8 +20,8 @@ namespace
 		Wheel.bTractionControlEnabled = true;
 		Wheel.MaxBrakeTorque = 2200.0f;
 		Wheel.SuspensionAxis = FVector(0.0f, 0.0f, -1.0f);
-		Wheel.SuspensionMaxRaise = 8.0f;
-		Wheel.SuspensionMaxDrop = 12.0f;
+		Wheel.SuspensionMaxRaise = 10.0f;
+		Wheel.SuspensionMaxDrop = 15.0f;
 		Wheel.SuspensionDampingRatio = 0.65f;
 		Wheel.SpringRate = 350.0f;
 		Wheel.SpringPreload = 80.0f;

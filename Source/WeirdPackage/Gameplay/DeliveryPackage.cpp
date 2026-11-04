@@ -82,7 +82,8 @@ void ADeliveryPackage::Tick(float DeltaSeconds)
 {
 	Super::Tick(DeltaSeconds);
 
-	if (HasAuthority() && !bIsLost)
+	// A package seated in a truck cargo slot is in a safe zone: every timed rule pauses.
+	if (HasAuthority() && !bIsLost && !IsStoredInCargo())
 	{
 		UpdateCarbonatedPressure(DeltaSeconds);
 		UpdateFragileGlass(DeltaSeconds);
@@ -194,7 +195,8 @@ bool ADeliveryPackage::HearSpokenRecipientName(const FText& SpokenName, const FV
 		|| bToyAwakened
 		|| bIsDelivered
 		|| bIsDetonated
-		|| bIsLost)
+		|| bIsLost
+		|| IsStoredInCargo())
 	{
 		return false;
 	}
@@ -251,6 +253,15 @@ bool ADeliveryPackage::TryClaim(AWeirdPackageCharacter* ClaimingCharacter)
 	return true;
 }
 
+void ADeliveryPackage::SetStoredInTruck(ADeliveryTruck* Truck)
+{
+	if (HasAuthority() && StoredInTruck != Truck)
+	{
+		StoredInTruck = Truck;
+		ForceNetUpdate();
+	}
+}
+
 void ADeliveryPackage::ReleaseClaim(AWeirdPackageCharacter* ReleasingCharacter)
 {
 	if (HasAuthority() && HoldingCharacter == ReleasingCharacter)
@@ -275,7 +286,7 @@ void ADeliveryPackage::HandlePackageHit(
 	const FHitResult& Hit)
 {
 	// All package rules are server-authoritative; clients only receive their resulting state.
-	if (!HasAuthority() || bIsDelivered || bIsDetonated || bIsLost)
+	if (!HasAuthority() || bIsDelivered || bIsDetonated || bIsLost || IsStoredInCargo())
 	{
 		return;
 	}
@@ -1024,4 +1035,5 @@ void ADeliveryPackage::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& Out
 	DOREPLIFETIME(ADeliveryPackage, bToyAwakened);
 	DOREPLIFETIME(ADeliveryPackage, HoldingCharacter);
 	DOREPLIFETIME(ADeliveryPackage, bIsLoadedForDispatch);
+	DOREPLIFETIME(ADeliveryPackage, StoredInTruck);
 }
