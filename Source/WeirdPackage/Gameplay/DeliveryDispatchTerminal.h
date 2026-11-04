@@ -8,7 +8,7 @@
 #include "WeirdPackage/Gameplay/Interaction/Interactable.h"
 #include "DeliveryDispatchTerminal.generated.h"
 
-class ATruckCargoZone;
+class ADeliveryTruck;
 class AWeirdPackageCharacter;
 class UBoxComponent;
 
@@ -24,9 +24,9 @@ public:
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Dispatch")
 	TObjectPtr<UBoxComponent> InteractionVolume;
 
-	/** The cargo area whose loaded required packages gate this terminal. */
+	/** Truck whose cargo slots gate this terminal. Left empty, the first truck in the level is used. */
 	UPROPERTY(EditInstanceOnly, BlueprintReadWrite, Category = "Dispatch")
-	TObjectPtr<ATruckCargoZone> CargoZone;
+	TObjectPtr<ADeliveryTruck> CargoTruck;
 
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Dispatch|Feedback")
 	FWorldFeedbackCue DispatchStartedFeedback;
@@ -54,4 +54,7 @@ protected:
 	/** Presents the current missing-required-package count to every connected player. */
 	UFUNCTION(NetMulticast, Reliable)
 	void MulticastDispatchBlocked(int32 MissingRequiredPackageCount);
+
+	ADeliveryTruck* GetCargoTruck() const;
+	int32 GetMissingRequiredPackageCount() const;
 };

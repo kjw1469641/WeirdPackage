@@ -19,13 +19,13 @@
 
 ### 게임 루프
 
-1. **창고** (`/Game/Maps/DeliveryTestMap`): `UDeliveryRoundDefinition`(`DA_Round_Test`)이 필수/선택 주문, 랜덤 수령인, 랜덤 호수를 만든다. 플레이어가 택배를 들어 `TruckCargoZone`에 싣고 `DeliveryDispatchTerminal`로 출발한다.
-2. GameMode가 실린 택배를 `FDispatchPackageSnapshot`으로 GameInstance에 저장한 뒤 **서버 트래블**한다.
-3. **빌라** (`/Game/Maps/L_Villa`): `VillaLayoutGenerator`가 시드 기반으로 모듈(`Content/Villa/Modules`, 18종)을 이어 붙인다. 택배는 `DeliveryTruckArrivalAnchor` 위치에 복원된다.
+1. **창고** (`/Game/Maps/DeliveryTestMap`): `UDeliveryRoundDefinition`(`DA_Round_Test`)이 필수/선택 주문, 랜덤 수령인, 랜덤 호수를 만든다. 플레이어가 택배를 들어 트럭(`BP_DeliveryTruck`) 짐칸 선반 슬롯에 꽂고 `DeliveryDispatchTerminal`로 출발한다. 출발 판정은 트럭 슬롯 기준이다 (`TruckCargoZone`은 2026-11-04에 제거).
+2. GameMode가 트럭 슬롯의 택배를 `FDispatchPackageSnapshot`(슬롯 번호 포함)으로 GameInstance에 저장한 뒤 **서버 트래블**한다.
+3. **빌라** (`/Game/Maps/L_Villa`): `VillaLayoutGenerator`가 시드 기반으로 모듈(`Content/Villa/Modules`, 18종)을 이어 붙인다. 트럭이 `DeliveryTruckArrivalAnchor` 위치에 생성되고(맵에 트럭이 있으면 그걸 옮김) 택배는 원래 슬롯에 꽂힌 채 복원된다. 앞으로 배송 맵은 빌라 1 + 주택 여러 채를 시드로 생성하는 동네가 될 예정이다.
 4. 주소가 맞는 `DeliveryDropoffZone`에 두면 배달 완료. `DeliveryRoundEndZone`에서 라운드를 끝내고, 복귀 투표 후 창고로 돌아간다.
 5. **팀 평점**: 3.0에서 시작해 1.0 이하면 실패. 라운드 중 변화는 `RoundRatingDelta`에 모았다가 종료 시 반영한다. 필수 택배 미배달은 개당 -2.
 
-- `/Game/Maps/TestMap`: 기본 맵이자 에디터 시작 맵. 기능 테스트용이고 **트럭(`BP_DeliveryTruck`)은 현재 여기에만 있다.**
+- `/Game/Maps/TestMap`: 기본 맵이자 에디터 시작 맵. 기능 테스트용이고 트럭은 여기와 창고 맵(`DeliveryTestMap`)에 배치돼 있다.
 
 ### 이상한 택배 (`EPackageHandlingRule`, `UPackageDefinition` = `Content/DA/DA_Package_*`)
 

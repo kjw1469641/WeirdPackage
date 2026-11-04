@@ -5,7 +5,41 @@
 
 ---
 
-## 현재 진행 중: 짐칸 선반 + 슬롯 시스템 (2026-11-04)
+## 현재 진행 중: 트럭 ↔ 배달 루프 연결 (2026-11-04)
+
+사용자 그림: 차고지(창고)에서 트럭 선반에 택배를 싣고 출발 → **배송 맵**(시드 생성 동네: 빌라 1 + 주택 여러 채)에서 트럭과 함께 시작 → 트럭 몰고 다니며 배달 → 트럭 시작 지점 = 차고지 복귀 지점 = 종료 존 + 복귀 투표.
+- 빌라: 같은 맵 안에 외부/내부(크기 다름)를 두고 지금처럼 입구 포털로 연결.
+- 주택: 현관 앞 배달 존. 앞마당에 정원 미로, 경비견 등 방해 요소를 시드로.
+- 단계: ① 차고지 출발을 트럭 슬롯 기준으로(`TruckCargoZone` 대체) ② 배송 맵에 트럭 + 슬롯 복원 ③ 배송 맵 생성기 ④ 종료 존/투표를 시작 지점에. **①②를 이번에 함.**
+
+### ①② 한 것 (**빌드 대기**, PIE 미확인, 커밋 안 함)
+- 맵 정리 (`fix_replace_truck_cargo_zone.py`, 에디터 실행): DeliveryTestMap·TestMap의 `BP_TruckCargoZone` 액터 제거, DeliveryTestMap에 트럭 배치 (-370, -1660, 0) yaw 0 (예전 존 자리 바닥, 위치는 사용자가 조정 필요할 수 있음), `BP_TruckCargoZone` 에셋 삭제.
+- `TruckCargoZone.h/.cpp` 삭제.
+- `ADeliveryTruck`: `LoadedPackageCount`/`LoadedRequiredPackageCount`(리플리케이트) + `OnCargoLoadChanged`, `AreRequiredPackagesLoaded`, `TryBeginDelivery`, `BuildLoadedPackageSnapshots`(슬롯 번호 포함). 슬롯에 넣고 뺄 때 PreDispatch 단계에서만 `SetLoadedForDispatch` + 매니페스트 갱신.
+- `FDispatchPackageSnapshot::CargoSlotIndex` 추가. `RelativeToTruck`은 이제 트럭 액터 기준(슬롯 복원 실패 시 대비).
+- `DeliveryDispatchTerminal`: `CargoZone` → `CargoTruck`(비우면 레벨의 첫 트럭 자동 사용).
+- GameMode: `BeginDispatchFromCargo` → `BeginDispatchFromTruck`. 배송 맵 복원 시 `FindOrSpawnDeliveryTruck`(맵에 트럭이 있으면 앵커로 옮기고, 없으면 `DeliveryTruckClass`=BP_DeliveryTruck을 앵커에 생성) → 택배를 생성해 원래 슬롯에 `StorePackageInCargoSlot`.
+- CLAUDE.md 게임 루프 설명 갱신.
+
+- 사용자 빌드 완료. 점검(에디터 스크립트): GameMode `DeliveryTruckClass` = BP_DeliveryTruck, DeliveryMap = L_Villa, WarehouseMap = DeliveryTestMap 확인.
+- `fix_truck_dispatch_placement.py`: L_Villa 도착 앵커 z 120 → -30(바닥, 예전 존 중심 높이였음). DeliveryTestMap 출발 터미널이 트럭 차체 안(-661,-1658)에 있어서 운전석 쪽 뒷바퀴 옆 (-660, -1900, 6)으로 이동. 두 맵 모두 트럭+펼친 경사로 영역에 걸리는 물체 없음(박스 겹침 검사).
+
+- 사용자 PIE 확인 (2026-11-05): 창고 → 출발 → 빌라 도착, 트럭/슬롯 복원 모두 정상.
+- 수정 (**빌드 대기**): 상자를 든 채 빌라 입구를 못 쓰던 문제. 원인은 캐릭터가 들고 있을 때 상호작용 대상을 아예 안 찾고 E = 내려놓기였던 것(포탈 자체는 `TeleportWithHeldPackage`로 들고 이동 지원). `IInteractable::CanInteractWhileCarrying`(기본 false) 추가, `AVillaEntrancePortal`만 true. 들고 있을 땐 이 값이 true인 대상만 포커스(시선 트레이스에서 든 상자 제외), E 우선순위: 선반 슬롯 > 들고 쓸 수 있는 대상 > 내려놓기. 서버 `ServerInteractWithActor`도 같은 조건 검사.
+- 실제 배송 맵이 생기면: `BP_DeliveryGameMode`의 `DeliveryMap`만 바꾸고, 새 맵에 `DeliveryTruckArrivalAnchor`(바닥 높이, 트럭+경사로 공간)와 종료 존을 두면 된다.
+
+### 확인할 것 (빌드 후)
+1. 창고 맵 트럭 위치/방향, 터미널에서 "필수 상자 N개 부족" → 슬롯에 다 꽂으면 "출발 [E]".
+2. 출발 → L_Villa에서 트럭이 `DeliveryTruckArrivalAnchor`에 나타나고 택배가 슬롯에 꽂혀 있는지 (앵커 높이가 예전엔 택배 기준이었을 수 있음 → 트럭이 떨어지거나 묻히면 앵커를 바닥으로).
+3. 트럭 정차 + 무인 → 셔터/경사로 열림 → 택배 꺼내 배달.
+
+---
+
+## 최근 완료: 트럭 짐칸·선반·운전석 칸 (2026-11-04, 커밋 `3204571` 푸시)
+
+사용자 판단: 차량은 거의 끝. 아래는 참고 기록. PIE 확인 항목은 남아 있으면 이어서 볼 것.
+
+## 짐칸 선반 + 슬롯 시스템 (2026-11-04)
 
 사용자 설계: 양쪽 벽 선반 3×3(총 18칸). 상자를 들고 선반을 보면 빈 칸에 반투명 고스트, E로 자동 장착. 슬롯 상자는 물리 꺼짐 + 트럭에 고정 + **규칙 전부 정지(안전지대)**. 슬롯 크기 구분은 아직 없음(나중에 소형/대형 가능). 나중에 "선반에 실린 상자 = 출발 시 실린 택배 = 배달할 상자"로 루프 연결 예정(보류 이슈 #2). 의자 2개(짐칸 안쪽 양쪽, 마주 보게)는 **사용자가 메시를 찾아서 줌**.
 
@@ -88,7 +122,7 @@
 
 | # | 내용 | 상태 |
 |---|---|---|
-| 2 | 트럭이 배달 루프와 연결되지 않음. 트럭은 TestMap에만 있고, `TruckCargoZone`은 맵에 고정된 별도 액터이며, 빌라에서는 `ArrivalAnchor`에 택배가 복원됨. `CargoRoot`는 비어 있음 | **의도적 보류.** 사용자가 나중에 설계 |
+| 2 | 트럭과 배달 루프 연결 | **진행 중** (위 "현재 진행 중" ①② 완료, ③④ 남음) |
 | 3 | 짐 실은 채 주행하면 택배가 물리로 굴러다녀 파손됨. 화물 고정 장치 없음 | **의도적 보류** |
 | 5 | 엔진 토크 커브가 `OffroadCar_TorqueCurve`. BP 설명 문구도 오프로드 그대로 | **의도적 유지** (엔진 새로 만들기 어려움) |
 | 7 | 좌석별 하차 위치. `ExitPoint` z=80이 캡슐 반높이(88)보다 낮아 첫 검사가 늘 실패하고, 예비 위치가 항상 `+Right`(조수석 쪽)였음 | **수정 (2026-11-03, 빌드+BP 적용, PIE 미확인).** 운전자 `ExitPoint` (100,-155,110), 조수석 `PassengerExitPoint` (100,155,110), 짐칸 좌석 2·3 `CargoExitPoint` (-400,0,110). 막혀 있으면 다른 하차 지점 순서로 시도 |
