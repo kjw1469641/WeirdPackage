@@ -16,7 +16,10 @@ class UStaticMeshComponent;
 class UInputAction;
 class USceneComponent;
 class USpringArmComponent;
+struct FDispatchPackageSnapshot;
 struct FInputActionValue;
+
+DECLARE_DYNAMIC_MULTICAST_DELEGATE_TwoParams(FTruckCargoLoadChanged, int32, LoadedPackageCount, int32, LoadedRequiredPackageCount);
 
 /**
  * Networked delivery-truck foundation. A Blueprint child supplies the skeletal
@@ -155,6 +158,27 @@ public:
 	void ShowCargoSlotPreview(int32 SlotIndex, const ADeliveryPackage* Package);
 	void HideCargoSlotPreview();
 
+	/** Packages seated in the cargo slots. Before dispatch these are the packages loaded for the round. */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, ReplicatedUsing = OnRep_CargoCounts, Category = "Delivery Truck|Dispatch")
+	int32 LoadedPackageCount = 0;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, ReplicatedUsing = OnRep_CargoCounts, Category = "Delivery Truck|Dispatch")
+	int32 LoadedRequiredPackageCount = 0;
+
+	UPROPERTY(BlueprintAssignable, Category = "Delivery Truck|Dispatch")
+	FTruckCargoLoadChanged OnCargoLoadChanged;
+
+	/** True while loading (PreDispatch) once every required package of the round sits in a cargo slot. */
+	UFUNCTION(BlueprintPure, Category = "Delivery Truck|Dispatch")
+	bool AreRequiredPackagesLoaded() const;
+
+	/** Server-only. Starts the delivery phase / travel with the packages in the cargo slots. */
+	UFUNCTION(BlueprintCallable, Category = "Delivery Truck|Dispatch")
+	bool TryBeginDelivery();
+
+	/** Server-only. One snapshot per seated package, keeping its slot index for the delivery map. */
+	void BuildLoadedPackageSnapshots(TArray<FDispatchPackageSnapshot>& OutSnapshots) const;
+
 	/** Character currently driving this truck. One truck accepts only one driver. */
 	UPROPERTY(ReplicatedUsing = OnRep_DriverCharacter, VisibleAnywhere, BlueprintReadOnly, Category = "Delivery Truck|Driver")
 	TObjectPtr<AWeirdPackageCharacter> DriverCharacter;
@@ -218,6 +242,9 @@ protected:
 
 	UFUNCTION()
 	void OnRep_PassengerCharacters();
+
+	UFUNCTION()
+	void OnRep_CargoCounts();
 
 	/** Uses the existing player movement action: X steers, positive Y accelerates, negative Y brakes/reverses. */
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Delivery Truck|Input")
@@ -343,6 +370,10 @@ private:
 	FTransform GetCargoSlotLocalTransform(int32 SlotIndex) const;
 	/** Places a package-mesh component so its bounds centre sits on the slot centre. */
 	FTransform GetCargoSlotMeshTransform(int32 SlotIndex, const UStaticMeshComponent* PackageMesh) const;
+
+	/** Server-only. While loading, marks the package loaded/unloaded for dispatch and the order manifest. */
+	void SetPackageLoadedForDispatch(ADeliveryPackage* Package, bool bLoaded) const;
+	void RefreshCargoCounts();
 
 	void ApplyCoastingBrake();
 	void TryParkUnoccupied();

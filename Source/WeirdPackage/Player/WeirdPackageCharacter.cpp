@@ -245,6 +245,19 @@ void AWeirdPackageCharacter::TryInteract()
 			return;
 		}
 
+		if (IsValid(FocusedInteractable))
+		{
+			if (HasAuthority())
+			{
+				ServerInteractWithActor_Implementation(FocusedInteractable);
+			}
+			else
+			{
+				ServerInteractWithActor(FocusedInteractable);
+			}
+			return;
+		}
+
 		if (HasAuthority())
 		{
 			ReleaseHeldPackage();
@@ -466,10 +479,7 @@ void AWeirdPackageCharacter::UpdatePackageFocus()
 void AWeirdPackageCharacter::UpdateWorldInteractionFocus()
 {
 	FocusedInteractable = nullptr;
-	if (HasHeldPackage())
-	{
-		return;
-	}
+	AActor* HeldActor = NetworkHeldComponent ? NetworkHeldComponent->GetOwner() : nullptr;
 
 	AController* PlayerController = GetController();
 	UWorld* World = GetWorld();
@@ -485,12 +495,15 @@ void AWeirdPackageCharacter::UpdateWorldInteractionFocus()
 	FHitResult InteractionHit;
 	FCollisionQueryParams QueryParams(SCENE_QUERY_STAT(WorldInteractionFocus), false, this);
 	QueryParams.AddIgnoredActor(this);
+	QueryParams.AddIgnoredActor(HeldActor);
 	const FVector TraceEnd = ViewLocation + (ViewRotation.Vector() * WorldInteractionDistance);
 	if (World->LineTraceSingleByChannel(InteractionHit, ViewLocation, TraceEnd, ECC_Visibility, QueryParams))
 	{
 		AActor* HitActor = InteractionHit.GetActor();
+		// While carrying, only devices that allow it (villa doors) can be focused.
 		if (IsValid(HitActor)
 			&& HitActor->GetClass()->ImplementsInterface(UInteractable::StaticClass())
+			&& (!HeldActor || IInteractable::Execute_CanInteractWhileCarrying(HitActor, this))
 			&& IInteractable::Execute_CanInteract(HitActor, this))
 		{
 			FocusedInteractable = HitActor;
@@ -782,7 +795,8 @@ void AWeirdPackageCharacter::ServerInteractWithActor_Implementation(AActor* Inte
 {
 	if (!IsValid(InteractableActor)
 		|| !InteractableActor->GetClass()->ImplementsInterface(UInteractable::StaticClass())
-		|| FVector::DistSquared(GetActorLocation(), InteractableActor->GetActorLocation()) > FMath::Square(WorldInteractionDistance + 75.0f))
+		|| FVector::DistSquared(GetActorLocation(), InteractableActor->GetActorLocation()) > FMath::Square(WorldInteractionDistance + 75.0f)
+		|| (HasHeldPackage() && !IInteractable::Execute_CanInteractWhileCarrying(InteractableActor, this)))
 	{
 		return;
 	}

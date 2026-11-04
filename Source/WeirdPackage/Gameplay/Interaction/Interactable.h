@@ -28,4 +28,9 @@ public:
 
 	UFUNCTION(BlueprintNativeEvent, BlueprintCallable, Category = "Interaction")
 	void Interact(AWeirdPackageCharacter* InteractingCharacter);
+
+	/** Whether a character carrying a package may use this (a door can; most controls cannot). */
+	UFUNCTION(BlueprintNativeEvent, BlueprintCallable, Category = "Interaction")
+	bool CanInteractWhileCarrying(AWeirdPackageCharacter* InteractingCharacter) const;
+	virtual bool CanInteractWhileCarrying_Implementation(AWeirdPackageCharacter* InteractingCharacter) const { return false; }
 };

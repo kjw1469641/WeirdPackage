@@ -9,7 +9,9 @@
 #include "WeirdPackage/Gameplay/DeliveryPackage.h"
 #include "WeirdPackage/Gameplay/DeliveryPackageSpawnPoint.h"
 #include "WeirdPackage/Gameplay/DeliveryTruckArrivalAnchor.h"
-#include "WeirdPackage/Gameplay/TruckCargoZone.h"
+#include "WeirdPackage/Gameplay/Vehicles/DeliveryTruck.h"
+#include "EngineUtils.h"
+#include "UObject/ConstructorHelpers.h"
 #include "WeirdPackageGameInstance.h"
 #include "WeirdPackageGameState.h"
 #include "WeirdPackage/Player/WeirdPackagePlayerController.h"
@@ -20,6 +22,12 @@ AWeirdPackageGameMode::AWeirdPackageGameMode()
 {
 	GameStateClass = AWeirdPackageGameState::StaticClass();
 	PlayerControllerClass = AWeirdPackagePlayerController::StaticClass();
+
+	static ConstructorHelpers::FClassFinder<ADeliveryTruck> DeliveryTruckClassFinder(TEXT("/Game/testBP/BP_DeliveryTruck"));
+	if (DeliveryTruckClassFinder.Succeeded())
+	{
+		DeliveryTruckClass = DeliveryTruckClassFinder.Class;
+	}
 }
 
 void AWeirdPackageGameMode::InitGame(const FString& MapName, const FString& Options, FString& ErrorMessage)
@@ -96,9 +104,9 @@ void AWeirdPackageGameMode::RestartCurrentRound()
 	UGameplayStatics::OpenLevel(this, CurrentLevelName);
 }
 
-bool AWeirdPackageGameMode::BeginDispatchFromCargo(ATruckCargoZone* CargoZone)
+bool AWeirdPackageGameMode::BeginDispatchFromTruck(ADeliveryTruck* Truck)
 {
-	if (!CargoZone || !CargoZone->AreRequiredPackagesLoaded())
+	if (!Truck || !Truck->AreRequiredPackagesLoaded())
 	{
 		return false;
 	}
@@ -122,7 +130,7 @@ bool AWeirdPackageGameMode::BeginDispatchFromCargo(ATruckCargoZone* CargoZone)
 	}
 
 	TArray<FDispatchPackageSnapshot> PackageSnapshots;
-	CargoZone->BuildLoadedPackageSnapshots(PackageSnapshots);
+	Truck->BuildLoadedPackageSnapshots(PackageSnapshots);
 	if (PackageSnapshots.IsEmpty())
 	{
 		return false;
@@ -594,6 +602,13 @@ bool AWeirdPackageGameMode::SpawnPendingDispatchPackages()
 		return false;
 	}
 
+	// The truck arrives with the packages: each one goes back into the cargo slot it left from.
+	ADeliveryTruck* Truck = FindOrSpawnDeliveryTruck(ArrivalAnchor);
+	if (!Truck)
+	{
+		UE_LOG(LogTemp, Warning, TEXT("Delivery dispatch restore: no delivery truck; packages are placed at the arrival anchor."));
+	}
+
 	const TArray<FDispatchPackageSnapshot> PackageSnapshots = PackageGameInstance->GetPendingDispatchPackages();
 	for (const FDispatchPackageSnapshot& Snapshot : PackageSnapshots)
 	{
@@ -602,17 +617,18 @@ bool AWeirdPackageGameMode::SpawnPendingDispatchPackages()
 			continue;
 		}
 
-		// Arrival anchors define location and rotation only. The visible mesh scale is restored
-		// explicitly after construction to avoid multiplying a Blueprint root's default scale.
-		const FTransform UnscaledArrivalTransform(ArrivalAnchor->GetActorQuat(), ArrivalAnchor->GetActorLocation(), FVector::OneVector);
-		FTransform SpawnTransform = Snapshot.RelativeToTruck * UnscaledArrivalTransform;
+		// Truck and anchor transforms define location and rotation only. The visible mesh scale is
+		// restored explicitly after construction to avoid multiplying a Blueprint root's default scale.
+		const AActor* Origin = Truck ? static_cast<const AActor*>(Truck) : ArrivalAnchor;
+		const FTransform UnscaledOrigin(Origin->GetActorQuat(), Origin->GetActorLocation(), FVector::OneVector);
+		FTransform SpawnTransform = Snapshot.RelativeToTruck * UnscaledOrigin;
 		SpawnTransform.SetScale3D(FVector::OneVector);
 		ADeliveryPackage* Package = GetWorld()->SpawnActorDeferred<ADeliveryPackage>(
 			Snapshot.PackageClass,
 			SpawnTransform,
 			nullptr,
 			nullptr,
-			ESpawnActorCollisionHandlingMethod::AdjustIfPossibleButAlwaysSpawn);
+			ESpawnActorCollisionHandlingMethod::AlwaysSpawn);
 		if (!Package)
 		{
 			continue;
@@ -631,10 +647,45 @@ bool AWeirdPackageGameMode::SpawnPendingDispatchPackages()
 		{
 			Package->PackageMesh->SetWorldScale3D(Snapshot.PackageMeshWorldScale);
 		}
+
+		if (Truck && !Truck->StorePackageInCargoSlot(Package, Snapshot.CargoSlotIndex))
+		{
+			UE_LOG(LogTemp, Warning, TEXT("Delivery dispatch restore: cargo slot %d unavailable for %s; left loose in the truck."),
+				Snapshot.CargoSlotIndex, *Package->GetName());
+		}
 	}
 
 	PackageGameInstance->ClearPendingDispatch();
 	return true;
+}
+
+ADeliveryTruck* AWeirdPackageGameMode::FindOrSpawnDeliveryTruck(const ADeliveryTruckArrivalAnchor* ArrivalAnchor)
+{
+	UWorld* World = GetWorld();
+	if (!World || !ArrivalAnchor)
+	{
+		return nullptr;
+	}
+
+	// A truck placed in the delivery map by hand wins; it is moved onto the arrival anchor.
+	TActorIterator<ADeliveryTruck> It(World);
+	if (ADeliveryTruck* PlacedTruck = It ? *It : nullptr)
+	{
+		PlacedTruck->SetActorLocationAndRotation(ArrivalAnchor->GetActorLocation(), ArrivalAnchor->GetActorQuat(), false, nullptr, ETeleportType::ResetPhysics);
+		return PlacedTruck;
+	}
+
+	if (!DeliveryTruckClass)
+	{
+		return nullptr;
+	}
+	FActorSpawnParameters SpawnParameters;
+	SpawnParameters.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AdjustIfPossibleButAlwaysSpawn;
+	return World->SpawnActor<ADeliveryTruck>(
+		DeliveryTruckClass,
+		ArrivalAnchor->GetActorLocation(),
+		ArrivalAnchor->GetActorRotation(),
+		SpawnParameters);
 }
 
 ADeliveryTruckArrivalAnchor* AWeirdPackageGameMode::FindDeliveryTruckArrivalAnchor() const

@@ -20,9 +20,13 @@ struct FDispatchPackageSnapshot
 	UPROPERTY()
 	TObjectPtr<UPackageDefinition> PackageDefinition;
 
-	/** Transform relative to the warehouse truck's cargo volume. */
+	/** Transform relative to the warehouse truck actor. Used only when the package cannot return to its slot. */
 	UPROPERTY()
 	FTransform RelativeToTruck = FTransform::Identity;
+
+	/** Truck cargo slot the package was seated in (ADeliveryTruck::CargoSlotPackages index). */
+	UPROPERTY()
+	int32 CargoSlotIndex = INDEX_NONE;
 
 	/** Actual world scale of the physics mesh. Kept separately from actor scale because Blueprint root defaults may multiply spawn scale. */
 	UPROPERTY()

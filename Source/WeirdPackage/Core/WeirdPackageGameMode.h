@@ -10,7 +10,7 @@
 class AWeirdPackageGameState;
 class ADeliveryPackageSpawnPoint;
 class ADeliveryTruckArrivalAnchor;
-class ATruckCargoZone;
+class ADeliveryTruck;
 class APlayerController;
 class APlayerState;
 class UDeliveryRoundDefinition;
@@ -41,6 +41,10 @@ public:
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Delivery|Dispatch", meta = (AllowedClasses = "/Script/Engine.World"))
 	TSoftObjectPtr<UWorld> DeliveryMap;
 
+	/** Truck spawned at the DeliveryTruckArrivalAnchor when the delivery map has none placed. */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Delivery|Dispatch")
+	TSubclassOf<ADeliveryTruck> DeliveryTruckClass;
+
 	/** Warehouse world loaded after the result screen. */
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Delivery|Dispatch", meta = (AllowedClasses = "/Script/Engine.World"))
 	TSoftObjectPtr<UWorld> WarehouseMap;
@@ -67,8 +71,8 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "Delivery|Round")
 	void RestartCurrentRound();
 
-	/** Starts delivery from a loaded truck, travelling when DeliveryMap is configured. Server-only. */
-	bool BeginDispatchFromCargo(ATruckCargoZone* CargoZone);
+	/** Starts delivery with the packages in the truck's cargo slots, travelling when DeliveryMap is configured. Server-only. */
+	bool BeginDispatchFromTruck(ADeliveryTruck* Truck);
 
 	/** Saves the settled rating and sends every player back to the warehouse. Server-only. */
 	bool ReturnToWarehouse();
@@ -103,6 +107,7 @@ protected:
 	void SpawnOrder(const FDeliveryOrderDefinition& Order, const TMap<FName, ADeliveryPackageSpawnPoint*>& SpawnPoints);
 	bool SpawnPendingDispatchPackages();
 	ADeliveryTruckArrivalAnchor* FindDeliveryTruckArrivalAnchor() const;
+	ADeliveryTruck* FindOrSpawnDeliveryTruck(const ADeliveryTruckArrivalAnchor* ArrivalAnchor);
 	void ScheduleRoundRestart();
 	void InitializeReturnToWarehouseVote();
 	void EvaluateReturnToWarehouseVote();

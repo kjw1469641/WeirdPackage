@@ -15,6 +15,9 @@
 #include "Components/StaticMeshComponent.h"
 #include "Engine/StaticMesh.h"
 #include "Materials/MaterialInterface.h"
+#include "WeirdPackage/Core/Data/DispatchPackageSnapshot.h"
+#include "WeirdPackage/Core/WeirdPackageGameMode.h"
+#include "WeirdPackage/Core/WeirdPackageGameState.h"
 #include "WeirdPackage/Gameplay/DeliveryPackage.h"
 #include "EnhancedInputComponent.h"
 #include "Engine/CollisionProfile.h"
@@ -970,6 +973,8 @@ void ADeliveryTruck::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLi
 	DOREPLIFETIME(ADeliveryTruck, PassengerCharacters);
 	DOREPLIFETIME(ADeliveryTruck, bCargoOpen);
 	DOREPLIFETIME(ADeliveryTruck, CargoSlotPackages);
+	DOREPLIFETIME(ADeliveryTruck, LoadedPackageCount);
+	DOREPLIFETIME(ADeliveryTruck, LoadedRequiredPackageCount);
 }
 
 int32 ADeliveryTruck::GetCargoSlotCount() const
@@ -1110,6 +1115,8 @@ bool ADeliveryTruck::StorePackageInCargoSlot(ADeliveryPackage* Package, int32 Sl
 
 	CargoSlotPackages[SlotIndex] = Package;
 	Package->SetStoredInTruck(this);
+	SetPackageLoadedForDispatch(Package, true);
+	RefreshCargoCounts();
 	Package->ForceNetUpdate();
 	ForceNetUpdate();
 	return true;
@@ -1131,9 +1138,96 @@ bool ADeliveryTruck::RemovePackageFromCargo(ADeliveryPackage* Package)
 		PackageMesh->SetSimulatePhysics(true);
 	}
 	Package->SetStoredInTruck(nullptr);
+	SetPackageLoadedForDispatch(Package, false);
+	RefreshCargoCounts();
 	Package->ForceNetUpdate();
 	ForceNetUpdate();
 	return true;
+}
+
+void ADeliveryTruck::SetPackageLoadedForDispatch(ADeliveryPackage* Package, bool bLoaded) const
+{
+	// Only loading counts. Taking a package off the shelf in the delivery map must not unload it.
+	AWeirdPackageGameState* DeliveryGameState = GetWorld() ? GetWorld()->GetGameState<AWeirdPackageGameState>() : nullptr;
+	if (!DeliveryGameState || DeliveryGameState->DeliveryPhase != EDeliveryRoundPhase::PreDispatch)
+	{
+		return;
+	}
+	Package->SetLoadedForDispatch(bLoaded);
+	DeliveryGameState->SetPackageLoadedForManifest(Package, bLoaded);
+}
+
+void ADeliveryTruck::RefreshCargoCounts()
+{
+	LoadedPackageCount = 0;
+	LoadedRequiredPackageCount = 0;
+	for (const ADeliveryPackage* Package : CargoSlotPackages)
+	{
+		if (IsValid(Package) && !Package->bIsLost)
+		{
+			++LoadedPackageCount;
+			LoadedRequiredPackageCount += Package->bRequiredForRound ? 1 : 0;
+		}
+	}
+	OnCargoLoadChanged.Broadcast(LoadedPackageCount, LoadedRequiredPackageCount);
+}
+
+void ADeliveryTruck::OnRep_CargoCounts()
+{
+	OnCargoLoadChanged.Broadcast(LoadedPackageCount, LoadedRequiredPackageCount);
+}
+
+bool ADeliveryTruck::AreRequiredPackagesLoaded() const
+{
+	const AWeirdPackageGameState* DeliveryGameState = GetWorld() ? GetWorld()->GetGameState<AWeirdPackageGameState>() : nullptr;
+	return DeliveryGameState
+		&& DeliveryGameState->DeliveryPhase == EDeliveryRoundPhase::PreDispatch
+		&& LoadedRequiredPackageCount >= DeliveryGameState->RequiredPackageCount;
+}
+
+bool ADeliveryTruck::TryBeginDelivery()
+{
+	if (!HasAuthority() || !AreRequiredPackagesLoaded())
+	{
+		return false;
+	}
+
+	AWeirdPackageGameMode* DeliveryGameMode = GetWorld()->GetAuthGameMode<AWeirdPackageGameMode>();
+	return DeliveryGameMode && DeliveryGameMode->BeginDispatchFromTruck(this);
+}
+
+void ADeliveryTruck::BuildLoadedPackageSnapshots(TArray<FDispatchPackageSnapshot>& OutSnapshots) const
+{
+	OutSnapshots.Reset();
+	if (!HasAuthority())
+	{
+		return;
+	}
+
+	// Truck actor scale must not leak into the saved package transform.
+	const FTransform UnscaledTruckTransform(GetActorQuat(), GetActorLocation(), FVector::OneVector);
+	for (int32 SlotIndex = 0; SlotIndex < CargoSlotPackages.Num(); ++SlotIndex)
+	{
+		const ADeliveryPackage* Package = CargoSlotPackages[SlotIndex];
+		if (!IsValid(Package) || Package->bIsLost)
+		{
+			continue;
+		}
+
+		FDispatchPackageSnapshot& Snapshot = OutSnapshots.AddDefaulted_GetRef();
+		Snapshot.PackageClass = Package->GetClass();
+		Snapshot.PackageDefinition = Package->PackageDefinition;
+		Snapshot.RelativeToTruck = Package->GetActorTransform().GetRelativeTransform(UnscaledTruckTransform);
+		Snapshot.RelativeToTruck.SetScale3D(FVector::OneVector);
+		Snapshot.CargoSlotIndex = SlotIndex;
+		Snapshot.PackageMeshWorldScale = Package->PackageMesh ? Package->PackageMesh->GetComponentScale() : FVector::OneVector;
+		Snapshot.DeliveryAddressId = Package->DeliveryAddressId;
+		Snapshot.DeliveryOrderId = Package->DeliveryOrderId;
+		Snapshot.RecipientName = Package->RecipientName;
+		Snapshot.DisplayAddress = Package->DisplayAddress;
+		Snapshot.bRequiredForRound = Package->bRequiredForRound;
+		Snapshot.DeliveryRatingReward = Package->DeliveryRatingReward;
+	}
 }
 
 void ADeliveryTruck::ShowCargoSlotPreview(int32 SlotIndex, const ADeliveryPackage* Package)

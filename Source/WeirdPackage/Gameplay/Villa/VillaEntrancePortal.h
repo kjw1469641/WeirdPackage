@@ -49,6 +49,8 @@ public:
 	virtual bool CanInteract_Implementation(AWeirdPackageCharacter* InteractingCharacter) const override;
 	virtual FText GetInteractionPrompt_Implementation(AWeirdPackageCharacter* InteractingCharacter) const override;
 	virtual void Interact_Implementation(AWeirdPackageCharacter* InteractingCharacter) override;
+	/** Packages travel through the door with their carrier (AWeirdPackageCharacter::TeleportWithHeldPackage). */
+	virtual bool CanInteractWhileCarrying_Implementation(AWeirdPackageCharacter* InteractingCharacter) const override { return true; }
 
 	UFUNCTION(BlueprintImplementableEvent, Category = "Villa Door", meta = (DisplayName = "On Character Used Villa Door"))
 	void BP_OnCharacterUsedVillaDoor(AWeirdPackageCharacter* Character, bool bEnteredInterior);
