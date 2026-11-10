@@ -27,6 +27,10 @@ struct FVillaDoorAssignment
 
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Villa|Generated")
 	FText DisplayAddress;
+
+	/** Unit number on the door plate (207); 0 when the label did not come from a generated unit number. */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Villa|Generated")
+	int32 UnitNumber = 0;
 };
 
 USTRUCT(BlueprintType)

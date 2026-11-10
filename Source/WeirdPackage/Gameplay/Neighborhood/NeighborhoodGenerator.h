@@ -144,6 +144,13 @@ public:
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Neighborhood|Blockout")
 	TObjectPtr<UInstancedStaticMeshComponent> VillaWallMesh;
 
+	/** Lot number plates (house gates, villa entrance): a blue face inside a white frame, numbers only. */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Neighborhood|Blockout")
+	TObjectPtr<UInstancedStaticMeshComponent> AddressPlateMesh;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Neighborhood|Blockout")
+	TObjectPtr<UInstancedStaticMeshComponent> AddressPlateFrameMesh;
+
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Neighborhood|Generation")
 	bool bGenerateOnBeginPlay = true;
 
@@ -254,6 +261,12 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Neighborhood|Blockout")
 	FLinearColor YardColor = FLinearColor(0.16f, 0.3f, 0.12f);
 
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Neighborhood|Blockout")
+	FLinearColor AddressPlateColor = FLinearColor(0.01f, 0.08f, 0.32f);
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Neighborhood|Blockout")
+	FLinearColor AddressPlateFrameColor = FLinearColor(0.9f, 0.9f, 0.9f);
+
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Neighborhood|Layout", meta = (ClampMin = "500.0"))
 	float CellSize = 2400.0f;
 
@@ -310,6 +323,10 @@ public:
 
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, ReplicatedUsing = OnRep_Houses, Category = "Neighborhood|Generated")
 	int32 VillaFloors = 3;
+
+	/** The villa's lot number (번지), shown on its entrance plate. Comes from the round when it has one. */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, ReplicatedUsing = OnRep_Houses, Category = "Neighborhood|Generated")
+	int32 VillaNumber = 0;
 
 	/** Builds a new road plan from the seed. Has an effect only with authority (server or editor). */
 	UFUNCTION(BlueprintCallable, BlueprintAuthorityOnly, Category = "Neighborhood")

@@ -9,6 +9,8 @@
 
 class ADeliveryPackage;
 class UBoxComponent;
+class UMaterialInstanceDynamic;
+class UStaticMeshComponent;
 class UPrimitiveComponent;
 class UTextRenderComponent;
 
@@ -46,9 +48,55 @@ public:
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Delivery|Address Display")
 	bool bShowAddressText = true;
 
+	/**
+	 * Text on the door plate ("207"). Falls back to DisplayAddress when empty. Generated doors use numbers only,
+	 * because TextRender fonts have no Hangul; the full address ("12번지 207호") lives on the package label.
+	 */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, ReplicatedUsing = OnRep_DeliveryAddress, Category = "Delivery|Address Display")
+	FText PlateLabel;
+
+	/** Off for zones whose address is shown elsewhere (house numbers sit on the gate plate). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, ReplicatedUsing = OnRep_DeliveryAddress, Category = "Delivery|Address Display")
+	bool bShowAddressPlate = true;
+
+	/** Door plate behind the text: a dark face inside a thin gold frame. */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Delivery|Address Display")
+	TObjectPtr<UStaticMeshComponent> PlateFrame;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Delivery|Address Display")
+	TObjectPtr<UStaticMeshComponent> PlateFace;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Delivery|Address Display")
+	FLinearColor PlateFaceColor = FLinearColor(0.012f, 0.012f, 0.014f);
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Delivery|Address Display")
+	FLinearColor PlateFrameColor = FLinearColor(0.75f, 0.52f, 0.16f);
+
+	/** Space between the text and the plate edge (X sideways, Y up/down), in cm. */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Delivery|Address Display")
+	FVector2D PlatePadding = FVector2D(6.0f, 4.0f);
+
+	/** Width of the gold frame around the plate face, in cm. */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Delivery|Address Display", meta = (ClampMin = "0.0"))
+	float PlateFrameWidth = 1.5f;
+
 	/** Configures a generated or manually managed delivery zone and refreshes its plaque. Server authoritative. */
 	UFUNCTION(BlueprintCallable, Category = "Delivery|Address")
-	void ConfigureDeliveryAddress(FName NewAddressId, const FText& NewDisplayAddress);
+	void ConfigureDeliveryAddress(FName NewAddressId, const FText& NewDisplayAddress, const FText& NewPlateLabel);
+
+	/** Shows or hides the door plate. Server authoritative. */
+	UFUNCTION(BlueprintCallable, Category = "Delivery|Address")
+	void SetAddressPlateVisible(bool bVisible);
+
+	/**
+	 * Moves the text and plate this far back from their default spot (against the way the text faces), e.g. from
+	 * the zone centre onto the door it belongs to. Server authoritative.
+	 */
+	UFUNCTION(BlueprintCallable, Category = "Delivery|Address")
+	void SetPlateSurfaceOffset(float NewOffset);
+
+	/** Depth of the plate behind its text (frame back face), so callers can put the plate flush on a surface. */
+	static constexpr float PlateDepth = 2.6f;
 
 	UPROPERTY(BlueprintAssignable, Category = "Delivery|Events")
 	FPackageAcceptedAtDropoff OnPackageAccepted;
@@ -80,6 +128,20 @@ protected:
 	void OnRep_DeliveryAddress();
 
 	void RefreshAddressDisplay();
+	void ApplyPlateColors();
+
+	UPROPERTY(Transient)
+	TObjectPtr<UMaterialInstanceDynamic> PlateFaceMaterial;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UMaterialInstanceDynamic> PlateFrameMaterial;
+
+	UPROPERTY(ReplicatedUsing = OnRep_DeliveryAddress)
+	float PlateSurfaceOffset = 0.0f;
+
+	/** AddressText's own relative location before any surface offset. */
+	FVector AddressTextBaseLocation = FVector::ZeroVector;
+	bool bHasAddressTextBaseLocation = false;
 
 	UFUNCTION(NetMulticast, Reliable)
 	void MulticastPackageAccepted(ADeliveryPackage* Package);

@@ -815,13 +815,14 @@ bool AVillaLayoutGenerator::AssignDeliveryAddresses(FRandomStream& RandomStream,
 		TakenDoorLocations.Add(OutDoor.Location);
 		return true;
 	};
-	auto AddDoor = [this](const FDoorCandidate& Door, FName AddressId, const FText& Label)
+	auto AddDoor = [this](const FDoorCandidate& Door, FName AddressId, const FText& Label, int32 UnitNumber)
 	{
 		FVillaModulePlacement& Placement = GeneratedLayout[Door.PlacementIndex];
 		FVillaDoorAssignment& Assignment = Placement.Doors.AddDefaulted_GetRef();
 		Assignment.DoorSlotIndex = Door.DoorSlotIndex;
 		Assignment.DeliveryAddressId = AddressId;
 		Assignment.DisplayAddress = Label;
+		Assignment.UnitNumber = UnitNumber;
 		if (Placement.Doors.Num() == 1)
 		{
 			Placement.DeliveryAddressId = AddressId;
@@ -855,7 +856,7 @@ bool AVillaLayoutGenerator::AssignDeliveryAddresses(FRandomStream& RandomStream,
 		{
 			UsedUnitNumbers.Add(UnitNumber);
 		}
-		AddDoor(Door, Address.AddressId, Label);
+		AddDoor(Door, Address.AddressId, Label, bHasRoundLabel ? UnitNumber : 0);
 	}
 
 	// A few decoy doors carry real-looking numbers for the floor they are on.
@@ -884,8 +885,8 @@ bool AVillaLayoutGenerator::AssignDeliveryAddresses(FRandomStream& RandomStream,
 		}
 		const int32 UnitNumber = FreeUnitNumbers[RandomStream.RandRange(0, FreeUnitNumbers.Num() - 1)];
 		UsedUnitNumbers.Add(UnitNumber);
-		AddDoor(Door, NAME_None, FText::Format(
-			NSLOCTEXT("DeliveryAddress", "GeneratedDecoyUnitNumber", "{0}호"), FText::AsNumber(UnitNumber)));
+		const int32 VillaNumber = PackageGameInstance ? PackageGameInstance->GetRoundVillaNumber() : INDEX_NONE;
+		AddDoor(Door, NAME_None, UWeirdPackageGameInstance::MakeVillaUnitAddress(VillaNumber, UnitNumber), UnitNumber);
 	}
 	return true;
 }
@@ -990,7 +991,12 @@ void AVillaLayoutGenerator::SpawnDeliveryZones()
 			ADeliveryDropoffZone* DropoffZone = World->SpawnActor<ADeliveryDropoffZone>(DropoffZoneClass, ZoneWorldTransform, SpawnParameters);
 			if (DropoffZone)
 			{
-				DropoffZone->ConfigureDeliveryAddress(Door.DeliveryAddressId, Door.DisplayAddress);
+				// The door plate shows the unit number only; the full address stays on the package label.
+				DropoffZone->ConfigureDeliveryAddress(Door.DeliveryAddressId, Door.DisplayAddress,
+					Door.UnitNumber > 0 ? UWeirdPackageGameInstance::MakeUnitPlateText(Door.UnitNumber) : FText::GetEmpty());
+				// The zone sits DoorZoneDistance out in the corridor; pull the plate back onto the door's face.
+				DropoffZone->SetPlateSurfaceOffset(FMath::Max(0.0f,
+					ModuleCDO->DoorZoneDistance - AVillaModule::DoorPanelThickness - ADeliveryDropoffZone::PlateDepth - 0.3f));
 				SpawnedDropoffZones.Add(DropoffZone);
 			}
 		}

@@ -288,6 +288,9 @@ public:
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Villa Module|Doors", meta = (ClampMin = "100.0"))
 	float DoorHeight = 220.0f;
 
+	/** Unit door panels stick out this far from their slot; the door face is at Slot + Outward * this. */
+	static constexpr float DoorPanelThickness = 6.0f;
+
 	/** Distance from the door to the centre of its delivery zone. */
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Villa Module|Doors", meta = (ClampMin = "0.0"))
 	float DoorZoneDistance = 70.0f;

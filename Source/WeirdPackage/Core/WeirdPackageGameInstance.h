@@ -44,10 +44,16 @@ public:
 	void ClearRoundDisplayAddresses();
 
 	/**
-	 * Gives each house address a unique house number ("12번지") and records how many houses this round's
-	 * neighbourhood builds. Call after BuildRoundDisplayAddresses, which only labels the villa addresses.
+	 * Gives the villa and each house address a unique lot number ("12번지") and records how many houses this round's
+	 * neighbourhood builds. Villa unit labels become "{villa}번지 {unit}호". Call after BuildRoundDisplayAddresses.
 	 */
 	void BuildRoundHouseAddresses(const TArray<FName>& HouseAddressIds, int32 HouseCount, FRandomStream& RandomStream);
+	/** The villa's lot number in this round's neighbourhood, or INDEX_NONE when the round has no neighbourhood. */
+	int32 GetRoundVillaNumber() const { return RoundVillaNumber; }
+	/** Unit number shown on a villa door plate ("207"), without grouping separators. */
+	static FText MakeUnitPlateText(int32 UnitNumber);
+	/** Label printed on a package for a villa unit: "12번지 207호", or "207호" when there is no villa lot number. */
+	static FText MakeVillaUnitAddress(int32 VillaNumber, int32 UnitNumber);
 	/** Houses decided in the warehouse for this round, or INDEX_NONE when none were decided. */
 	int32 GetRoundHouseCount() const { return RoundHouseCount; }
 	bool IsRoundHouseAddress(FName AddressId) const { return RoundHouseNumbers.Contains(AddressId); }
@@ -80,6 +86,7 @@ private:
 	/** House address -> house number. These addresses are houses in the neighbourhood, not villa units. */
 	TMap<FName, int32> RoundHouseNumbers;
 	int32 RoundHouseCount = INDEX_NONE;
+	int32 RoundVillaNumber = INDEX_NONE;
 
 	int32 RoundAddressMinFloor = 1;
 	int32 RoundAddressMaxFloor = 5;
