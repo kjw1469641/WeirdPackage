@@ -82,6 +82,28 @@
 - `verify_neighborhood_roads.py`(읽기 전용, 시드 1~40): 오류 0(링크 대칭, 광장에서 전부 도달, 필지가 도로 위에 없음). 평균 도로 7.6칸, 골목 0.8, 교차로 0.95, 막다른 길 2.1, 필지 13.4. 골목 있는 시드 21/40.
 - 참고: 큰 길이 꺾여서 광장 뒤(-X) 쪽으로 가는 경우가 있음(시드 7). 광장 바로 옆 칸도 필지 후보. 문제 되면 ③-3에서 걸러냄.
 
+### 번지·호수 명패 (빌드·PIE 확인 완료, 커밋 안 함, 2026-11-10)
+- 배경: TextRender 기본 폰트(RobotoDistanceField)에 한글이 없어 "번지/호/빌라"가 깨짐. 한글 오프라인 폰트를 만들어 봤으나
+  기본 텍스트 머티리얼이 디스턴스 필드용이라 일반 페이지(RGB 전부 흰색)는 글자가 꽉 찬 사각형으로 나옴. 진우 결정으로 폰트 방식은 버리고
+  **명패 위에 숫자만** 적는 방식으로 변경(폰트 에셋·스크립트 삭제).
+  - 참고: 다시 한글 오프라인 폰트가 필요하면 `alpha_only`(→ TC_DistanceFieldFont, 알파를 G8에 복제)로 만들어야 기본 머티리얼에서 보임.
+- 주소 체계: `BuildRoundHouseAddresses`가 빌라 번지(`RoundVillaNumber`)를 먼저 뽑고, 빌라 호수 라벨을 "{번지}번지 {호}호"로 바꿈
+  (`UWeirdPackageGameInstance::MakeVillaUnitAddress`, 번지 없으면 "{호}호"). 미끼 문/미사용 라벨도 같은 형식.
+- 빌라 문 명패: `ADeliveryDropoffZone`에 `PlateLabel`(복제)·`PlateFrame`/`PlateFace`(큐브) 추가. 검정 판 + 금색 테두리 + 금색 숫자("207"),
+  텍스트 크기에 맞춰 판 크기 조절. `ConfigureDeliveryAddress(Id, Display, PlateLabel)` 세 번째 인자 추가, `SetAddressPlateVisible`.
+  `FVillaDoorAssignment::UnitNumber` 추가.
+- 번지판(다른 모양): 주택 대문 판과 빌라 캐노피 위에 파란 판 + 흰 테두리 + 흰 숫자(`AddressPlateMesh`/`AddressPlateFrameMesh`).
+  `ANeighborhoodGenerator::VillaNumber`(복제)는 라운드 값 우선, 없으면 빈 번호. "빌라" 한글 간판은 제거. 주택 배달 존은 명패 숨김.
+- 1차 PIE(진우): 라벨·번지판·호수판 모두 정상. 단 호수판이 문에서 70cm 떨어져 떠 있었음(배달 존 중심 위치).
+  → `ADeliveryDropoffZone::SetPlateSurfaceOffset`(복제)로 텍스트·판을 문 쪽으로 당김. 빌라 생성기가
+  `DoorZoneDistance - AVillaModule::DoorPanelThickness(6) - PlateDepth(2.6) - 0.3`만큼 당겨 문 패널 표면에 붙임. PIE 확인됨.
+- 번지판 판(파랑·흰 테두리)이 안 보이고 숫자만 떠 있던 버그: `AddressPlateMesh`/`AddressPlateFrameMesh`에 큐브 메시를 안 넣었음 → 생성자 큐브 목록에 추가. PIE 확인됨.
+- 조사 스크립트: `audit_villa_door_surfaces.py`(모듈별 문 슬롯·DoorZoneDistance 출력).
+
+### 동네 생성기 커밋 `be4aa9e` 푸시 (2026-11-10)
+- 입력 모드 복원·질량 경고 수정: 사용자 PIE 확인 완료(경고 없음, 복귀 후 정상 입력).
+- 남은 것: ~~한글 폰트~~(명패 방식으로 해결), 마당 방해 나머지 7종, 결과 화면 복귀 버튼(WBP), 빌라 문 메시.
+
 ### 전체 루프 PIE 결과 (2026-11-10, 사용자)
 - 출발 → 동네 도착 → 배달까지 대체로 됨.
 - 주소 안 뜨는 "기본 택배상자": `DeliveryTestMap`에 손으로 놓인 `BP_DeliveryPackage` 2개(주문이 아님 → 수령인/주소 빈칸, Address_A, **필수**). 배달 못 해서 미배달 페널티(-2×2)로 평점이 깎임. (`audit_warehouse_packages.py`로 확인. TestMap에도 FragileGlass 1개.) → 처리 방법 사용자 결정 대기.

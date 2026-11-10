@@ -93,6 +93,10 @@ ANeighborhoodGenerator::ANeighborhoodGenerator()
 	PathMesh = MakeBlockout(TEXT("PathMesh"));
 	YardMesh = MakeBlockout(TEXT("YardMesh"));
 	VillaWallMesh = MakeBlockout(TEXT("VillaWallMesh"));
+	AddressPlateMesh = MakeBlockout(TEXT("AddressPlateMesh"));
+	AddressPlateFrameMesh = MakeBlockout(TEXT("AddressPlateFrameMesh"));
+	AddressPlateMesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	AddressPlateFrameMesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 	YardMesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 	HouseDoorMesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 	DropoffZoneClass = ADeliveryDropoffZone::StaticClass();
@@ -113,7 +117,8 @@ ANeighborhoodGenerator::ANeighborhoodGenerator()
 	static ConstructorHelpers::FObjectFinder<UStaticMesh> CubeMesh(TEXT("/Engine/BasicShapes/Cube.Cube"));
 	if (CubeMesh.Succeeded())
 	{
-		for (UInstancedStaticMeshComponent* Mesh : {RoadMesh, AlleyMesh, HouseWallMesh, HouseRoofMesh, HouseDoorMesh, FenceMesh, PathMesh, YardMesh, VillaWallMesh})
+		for (UInstancedStaticMeshComponent* Mesh : {RoadMesh, AlleyMesh, HouseWallMesh, HouseRoofMesh, HouseDoorMesh, FenceMesh, PathMesh, YardMesh, VillaWallMesh,
+			AddressPlateMesh, AddressPlateFrameMesh})
 		{
 			Mesh->SetStaticMesh(CubeMesh.Object);
 		}
@@ -259,9 +264,9 @@ bool ANeighborhoodGenerator::GenerateNeighborhood(int32 Seed)
 		AddressedHouses += House.DeliveryAddressId.IsNone() ? 0 : 1;
 		PlacedHazards += House.Hazards.Num();
 	}
-	UE_LOG(LogTemp, Display, TEXT("Neighborhood generated: Seed=%d RoadCells=%d/%d Alleys=%d Junctions=%d DeadEnds=%d LotSlots=%d Houses=%d/%d Addressed=%d Villa=%s Portals=%d Hazards=%d/%d Spawned=%d"),
+	UE_LOG(LogTemp, Display, TEXT("Neighborhood generated: Seed=%d RoadCells=%d/%d Alleys=%d Junctions=%d DeadEnds=%d LotSlots=%d Houses=%d/%d Addressed=%d Villa=%s VillaNumber=%d Portals=%d Hazards=%d/%d Spawned=%d"),
 		Seed, RoadCells.Num(), TargetRoadCells, AlleyCells, Junctions, DeadEnds, LotSlots.Num(), Houses.Num(), HouseCount, AddressedHouses,
-		bHasVillaLot ? *VillaLot.Cell.ToString() : TEXT("none"), SpawnedPortals.Num(), PlacedHazards, HazardCount, SpawnedHazards.Num());
+		bHasVillaLot ? *VillaLot.Cell.ToString() : TEXT("none"), VillaNumber, SpawnedPortals.Num(), PlacedHazards, HazardCount, SpawnedHazards.Num());
 	return true;
 }
 
@@ -513,6 +518,27 @@ void ANeighborhoodGenerator::PlaceHouses(FRandomStream& RandomStream, int32 Hous
 	}
 	AddressedNumbers.Sort([](const TPair<FName, int32>& A, const TPair<FName, int32>& B) { return A.Value < B.Value; });
 
+	// The villa's lot number comes from the round (it is on the package labels); otherwise pick a free one.
+	VillaNumber = 0;
+	if (bHasVillaLot)
+	{
+		const UWeirdPackageGameInstance* PackageGameInstance = GetGameInstance<UWeirdPackageGameInstance>();
+		VillaNumber = PackageGameInstance ? PackageGameInstance->GetRoundVillaNumber() : INDEX_NONE;
+		if (VillaNumber <= 0 || UsedNumbers.Contains(VillaNumber))
+		{
+			TArray<int32> FreeNumbers;
+			for (int32 Number = 1; Number <= UWeirdPackageGameInstance::MaxHouseNumber; ++Number)
+			{
+				if (!UsedNumbers.Contains(Number))
+				{
+					FreeNumbers.Add(Number);
+				}
+			}
+			VillaNumber = FreeNumbers.IsEmpty() ? 0 : FreeNumbers[RandomStream.RandRange(0, FreeNumbers.Num() - 1)];
+		}
+		UsedNumbers.Add(VillaNumber);
+	}
+
 	const int32 WantedHouses = FMath::Max(HouseCount, AddressedNumbers.Num());
 	if (Candidates.Num() < WantedHouses)
 	{
@@ -577,7 +603,8 @@ FTransform ANeighborhoodGenerator::GetLotLocalFrame(FIntPoint Cell, int32 Facing
 
 void ANeighborhoodGenerator::RebuildHouseMeshes()
 {
-	for (UInstancedStaticMeshComponent* Mesh : {HouseWallMesh, HouseRoofMesh, HouseDoorMesh, FenceMesh, PathMesh, YardMesh, VillaWallMesh})
+	for (UInstancedStaticMeshComponent* Mesh : {HouseWallMesh, HouseRoofMesh, HouseDoorMesh, FenceMesh, PathMesh, YardMesh, VillaWallMesh,
+		AddressPlateMesh, AddressPlateFrameMesh})
 	{
 		Mesh->ClearInstances();
 	}
@@ -597,6 +624,29 @@ void ANeighborhoodGenerator::RebuildHouseMeshes()
 	PathMesh->SetMaterial(0, MakeColorMaterial(PathColor));
 	YardMesh->SetMaterial(0, MakeColorMaterial(YardColor));
 	VillaWallMesh->SetMaterial(0, MakeColorMaterial(VillaWallColor));
+	AddressPlateMesh->SetMaterial(0, MakeColorMaterial(AddressPlateColor));
+	AddressPlateFrameMesh->SetMaterial(0, MakeColorMaterial(AddressPlateFrameColor));
+
+	// Number plate facing lot-local +X at FrontX: white frame, blue face, white number. Numbers only, because the
+	// TextRender font has no Hangul; the full "12번지" address is on the package label.
+	auto AddAddressPlate = [this](const FTransform& Frame, float FrontX, float Z, const FVector2D& FaceSize, float TextSize, int32 Number)
+	{
+		constexpr float FrameBorder = 4.0f;
+		AddBox(AddressPlateFrameMesh, Frame, FVector(FrontX + 1.0f, 0.0f, Z), FVector(2.0f, FaceSize.X + FrameBorder * 2.0f, FaceSize.Y + FrameBorder * 2.0f));
+		AddBox(AddressPlateMesh, Frame, FVector(FrontX + 2.25f, 0.0f, Z), FVector(1.5f, FaceSize.X, FaceSize.Y));
+
+		UTextRenderComponent* NumberText = NewObject<UTextRenderComponent>(this, NAME_None, RF_Transient);
+		NumberText->SetupAttachment(GeneratorRoot);
+		NumberText->SetRelativeTransform(FTransform(FRotator::ZeroRotator, FVector(FrontX + 3.2f, 0.0f, Z)) * Frame);
+		NumberText->SetHorizontalAlignment(EHorizTextAligment::EHTA_Center);
+		NumberText->SetVerticalAlignment(EVerticalTextAligment::EVRTA_TextCenter);
+		NumberText->SetWorldSize(TextSize);
+		NumberText->SetTextRenderColor(FColor(245, 245, 245));
+		NumberText->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+		NumberText->SetText(UWeirdPackageGameInstance::MakeUnitPlateText(Number));
+		NumberText->RegisterComponent();
+		HouseNumberTexts.Add(NumberText);
+	};
 
 	// Lot-local frame: X points at the road, Y runs along it.
 	const float FenceLine = CellSize * 0.5f - FenceInset;
@@ -648,18 +698,8 @@ void ANeighborhoodGenerator::RebuildHouseMeshes()
 		const float BoardZ = GatePostHeight - GateBoardHeight * 0.5f;
 		AddBox(FenceMesh, Frame, FVector(FenceLine, 0.0f, BoardZ), FVector(8.0f, GateWidth, GateBoardHeight));
 
-		// House number on the gate board, readable from the road.
-		UTextRenderComponent* NumberText = NewObject<UTextRenderComponent>(this, NAME_None, RF_Transient);
-		NumberText->SetupAttachment(GeneratorRoot);
-		NumberText->SetRelativeTransform(FTransform(FRotator::ZeroRotator, FVector(FenceLine + 6.0f, 0.0f, BoardZ)) * Frame);
-		NumberText->SetHorizontalAlignment(EHorizTextAligment::EHTA_Center);
-		NumberText->SetVerticalAlignment(EVerticalTextAligment::EVRTA_TextCenter);
-		NumberText->SetWorldSize(32.0f);
-		NumberText->SetTextRenderColor(FColor(20, 20, 20));
-		NumberText->SetCollisionEnabled(ECollisionEnabled::NoCollision);
-		NumberText->SetText(House.DisplayAddress);
-		NumberText->RegisterComponent();
-		HouseNumberTexts.Add(NumberText);
+		// House number plate on the gate board, readable from the road.
+		AddAddressPlate(Frame, FenceLine + 4.0f, BoardZ, FVector2D(64.0f, 34.0f), 26.0f, House.HouseNumber);
 	}
 
 	// Villa exterior: a taller block with an entrance canopy. Its door is the exterior portal actor.
@@ -681,17 +721,11 @@ void ANeighborhoodGenerator::RebuildHouseMeshes()
 			AddBox(PathMesh, Frame, FVector((PathStart + RoadEdge) * 0.5f, 0.0f, 1.5f), FVector(RoadEdge - PathStart, PathWidth * 2.0f, 3.0f));
 		}
 
-		UTextRenderComponent* NameText = NewObject<UTextRenderComponent>(this, NAME_None, RF_Transient);
-		NameText->SetupAttachment(GeneratorRoot);
-		NameText->SetRelativeTransform(FTransform(FRotator::ZeroRotator, FVector(VillaFrontOffset + 2.0f, 0.0f, CanopyHeight + 90.0f)) * Frame);
-		NameText->SetHorizontalAlignment(EHorizTextAligment::EHTA_Center);
-		NameText->SetVerticalAlignment(EVerticalTextAligment::EVRTA_TextCenter);
-		NameText->SetWorldSize(70.0f);
-		NameText->SetTextRenderColor(FColor(30, 30, 30));
-		NameText->SetCollisionEnabled(ECollisionEnabled::NoCollision);
-		NameText->SetText(NSLOCTEXT("Neighborhood", "VillaSign", "빌라"));
-		NameText->RegisterComponent();
-		HouseNumberTexts.Add(NameText);
+		// Lot number plate above the entrance canopy, bigger than a house gate plate.
+		if (VillaNumber > 0)
+		{
+			AddAddressPlate(Frame, VillaFrontOffset, CanopyHeight + 90.0f, FVector2D(110.0f, 56.0f), 44.0f, VillaNumber);
+		}
 	}
 }
 
@@ -716,7 +750,8 @@ void ANeighborhoodGenerator::SpawnHouseDropoffZones()
 		SpawnParameters.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
 		if (ADeliveryDropoffZone* Zone = World->SpawnActor<ADeliveryDropoffZone>(DropoffZoneClass, ZoneTransform, SpawnParameters))
 		{
-			Zone->ConfigureDeliveryAddress(House.DeliveryAddressId, House.DisplayAddress);
+			Zone->ConfigureDeliveryAddress(House.DeliveryAddressId, House.DisplayAddress, FText::GetEmpty());
+			Zone->SetAddressPlateVisible(false);
 			SpawnedDropoffZones.Add(Zone);
 		}
 	}
@@ -1029,4 +1064,5 @@ void ANeighborhoodGenerator::GetLifetimeReplicatedProps(TArray<FLifetimeProperty
 	DOREPLIFETIME(ANeighborhoodGenerator, bHasVillaLot);
 	DOREPLIFETIME(ANeighborhoodGenerator, VillaLot);
 	DOREPLIFETIME(ANeighborhoodGenerator, VillaFloors);
+	DOREPLIFETIME(ANeighborhoodGenerator, VillaNumber);
 }

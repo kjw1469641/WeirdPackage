@@ -235,7 +235,7 @@ void AVillaModule::ApplyGeneratedPlacement(FName ModuleId, int32 FloorIndex, FNa
 			continue;
 		}
 		const FVillaDoorSlot& Slot = DoorSlots[SlotIndex];
-		const float PanelThickness = 6.0f;
+		const float PanelThickness = DoorPanelThickness;
 		const FVector PanelLocation = Slot.RelativeLocation
 			+ Slot.RelativeRotation.Vector() * (PanelThickness * 0.5f)
 			+ FVector(0.0f, 0.0f, DoorHeight * 0.5f);

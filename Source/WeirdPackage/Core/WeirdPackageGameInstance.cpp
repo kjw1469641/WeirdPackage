@@ -47,6 +47,7 @@ void UWeirdPackageGameInstance::BuildRoundDisplayAddresses(
 	RoundDisplayUnitNumbers.Reset();
 	RoundHouseNumbers.Reset();
 	RoundHouseCount = INDEX_NONE;
+	RoundVillaNumber = INDEX_NONE;
 
 	MinFloor = FMath::Max(1, MinFloor);
 	MaxFloor = FMath::Max(MinFloor, MaxFloor);
@@ -88,9 +89,7 @@ void UWeirdPackageGameInstance::BuildRoundDisplayAddresses(
 	{
 		const int32 UnitNumber = CandidateUnitNumbers[CandidateIndex++];
 		RoundDisplayUnitNumbers.Add(AddressId, UnitNumber);
-		RoundDisplayAddresses.Add(
-			AddressId,
-			FText::Format(NSLOCTEXT("DeliveryAddress", "GeneratedUnitNumber", "{0}호"), FText::AsNumber(UnitNumber)));
+		RoundDisplayAddresses.Add(AddressId, MakeVillaUnitAddress(RoundVillaNumber, UnitNumber));
 	}
 }
 
@@ -139,7 +138,7 @@ bool UWeirdPackageGameInstance::BuildUnusedRoundDisplayAddresses(
 		for (int32 RoomNumber = RoundAddressMinRoomNumber; RoomNumber <= RoundAddressMaxRoomNumber; ++RoomNumber)
 		{
 			const int32 UnitNumber = (Floor * 100) + RoomNumber;
-			const FString UnitLabel = FString::Printf(TEXT("%d호"), UnitNumber);
+			const FString UnitLabel = MakeVillaUnitAddress(RoundVillaNumber, UnitNumber).ToString();
 			if (!ExcludedAddresses.Contains(UnitLabel))
 			{
 				CandidateUnitNumbers.Add(UnitNumber);
@@ -159,11 +158,26 @@ bool UWeirdPackageGameInstance::BuildUnusedRoundDisplayAddresses(
 	OutDisplayAddresses.Reserve(Count);
 	for (int32 Index = 0; Index < Count; ++Index)
 	{
-		OutDisplayAddresses.Add(FText::Format(
-			NSLOCTEXT("DeliveryAddress", "GeneratedUnusedUnitNumber", "{0}호"),
-			FText::AsNumber(CandidateUnitNumbers[Index])));
+		OutDisplayAddresses.Add(MakeVillaUnitAddress(RoundVillaNumber, CandidateUnitNumbers[Index]));
 	}
 	return true;
+}
+
+FText UWeirdPackageGameInstance::MakeUnitPlateText(int32 UnitNumber)
+{
+	return FText::AsNumber(UnitNumber, &FNumberFormattingOptions::DefaultNoGrouping());
+}
+
+FText UWeirdPackageGameInstance::MakeVillaUnitAddress(int32 VillaNumber, int32 UnitNumber)
+{
+	if (VillaNumber > 0)
+	{
+		return FText::Format(
+			NSLOCTEXT("DeliveryAddress", "GeneratedVillaUnitAddress", "{0}번지 {1}호"),
+			MakeUnitPlateText(VillaNumber),
+			MakeUnitPlateText(UnitNumber));
+	}
+	return FText::Format(NSLOCTEXT("DeliveryAddress", "GeneratedUnitNumber", "{0}호"), MakeUnitPlateText(UnitNumber));
 }
 
 void UWeirdPackageGameInstance::ClearRoundDisplayAddresses()
@@ -172,6 +186,7 @@ void UWeirdPackageGameInstance::ClearRoundDisplayAddresses()
 	RoundDisplayUnitNumbers.Reset();
 	RoundHouseNumbers.Reset();
 	RoundHouseCount = INDEX_NONE;
+	RoundVillaNumber = INDEX_NONE;
 }
 
 void UWeirdPackageGameInstance::BuildRoundHouseAddresses(const TArray<FName>& HouseAddressIds, int32 HouseCount, FRandomStream& RandomStream)
@@ -187,6 +202,14 @@ void UWeirdPackageGameInstance::BuildRoundHouseAddresses(const TArray<FName>& Ho
 	for (int32 Number = 1; Number <= MaxHouseNumber; ++Number)
 	{
 		HouseNumbers.Add(Number);
+	}
+
+	// The villa takes a lot number first, and its unit labels gain it ("12번지 207호").
+	RoundVillaNumber = HouseNumbers[RandomStream.RandRange(0, HouseNumbers.Num() - 1)];
+	HouseNumbers.Remove(RoundVillaNumber);
+	for (const TPair<FName, int32>& Unit : RoundDisplayUnitNumbers)
+	{
+		RoundDisplayAddresses.Add(Unit.Key, MakeVillaUnitAddress(RoundVillaNumber, Unit.Value));
 	}
 	for (FName AddressId : HouseAddressIds)
 	{

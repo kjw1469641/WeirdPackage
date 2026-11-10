@@ -6,6 +6,9 @@
 #include "Components/BoxComponent.h"
 #include "Components/StaticMeshComponent.h"
 #include "Components/TextRenderComponent.h"
+#include "Engine/StaticMesh.h"
+#include "Materials/MaterialInstanceDynamic.h"
+#include "UObject/ConstructorHelpers.h"
 #include "Net/UnrealNetwork.h"
 #include "WeirdPackage/Core/WeirdPackageGameState.h"
 
@@ -31,8 +34,25 @@ ADeliveryDropoffZone::ADeliveryDropoffZone()
 	AddressText->SetHorizontalAlignment(EHorizTextAligment::EHTA_Center);
 	AddressText->SetVerticalAlignment(EVerticalTextAligment::EVRTA_TextCenter);
 	AddressText->SetWorldSize(28.0f);
-	AddressText->SetTextRenderColor(FColor::White);
 	AddressText->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	AddressText->SetTextRenderColor(FColor(232, 190, 96));
+
+	// Plate boxes sit just behind the text (TextRender faces its local +X) and are sized to it at runtime.
+	static ConstructorHelpers::FObjectFinder<UStaticMesh> PlateCube(TEXT("/Engine/BasicShapes/Cube.Cube"));
+	auto MakePlatePart = [this](const TCHAR* Name)
+	{
+		UStaticMeshComponent* Part = CreateDefaultSubobject<UStaticMeshComponent>(Name);
+		Part->SetupAttachment(AddressText);
+		Part->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+		Part->SetCastShadow(false);
+		if (PlateCube.Succeeded())
+		{
+			Part->SetStaticMesh(PlateCube.Object);
+		}
+		return Part;
+	};
+	PlateFrame = MakePlatePart(TEXT("PlateFrame"));
+	PlateFace = MakePlatePart(TEXT("PlateFace"));
 }
 
 void ADeliveryDropoffZone::OnConstruction(const FTransform& Transform)
@@ -41,7 +61,7 @@ void ADeliveryDropoffZone::OnConstruction(const FTransform& Transform)
 	RefreshAddressDisplay();
 }
 
-void ADeliveryDropoffZone::ConfigureDeliveryAddress(FName NewAddressId, const FText& NewDisplayAddress)
+void ADeliveryDropoffZone::ConfigureDeliveryAddress(FName NewAddressId, const FText& NewDisplayAddress, const FText& NewPlateLabel)
 {
 	if (!HasAuthority())
 	{
@@ -50,6 +70,31 @@ void ADeliveryDropoffZone::ConfigureDeliveryAddress(FName NewAddressId, const FT
 
 	DeliveryAddressId = NewAddressId;
 	DisplayAddress = NewDisplayAddress;
+	PlateLabel = NewPlateLabel;
+	RefreshAddressDisplay();
+	ForceNetUpdate();
+}
+
+void ADeliveryDropoffZone::SetPlateSurfaceOffset(float NewOffset)
+{
+	if (!HasAuthority())
+	{
+		return;
+	}
+
+	PlateSurfaceOffset = NewOffset;
+	RefreshAddressDisplay();
+	ForceNetUpdate();
+}
+
+void ADeliveryDropoffZone::SetAddressPlateVisible(bool bVisible)
+{
+	if (!HasAuthority())
+	{
+		return;
+	}
+
+	bShowAddressPlate = bVisible;
 	RefreshAddressDisplay();
 	ForceNetUpdate();
 }
@@ -66,11 +111,53 @@ void ADeliveryDropoffZone::RefreshAddressDisplay()
 		return;
 	}
 
-	const FText ResolvedAddress = DisplayAddress.IsEmptyOrWhitespace()
-		? FText::FromName(DeliveryAddressId)
-		: DisplayAddress;
+	FText ResolvedAddress = PlateLabel;
+	if (ResolvedAddress.IsEmptyOrWhitespace())
+	{
+		ResolvedAddress = DisplayAddress.IsEmptyOrWhitespace() ? FText::FromName(DeliveryAddressId) : DisplayAddress;
+	}
 	AddressText->SetText(ResolvedAddress);
-	AddressText->SetVisibility(bShowAddressText && !ResolvedAddress.IsEmptyOrWhitespace(), true);
+	if (!bHasAddressTextBaseLocation)
+	{
+		AddressTextBaseLocation = AddressText->GetRelativeLocation();
+		bHasAddressTextBaseLocation = true;
+	}
+	AddressText->SetRelativeLocation(AddressTextBaseLocation - AddressText->GetRelativeRotation().Vector() * PlateSurfaceOffset);
+	const bool bVisible = bShowAddressText && bShowAddressPlate && !ResolvedAddress.IsEmptyOrWhitespace();
+	AddressText->SetVisibility(bVisible, true);
+	if (!bVisible || !PlateFace || !PlateFrame)
+	{
+		return;
+	}
+
+	// Size the plate to the text: Y is width and Z is height in the text's local space.
+	ApplyPlateColors();
+	const FVector TextSize = AddressText->GetTextLocalSize();
+	const FVector FaceSize(1.5f, TextSize.Y + PlatePadding.X * 2.0f, TextSize.Z + PlatePadding.Y * 2.0f);
+	const FVector FrameSize(2.0f, FaceSize.Y + PlateFrameWidth * 2.0f, FaceSize.Z + PlateFrameWidth * 2.0f);
+	PlateFace->SetRelativeTransform(FTransform(FRotator::ZeroRotator, FVector(-1.0f, 0.0f, 0.0f), FaceSize / 100.0f));
+	PlateFrame->SetRelativeTransform(FTransform(FRotator::ZeroRotator, FVector(-1.6f, 0.0f, 0.0f), FrameSize / 100.0f));
+}
+
+void ADeliveryDropoffZone::ApplyPlateColors()
+{
+	UMaterialInterface* BaseMaterial = LoadObject<UMaterialInterface>(nullptr, TEXT("/Engine/BasicShapes/BasicShapeMaterial.BasicShapeMaterial"));
+	if (!BaseMaterial)
+	{
+		return;
+	}
+	if (!PlateFaceMaterial)
+	{
+		PlateFaceMaterial = UMaterialInstanceDynamic::Create(BaseMaterial, this);
+		PlateFace->SetMaterial(0, PlateFaceMaterial);
+	}
+	if (!PlateFrameMaterial)
+	{
+		PlateFrameMaterial = UMaterialInstanceDynamic::Create(BaseMaterial, this);
+		PlateFrame->SetMaterial(0, PlateFrameMaterial);
+	}
+	PlateFaceMaterial->SetVectorParameterValue(TEXT("Color"), PlateFaceColor);
+	PlateFrameMaterial->SetVectorParameterValue(TEXT("Color"), PlateFrameColor);
 }
 
 void ADeliveryDropoffZone::Tick(float DeltaSeconds)
@@ -212,4 +299,7 @@ void ADeliveryDropoffZone::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>&
 	Super::GetLifetimeReplicatedProps(OutLifetimeProps);
 	DOREPLIFETIME(ADeliveryDropoffZone, DeliveryAddressId);
 	DOREPLIFETIME(ADeliveryDropoffZone, DisplayAddress);
+	DOREPLIFETIME(ADeliveryDropoffZone, PlateLabel);
+	DOREPLIFETIME(ADeliveryDropoffZone, bShowAddressPlate);
+	DOREPLIFETIME(ADeliveryDropoffZone, PlateSurfaceOffset);
 }
