@@ -78,6 +78,11 @@
 - `unreal.Rotator`의 위치 인자 순서는 (roll, pitch, yaw)다. **항상 키워드 인자로 쓴다.**
 - `SubobjectDataBlueprintFunctionLibrary.get_object`는 deprecated이지만 동작은 한다.
 - BP 기본값은 `unreal.get_default_object(load_blueprint_class(...))`에서 컴포넌트를 찾아 수정한 뒤 `compile_blueprint`와 `save_asset`을 한다.
+- `EditDefaultsOnly` 구조체 필드는 `set_editor_property`로 못 바꾼다 ("cannot be edited on instances"). 구조체를 `import_text("(Field=..., ...)")`로 통째로 채운다.
+- 배열 프로퍼티에서 `arr[i]`로 꺼낸 구조체는 복사본이다. 고친 뒤 새 구조체 리스트를 만들어 배열 전체를 다시 `set_editor_property`한다 (스켈레탈 메시 머티리얼 슬롯에서 겪음).
+- FBX 임포트는 `-nullrhi` 커맨드릿에서 크래시한다(Slate). `UnrealEditor.exe ... -ExecutePythonScript=<run_*_editor.py> -unattended -RenderOffscreen`으로 돌리고 스크립트 끝에서 `quit_editor()`.
+- `load_asset`으로 맵(UWorld)을 잡아 둔 채 `load_level`을 하면 "World Memory Leaks"로 에디터가 죽는다. 레벨을 먼저 열고 `get_editor_world()`를 쓴다.
+- Interchange FBX 임포트는 `auto_generate_collision=False`면 `UBX_`/`UCX_` 커스텀 충돌도 버린다. True로 둬야 들어온다.
 
 ### Git
 

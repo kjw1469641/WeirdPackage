@@ -24,6 +24,31 @@ void AGuardDog::BeginPlay()
 {
 	Super::BeginPlay();
 	TimeUntilNextAttack = 0.0f;
+	HomeLocation = GetActorLocation();
+}
+
+bool AGuardDog::IsValidTarget(const AWeirdPackageCharacter* Candidate) const
+{
+	if (!IsValid(Candidate) || !Candidate->HealthComponent || Candidate->HealthComponent->bIsDowned)
+	{
+		return false;
+	}
+	return HasYard()
+		? IsInsideYard(Candidate->GetActorLocation(), YardDetectionMargin)
+		: FVector::DistSquared(GetActorLocation(), Candidate->GetActorLocation()) <= FMath::Square(DetectionRadius);
+}
+
+void AGuardDog::ReturnHome(float DeltaSeconds)
+{
+	const FVector ToHome = HomeLocation - GetActorLocation();
+	const float Distance = ToHome.Size2D();
+	if (Distance <= 20.0f)
+	{
+		return;
+	}
+	const FVector Direction = FVector(ToHome.X, ToHome.Y, 0.0f) / Distance;
+	SetActorLocation(GetActorLocation() + Direction * FMath::Min(ReturnSpeed * DeltaSeconds, Distance), true);
+	SetActorRotation(Direction.Rotation());
 }
 
 void AGuardDog::Tick(float DeltaSeconds)
@@ -36,8 +61,7 @@ void AGuardDog::Tick(float DeltaSeconds)
 	}
 
 	TimeUntilNextAttack = FMath::Max(0.0f, TimeUntilNextAttack - DeltaSeconds);
-	if (!IsValid(TargetCharacter) || !TargetCharacter->HealthComponent || TargetCharacter->HealthComponent->bIsDowned
-		|| FVector::DistSquared(GetActorLocation(), TargetCharacter->GetActorLocation()) > FMath::Square(DetectionRadius))
+	if (!IsValidTarget(TargetCharacter))
 	{
 		FindTarget();
 	}
@@ -50,17 +74,22 @@ void AGuardDog::Tick(float DeltaSeconds)
 			AttackTarget();
 		}
 	}
+	else if (HasYard())
+	{
+		ReturnHome(DeltaSeconds);
+	}
 }
 
 void AGuardDog::FindTarget()
 {
 	TargetCharacter = nullptr;
-	float ClosestDistanceSquared = FMath::Square(DetectionRadius);
+	// Yard dogs take the closest player inside the fence, however far that is.
+	float ClosestDistanceSquared = HasYard() ? TNumericLimits<float>::Max() : FMath::Square(DetectionRadius);
 
 	for (TActorIterator<AWeirdPackageCharacter> It(GetWorld()); It; ++It)
 	{
 		AWeirdPackageCharacter* Candidate = *It;
-		if (!IsValid(Candidate) || !Candidate->HealthComponent || Candidate->HealthComponent->bIsDowned)
+		if (!IsValidTarget(Candidate))
 		{
 			continue;
 		}

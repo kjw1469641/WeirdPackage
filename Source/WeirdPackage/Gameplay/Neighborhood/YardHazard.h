@@ -1,0 +1,75 @@
+// Copyright Epic Games, Inc. All Rights Reserved.
+
+#pragma once
+
+#include "CoreMinimal.h"
+#include "GameFramework/Actor.h"
+#include "WeirdPackage/Core/Data/DeliveryWorldBand.h"
+#include "YardHazard.generated.h"
+
+class ANeighborhoodGenerator;
+
+/**
+ * Base for hazards the neighbourhood generator places in a house's yard (guard dog, mimic parcel box, ...).
+ * The generator spawns it deferred, calls ConfigureForYard, then finishes spawning, so BeginPlay already
+ * knows its yard. A hazard placed by hand in a map has no yard (HasYard() false) and keeps its own behaviour.
+ */
+UCLASS(Abstract, Blueprintable)
+class WEIRDPACKAGE_API AYardHazard : public AActor
+{
+	GENERATED_BODY()
+
+public:
+	AYardHazard();
+	virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;
+
+	/** Server, before FinishSpawning. YardFrame: world frame at the lot centre, X toward the road. */
+	void ConfigureForYard(ANeighborhoodGenerator* InGenerator, EYardHazardType InHazardType, int32 InHouseIndex,
+		const FTransform& InYardFrame, float InYardHalfSize, float InHouseFrontOffset, int32 InHouseNumber, FName InDeliveryAddressId);
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Replicated, Category = "Yard Hazard")
+	TObjectPtr<ANeighborhoodGenerator> Generator;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Replicated, Category = "Yard Hazard")
+	EYardHazardType HazardType = EYardHazardType::GuardDog;
+
+	/** Index into ANeighborhoodGenerator::Houses, or INDEX_NONE when placed by hand. */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Replicated, Category = "Yard Hazard")
+	int32 HouseIndex = INDEX_NONE;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Replicated, Category = "Yard Hazard")
+	FTransform YardFrame;
+
+	/** Half size of the fenced yard square. */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Replicated, Category = "Yard Hazard")
+	float YardHalfSize = 0.0f;
+
+	/** Front wall of the house, measured from the lot centre toward the road. */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Replicated, Category = "Yard Hazard")
+	float HouseFrontOffset = 0.0f;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Replicated, Category = "Yard Hazard")
+	int32 HouseNumber = 0;
+
+	/** None for a decoy house. */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Replicated, Category = "Yard Hazard")
+	FName DeliveryAddressId;
+
+	UFUNCTION(BlueprintPure, Category = "Yard Hazard")
+	bool HasYard() const { return HouseIndex != INDEX_NONE; }
+
+	/** True when the location is inside this hazard's fenced yard (grown by Margin). False without a yard. */
+	UFUNCTION(BlueprintPure, Category = "Yard Hazard")
+	bool IsInsideYard(const FVector& WorldLocation, float Margin = 0.0f) const;
+
+	/** Yard-local point (X toward the road, Y along it, Z up from the ground) to world space. */
+	UFUNCTION(BlueprintPure, Category = "Yard Hazard")
+	FVector YardToWorld(const FVector& YardLocation) const;
+
+protected:
+	virtual void BeginPlay() override;
+
+	/** Runs on every machine at BeginPlay once the yard is known (generator-placed hazards only). */
+	UFUNCTION(BlueprintImplementableEvent, Category = "Yard Hazard", meta = (DisplayName = "On Yard Hazard Placed"))
+	void BP_OnYardHazardPlaced();
+};
