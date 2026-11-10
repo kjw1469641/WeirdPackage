@@ -23,6 +23,17 @@ void UWeirdPackageGameInstance::StoreTeamRating(float NewTeamRating)
 void UWeirdPackageGameInstance::AdvanceDeliveryRoundNumber()
 {
 	DeliveryRoundNumber = FMath::Max(1, DeliveryRoundNumber + 1);
+	RoundWorldSeed = 0;
+}
+
+int32 UWeirdPackageGameInstance::GetOrCreateRoundWorldSeed()
+{
+	while (RoundWorldSeed == 0)
+	{
+		// FMath::Rand is 15-bit on Windows; mix in the clock so rounds get a wide seed range.
+		RoundWorldSeed = static_cast<int32>((static_cast<uint32>(FMath::Rand()) << 16) ^ static_cast<uint32>(FMath::Rand()) ^ FPlatformTime::Cycles());
+	}
+	return RoundWorldSeed;
 }
 
 void UWeirdPackageGameInstance::BuildRoundDisplayAddresses(
@@ -33,6 +44,9 @@ void UWeirdPackageGameInstance::BuildRoundDisplayAddresses(
 	int32 MaxRoomNumber)
 {
 	RoundDisplayAddresses.Reset();
+	RoundDisplayUnitNumbers.Reset();
+	RoundHouseNumbers.Reset();
+	RoundHouseCount = INDEX_NONE;
 
 	MinFloor = FMath::Max(1, MinFloor);
 	MaxFloor = FMath::Max(MinFloor, MaxFloor);
@@ -72,9 +86,11 @@ void UWeirdPackageGameInstance::BuildRoundDisplayAddresses(
 	int32 CandidateIndex = 0;
 	for (FName AddressId : UniqueAddressIds)
 	{
+		const int32 UnitNumber = CandidateUnitNumbers[CandidateIndex++];
+		RoundDisplayUnitNumbers.Add(AddressId, UnitNumber);
 		RoundDisplayAddresses.Add(
 			AddressId,
-			FText::Format(NSLOCTEXT("DeliveryAddress", "GeneratedUnitNumber", "{0}호"), FText::AsNumber(CandidateUnitNumbers[CandidateIndex++])));
+			FText::Format(NSLOCTEXT("DeliveryAddress", "GeneratedUnitNumber", "{0}호"), FText::AsNumber(UnitNumber)));
 	}
 }
 
@@ -86,6 +102,16 @@ bool UWeirdPackageGameInstance::FindRoundDisplayAddress(FName AddressId, FText& 
 		return true;
 	}
 
+	return false;
+}
+
+bool UWeirdPackageGameInstance::FindRoundDisplayUnitNumber(FName AddressId, int32& OutUnitNumber) const
+{
+	if (const int32* FoundUnitNumber = RoundDisplayUnitNumbers.Find(AddressId))
+	{
+		OutUnitNumber = *FoundUnitNumber;
+		return true;
+	}
 	return false;
 }
 
@@ -143,4 +169,35 @@ bool UWeirdPackageGameInstance::BuildUnusedRoundDisplayAddresses(
 void UWeirdPackageGameInstance::ClearRoundDisplayAddresses()
 {
 	RoundDisplayAddresses.Reset();
+	RoundDisplayUnitNumbers.Reset();
+	RoundHouseNumbers.Reset();
+	RoundHouseCount = INDEX_NONE;
+}
+
+void UWeirdPackageGameInstance::BuildRoundHouseAddresses(const TArray<FName>& HouseAddressIds, int32 HouseCount, FRandomStream& RandomStream)
+{
+	for (const TPair<FName, int32>& House : RoundHouseNumbers)
+	{
+		RoundDisplayAddresses.Remove(House.Key);
+	}
+	RoundHouseNumbers.Reset();
+	RoundHouseCount = FMath::Max(0, HouseCount);
+
+	TArray<int32> HouseNumbers;
+	for (int32 Number = 1; Number <= MaxHouseNumber; ++Number)
+	{
+		HouseNumbers.Add(Number);
+	}
+	for (FName AddressId : HouseAddressIds)
+	{
+		if (AddressId.IsNone() || RoundHouseNumbers.Contains(AddressId) || HouseNumbers.IsEmpty())
+		{
+			continue;
+		}
+		const int32 Number = HouseNumbers[RandomStream.RandRange(0, HouseNumbers.Num() - 1)];
+		HouseNumbers.Remove(Number);
+		RoundHouseNumbers.Add(AddressId, Number);
+		RoundDisplayAddresses.Add(AddressId, FText::Format(NSLOCTEXT("DeliveryAddress", "GeneratedHouseNumber", "{0}번지"), FText::AsNumber(Number)));
+	}
+	RoundHouseCount = FMath::Max(RoundHouseCount, RoundHouseNumbers.Num());
 }

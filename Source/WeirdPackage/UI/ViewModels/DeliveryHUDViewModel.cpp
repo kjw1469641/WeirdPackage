@@ -124,6 +124,7 @@ void UDeliveryHUDViewModel::HandleDeliveryFailed()
 void UDeliveryHUDViewModel::HandleWarehouseReturnVoteStateChanged()
 {
 	RefreshWarehouseReturnVoteText();
+	RefreshRoundResultText();
 }
 
 void UDeliveryHUDViewModel::HandleDeliveryManifestChanged()
@@ -329,7 +330,7 @@ void UDeliveryHUDViewModel::RefreshRoundResultText()
 		? LOCTEXT("DetailedFailureResult", "배달 실패")
 		: LOCTEXT("DetailedSuccessResult", "배달 성공");
 
-	UE_MVVM_SET_PROPERTY_VALUE(RoundResultText, FText::Format(
+	const FText ResultBody = FText::Format(
 		LOCTEXT("DetailedRoundResultFormat", "{0}\n배송 완료 {1}/{2}  |  파손 {3}  |  파괴 {4}\n분실 {5}  |  미배송 {6}\n팀 평점 {7}"),
 		ResultTitle,
 		FText::AsNumber(DeliveredCount),
@@ -338,7 +339,13 @@ void UDeliveryHUDViewModel::RefreshRoundResultText()
 		FText::AsNumber(DestroyedCount),
 		FText::AsNumber(LostCount),
 		FText::AsNumber(UndeliveredCount),
-		FText::AsNumber(GameStateSource->TeamRating, &RatingFormat)));
+		FText::AsNumber(GameStateSource->TeamRating, &RatingFormat));
+
+	// The HUD has no return button bound yet, so the vote prompt rides on the result text.
+	RefreshWarehouseReturnVoteText();
+	UE_MVVM_SET_PROPERTY_VALUE(RoundResultText, WarehouseReturnVoteText.IsEmpty()
+		? ResultBody
+		: FText::Format(LOCTEXT("RoundResultWithReturnVoteFormat", "{0}\n\n[Enter] 창고 복귀 찬성\n{1}"), ResultBody, WarehouseReturnVoteText));
 }
 
 void UDeliveryHUDViewModel::RefreshHealthDisplayText()

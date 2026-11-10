@@ -4,6 +4,7 @@
 
 #include "CoreMinimal.h"
 #include "Engine/DataAsset.h"
+#include "DeliveryWorldBand.h"
 #include "DeliveryRoundDefinition.generated.h"
 
 class ADeliveryPackage;
@@ -159,6 +160,32 @@ public:
 	/** First matching round range controls how many mandatory and optional slots are activated. */
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Round|Contract Generation")
 	TArray<FDeliveryContractBand> ContractBands;
+
+	/** Delivery world size and hazards per round range (neighbourhood, villa). See FindWorldBand. */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Round|World Generation")
+	TArray<FDeliveryWorldBand> WorldBands;
+
+	/**
+	 * First band whose range contains the round. Rounds past every band use the band with the highest
+	 * MinimumRoundNumber, so the last band is the size cap. Null when no bands are configured.
+	 */
+	const FDeliveryWorldBand* FindWorldBand(int32 RoundNumber) const
+	{
+		const FDeliveryWorldBand* CapBand = nullptr;
+		for (const FDeliveryWorldBand& Band : WorldBands)
+		{
+			if (RoundNumber >= FMath::Max(1, Band.MinimumRoundNumber)
+				&& (Band.MaximumRoundNumber <= 0 || RoundNumber <= Band.MaximumRoundNumber))
+			{
+				return &Band;
+			}
+			if (!CapBand || Band.MinimumRoundNumber > CapBand->MinimumRoundNumber)
+			{
+				CapBand = &Band;
+			}
+		}
+		return CapBand;
+	}
 
 	/** Number of entries randomly selected from MandatoryOrderCandidates. */
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Round", meta = (ClampMin = "0"))

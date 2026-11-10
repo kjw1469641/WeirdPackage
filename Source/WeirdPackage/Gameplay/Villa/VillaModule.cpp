@@ -7,6 +7,7 @@
 #include "Components/PointLightComponent.h"
 #include "Components/SceneComponent.h"
 #include "Components/StaticMeshComponent.h"
+#include "Materials/MaterialInstanceDynamic.h"
 #include "UObject/ConstructorHelpers.h"
 
 AVillaModule::AVillaModule()
@@ -68,6 +69,10 @@ AVillaModule::AVillaModule()
 	StairRampCollisionB->SetupAttachment(ModuleRoot);
 	StairLandingCollision = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("StairLandingCollision"));
 	StairLandingCollision->SetupAttachment(ModuleRoot);
+	DoorPanelsMesh = CreateDefaultSubobject<UInstancedStaticMeshComponent>(TEXT("DoorPanelsMesh"));
+	DoorPanelsMesh->SetupAttachment(ModuleRoot);
+	DoorPanelsMesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	DoorPanelsMesh->SetCanEverAffectNavigation(false);
 
 	CeilingLight = CreateDefaultSubobject<UPointLightComponent>(TEXT("CeilingLight"));
 	CeilingLight->SetupAttachment(ModuleRoot);
@@ -94,6 +99,7 @@ AVillaModule::AVillaModule()
 		StairRampCollisionA->SetStaticMesh(CubeMesh.Object);
 		StairRampCollisionB->SetStaticMesh(CubeMesh.Object);
 		StairLandingCollision->SetStaticMesh(CubeMesh.Object);
+		DoorPanelsMesh->SetStaticMesh(CubeMesh.Object);
 	}
 
 	UpdateBlockoutGeometry();
@@ -164,6 +170,20 @@ FTransform AVillaModule::GetDeliveryMarkerRelativeTransform() const
 	return FTransform(DeliveryMarkerRotation, DeliveryMarkerLocation);
 }
 
+FTransform AVillaModule::GetDoorZoneRelativeTransform(int32 DoorSlotIndex) const
+{
+	if (!DoorSlots.IsValidIndex(DoorSlotIndex))
+	{
+		return GetDeliveryMarkerRelativeTransform();
+	}
+	const FVillaDoorSlot& Slot = DoorSlots[DoorSlotIndex];
+	const FVector Outward = Slot.RelativeRotation.Vector();
+	// Delivery zones put their address text on local +Y, so turning the zone -90 makes the text face the corridor.
+	return FTransform(
+		Slot.RelativeRotation + FRotator(0.0f, -90.0f, 0.0f),
+		Slot.RelativeLocation + Outward * DoorZoneDistance + FVector(0.0f, 0.0f, DeliveryMarkerLocation.Z));
+}
+
 FBox AVillaModule::GetPlacementBounds(const FTransform& RelativePlacement, float BoundsInset) const
 {
 	const TArray<FBox> BoundsList = GetPlacementBoundsList(RelativePlacement, BoundsInset);
@@ -204,8 +224,36 @@ TArray<FBox> AVillaModule::GetPlacementBoundsList(const FTransform& RelativePlac
 }
 
 void AVillaModule::ApplyGeneratedPlacement(FName ModuleId, int32 FloorIndex, FName DeliveryAddressId, const FText& DisplayAddress,
-	const TArray<int32>& OpenExitConnectorIndices)
+	const TArray<int32>& OpenExitConnectorIndices, const TArray<int32>& LabeledDoorSlots)
 {
+	// Only doors that received a unit number are drawn; other slots stay plain wall.
+	DoorPanelsMesh->ClearInstances();
+	for (const int32 SlotIndex : LabeledDoorSlots)
+	{
+		if (!DoorSlots.IsValidIndex(SlotIndex))
+		{
+			continue;
+		}
+		const FVillaDoorSlot& Slot = DoorSlots[SlotIndex];
+		const float PanelThickness = 6.0f;
+		const FVector PanelLocation = Slot.RelativeLocation
+			+ Slot.RelativeRotation.Vector() * (PanelThickness * 0.5f)
+			+ FVector(0.0f, 0.0f, DoorHeight * 0.5f);
+		DoorPanelsMesh->AddInstance(FTransform(
+			Slot.RelativeRotation,
+			PanelLocation,
+			FVector(PanelThickness / 100.0f, DoorWidth / 100.0f, DoorHeight / 100.0f)));
+	}
+	if (DoorPanelsMesh->GetInstanceCount() > 0)
+	{
+		if (UMaterialInterface* DoorBaseMaterial = LoadObject<UMaterialInterface>(nullptr, TEXT("/Engine/BasicShapes/BasicShapeMaterial.BasicShapeMaterial")))
+		{
+			UMaterialInstanceDynamic* DoorMaterial = UMaterialInstanceDynamic::Create(DoorBaseMaterial, this);
+			DoorMaterial->SetVectorParameterValue(TEXT("Color"), DoorColor);
+			DoorPanelsMesh->SetMaterial(0, DoorMaterial);
+		}
+	}
+
 	GeneratedModuleId = ModuleId;
 	GeneratedFloorIndex = FloorIndex;
 	GeneratedDeliveryAddressId = DeliveryAddressId;

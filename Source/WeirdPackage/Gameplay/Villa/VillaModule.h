@@ -59,6 +59,21 @@ struct FVillaModuleConnector
 	FName ConnectionType = TEXT("Interior");
 };
 
+/** A place on a wall where a villa unit door can be shown and receive a unit number. */
+USTRUCT(BlueprintType)
+struct FVillaDoorSlot
+{
+	GENERATED_BODY()
+
+	/** On the inner face of the wall, at floor level. */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Villa Module|Doors")
+	FVector RelativeLocation = FVector(300.0f, -280.0f, 0.0f);
+
+	/** X points away from the wall into the walkable space. */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Villa Module|Doors")
+	FRotator RelativeRotation = FRotator(0.0f, 90.0f, 0.0f);
+};
+
 /** One conservative occupancy region. Multiple regions approximate T/Y-shaped modules. */
 USTRUCT(BlueprintType)
 struct FVillaModuleOccupancyBox
@@ -259,9 +274,30 @@ public:
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Villa Module|Blockout")
 	TObjectPtr<UMaterialInterface> BlockoutMaterial;
 
-	/** Modules marked true can receive one generated delivery address. */
+	/** Legacy: one delivery zone in the middle of the module. The generator now uses DoorSlots instead. */
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Villa Module|Delivery")
 	bool bCanHostDelivery = false;
+
+	/** Wall spots where a unit door may appear. Only straight corridors and halls should have them. */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Villa Module|Doors")
+	TArray<FVillaDoorSlot> DoorSlots;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Villa Module|Doors", meta = (ClampMin = "50.0"))
+	float DoorWidth = 120.0f;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Villa Module|Doors", meta = (ClampMin = "100.0"))
+	float DoorHeight = 220.0f;
+
+	/** Distance from the door to the centre of its delivery zone. */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Villa Module|Doors", meta = (ClampMin = "0.0"))
+	float DoorZoneDistance = 70.0f;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Villa Module|Doors")
+	FLinearColor DoorColor = FLinearColor(0.25f, 0.14f, 0.08f);
+
+	/** Door panels for the slots that received a unit number. */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Villa Module|Doors")
+	TObjectPtr<UInstancedStaticMeshComponent> DoorPanelsMesh;
 
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Villa Module|Delivery")
 	FVector DeliveryMarkerLocation = FVector(300.0f, 0.0f, 75.0f);
@@ -291,10 +327,12 @@ public:
 	TArray<FVillaModuleConnector> GetExitConnectorDefinitions() const;
 	TArray<FTransform> GetExitConnectorRelativeTransforms() const;
 	FTransform GetDeliveryMarkerRelativeTransform() const;
+	/** Delivery zone in front of a door slot. Its address text faces away from the wall. */
+	FTransform GetDoorZoneRelativeTransform(int32 DoorSlotIndex) const;
 	FBox GetPlacementBounds(const FTransform& RelativePlacement, float BoundsInset) const;
 	TArray<FBox> GetPlacementBoundsList(const FTransform& RelativePlacement, float BoundsInset) const;
 	void ApplyGeneratedPlacement(FName ModuleId, int32 FloorIndex, FName DeliveryAddressId, const FText& DisplayAddress,
-		const TArray<int32>& OpenExitConnectorIndices);
+		const TArray<int32>& OpenExitConnectorIndices, const TArray<int32>& LabeledDoorSlots);
 	/** Must be called before FinishSpawning so static shell components are constructed only once. */
 	void PrepareGeneratedConnectorState(const TArray<int32>& OpenExitConnectorIndices);
 

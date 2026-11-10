@@ -398,12 +398,50 @@ void AWeirdPackageGameMode::PrepareRoundDisplayAddresses()
 		}
 	}
 
+	// Unit labels must exist in this round's villa, so their floors stay within its maximum height.
+	int32 MaxDisplayFloor = RoundDefinition->MaxDisplayAddressFloor;
+	const FDeliveryWorldBand* WorldBand = RoundDefinition->FindWorldBand(PackageGameInstance->GetDeliveryRoundNumber());
+	if (WorldBand)
+	{
+		MaxDisplayFloor = FMath::Clamp(MaxDisplayFloor, RoundDefinition->MinDisplayAddressFloor, WorldBand->MaximumVillaFloors);
+	}
+
+	// Some addresses become neighbourhood houses; the villa keeps the rest (always at least one).
+	TArray<FName> VillaAddressIds;
+	TArray<FName> HouseAddressIds;
+	for (FName AddressId : AddressIds)
+	{
+		if (!AddressId.IsNone())
+		{
+			VillaAddressIds.AddUnique(AddressId);
+		}
+	}
+	int32 HouseCount = 0;
+	FRandomStream HouseStream(static_cast<int32>(HashCombine(static_cast<uint32>(PackageGameInstance->GetOrCreateRoundWorldSeed()), 0x484F5553u)));
+	if (WorldBand)
+	{
+		HouseCount = HouseStream.RandRange(FMath::Max(0, WorldBand->MinimumHouseCount), FMath::Max(WorldBand->MinimumHouseCount, WorldBand->MaximumHouseCount));
+		const int32 HouseAddressCount = FMath::Clamp(
+			FMath::RoundToInt(VillaAddressIds.Num() * WorldBand->HouseAddressShare),
+			0,
+			FMath::Max(0, FMath::Min(HouseCount, VillaAddressIds.Num() - 1)));
+		for (int32 Index = 0; Index < HouseAddressCount; ++Index)
+		{
+			HouseAddressIds.Add(VillaAddressIds[HouseStream.RandRange(0, VillaAddressIds.Num() - 1)]);
+			VillaAddressIds.Remove(HouseAddressIds.Last());
+		}
+	}
+
 	PackageGameInstance->BuildRoundDisplayAddresses(
-		AddressIds,
+		VillaAddressIds,
 		RoundDefinition->MinDisplayAddressFloor,
-		RoundDefinition->MaxDisplayAddressFloor,
+		MaxDisplayFloor,
 		RoundDefinition->MinDisplayRoomNumber,
 		RoundDefinition->MaxDisplayRoomNumber);
+	if (WorldBand)
+	{
+		PackageGameInstance->BuildRoundHouseAddresses(HouseAddressIds, HouseCount, HouseStream);
+	}
 }
 
 FText AWeirdPackageGameMode::ResolveDisplayAddress(FName AddressId, const FText& FallbackAddress) const

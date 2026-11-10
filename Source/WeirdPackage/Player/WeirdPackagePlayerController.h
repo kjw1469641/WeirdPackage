@@ -49,6 +49,10 @@ public:
 protected:
 	virtual void BeginPlay() override;
 	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
+	virtual void SetupInputComponent() override;
+
+	/** Enter on the round-result screen votes to return to the warehouse (no result button is wired yet). */
+	void HandleReturnVoteKey();
 
 	/** Frees a truck seat first so a disconnecting driver does not destroy the truck. */
 	virtual void PawnLeavingGame() override;

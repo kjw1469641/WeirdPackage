@@ -291,6 +291,12 @@ void ADeliveryPackage::HandlePackageHit(
 		return;
 	}
 
+	// Carried packages have physics off: their sweep hits carry no impulse, and GetMass would warn.
+	if (!PackageMesh || !PackageMesh->IsSimulatingPhysics())
+	{
+		return;
+	}
+
 	// Warehouse loading is intentionally consequence-free. Damage rules start only after truck departure.
 	if (const AWeirdPackageGameState* DeliveryGameState = GetWorld()->GetGameState<AWeirdPackageGameState>())
 	{

@@ -28,6 +28,99 @@
 - 수정 (**빌드 대기**): 상자를 든 채 빌라 입구를 못 쓰던 문제. 원인은 캐릭터가 들고 있을 때 상호작용 대상을 아예 안 찾고 E = 내려놓기였던 것(포탈 자체는 `TeleportWithHeldPackage`로 들고 이동 지원). `IInteractable::CanInteractWhileCarrying`(기본 false) 추가, `AVillaEntrancePortal`만 true. 들고 있을 땐 이 값이 true인 대상만 포커스(시선 트레이스에서 든 상자 제외), E 우선순위: 선반 슬롯 > 들고 쓸 수 있는 대상 > 내려놓기. 서버 `ServerInteractWithActor`도 같은 조건 검사.
 - 실제 배송 맵이 생기면: `BP_DeliveryGameMode`의 `DeliveryMap`만 바꾸고, 새 맵에 `DeliveryTruckArrivalAnchor`(바닥 높이, 트럭+경사로 공간)와 종료 존을 두면 된다.
 
+- ①② 사용자 PIE 확인 완료, 커밋 `cc7ad74` 푸시 (2026-11-05).
+
+### 빌라 절차적 생성 점검 (2026-11-05, 코드 읽기 + 에디터에서 시드 1~100 생성)
+- 결과: **100/100 성공**, 모듈 28~40개(평균 32), 층 2~3, 배달 존 23~27개(실주소 6 + 가짜 호수). 내부는 x=200000에 생성되고 범위 약 232m × 279m, 높이 ~12.5m. 맵의 다른 물체와 겹침 없음.
+- 정의값(DA_VillaGeneration_Default): 모듈 28~40, 메인 경로 12~18, 층 2~3, 이상 모듈 1~3, 재시도 30, 반경 18000. 입구 모듈 1종(Lobby), 확장 10, 계단 3, 이상 2, 주소 6.
+- 발견한 점 (치명적 버그 없음):
+  1. 시드가 라운드와 무관 (`bUseRandomSeed` → `FMath::Rand()`). 같은 라운드 재현 불가, 동네 생성기와 시드 공유 안 됨.
+  2. 생성 실패 시 대체 수단 없음 (빌라가 통째로 비고 배달 불가). 테스트에선 0회.
+  3. 메인 경로에서 고른 연결부 하나에 배치 실패하면 같은 모듈의 다른 출구를 시도하지 않고 시도 전체를 버림 (재시도 낭비, 성공률엔 지금 문제없음).
+  4. 내부 입구 포탈과 외부 포탈이 맵에 손으로 배치·연결됨 (내부 포탈 = 생성기 원점). 입구 모듈이 1종이라 지금은 맞지만, 동네 생성기에서는 생성기가 포탈 쌍을 직접 만들어야 함.
+  5. 겹침 검사가 회전된 박스의 AABB라 45° 같은 비직각 모듈이 있으면 실제보다 크게 잡힘 (안전 쪽 오차).
+  6. 층 번호를 Z/층높이 반올림으로 계산 → 반층 높이 모듈이 있으면 호수 층이 어긋날 수 있음.
+  7. 규모: 빌라 하나가 축구장 여러 개 크기. 동네에 주택들과 함께 넣으면 배달 시간 배분 고려 필요(디자인 판단).
+
+### ③ 동네 생성기 — 설계 확정 (2026-11-05)
+- 라운드가 진행될수록 동네와 빌라가 커지고 이상한 것이 많아진다(상한 있음). 주택은 초반 1~2채에서 늘어남. 모든 주택/호수가 배달지는 아님. 빌라는 1채 고정.
+- 도로: 큰 길 + 골목 끝 집 + T자/꺾임/교차로 등 섞어서. 골목은 좁아서 트럭 못 들어감.
+- 앞마당: 입구를 작게 하거나 투명벽으로 트럭 차단, 현관 앞 배달 존.
+- 방해 요소 8종: 경비견, 국지성 폭우(종이·전자기기 불리 → 상자 재질 속성 필요), 자동 대문 오류, 인체감지등, 정원 장식물(안 볼 때 움직임), 미로, 가짜 택배함(넣으면 먹힘), 바뀌는 문패. (스프링클러·도로 방해는 제외)
+- 주문은 지금처럼 라운드 정의에서, 주소를 빌라 호수와 주택 번지에 섞어 배정. 건물은 블록아웃으로 시작, 메시는 나중에 교체.
+- 순서: 1 난이도 표 + 라운드 시드 → 2 도로 격자 생성기 + 시작 지점 → 3 주택 필지 → 4 빌라 필지(포탈 자동 생성) → 5 방해 요소 → 6 `L_Neighborhood` + GameMode 교체.
+
+### ③-1 난이도 표 + 라운드 시드 (**빌드 대기**)
+- `Core/Data/DeliveryWorldBand.h`: `EYardHazardType`(8종), `FYardHazardWeight`, `FDeliveryWorldBand`(주택 수, 도로 칸 수, 골목 확률, 빌라 모듈/층/이상 모듈, 방해 요소 총수·집당 최대·가중치).
+- `UDeliveryRoundDefinition::WorldBands` + `FindWorldBand(round)` (구간 밖이면 MinimumRoundNumber가 가장 큰 구간 = 상한).
+- `UWeirdPackageGameInstance::GetOrCreateRoundWorldSeed()`: 라운드당 시드, 맵 이동해도 유지, `AdvanceDeliveryRoundNumber`에서 초기화.
+- `AVillaLayoutGenerator`: 시드 = HashCombine(라운드 시드, 빌라 salt). 생성은 `ActiveDefinition`(라운드 구간을 적용한 복사본) → 실패 시 원래 정의 → `FallbackSeedCount`(3)개 다른 시드. (빌라 점검 1·2번 해결)
+- 빌드 후 실행: `configure_delivery_world_bands.py`(커맨드릿) → DA_Round_Test에 기본 구간 3개(R1-2 / R3-5 / R6+). **완료 (2026-11-05, 사용자 빌드 후).**
+- 라운드 시드는 고정 시드가 아니다: 라운드마다 무작위로 만들어 그 라운드 동안(창고→배송 맵) 유지하고, 창고 복귀 시 라운드 번호가 넘어가면서 새로 만든다.
+- 남은 확인: PIE 1라운드에서 빌라가 작게(모듈 12~16, 1~2층) 나오는지. 로그 `Villa generation succeeded: ... Modules=`. → 사용자 확인: 작게 나옴.
+
+### 빌라 호수 정리 (**빌드 대기**, 2026-11-05)
+- 문제: 모듈 11종이 `bCanHostDelivery`라 교차로·코너·이상 모듈까지 모든 모듈에 호수가 붙었다(주문 6 + 나머지 전부 가짜, 1라운드 11개 / 큰 빌라 23~27개). 위치도 모듈 중앙 한쪽 벽 근처 바닥이라 문과 무관했다.
+- 수정:
+  - `AVillaModule::DoorSlots`(벽 안쪽 면, X = 복도 쪽) + `DoorPanelsMesh`(호수 받은 문만 갈색 판) + `GetDoorZoneRelativeTransform`(문 앞 70cm, 주소 텍스트가 복도를 보게 -90°). `bCanHostDelivery`/`DeliveryMarker`는 더 이상 생성기가 안 씀(레거시).
+  - 생성기: 문 단위 배정 `FVillaModulePlacement::Doors`(`FVillaDoorAssignment`). 주문 주소는 창고 라벨의 층(304호→3층)과 같은 층 문에, 가짜는 `UVillaGenerationDefinition::MaxDecoyDoors`(기본 3)개까지 실제 층 번호로. 배달 존은 문마다 하나.
+  - GameInstance가 라벨 호수 숫자 보관(`FindRoundDisplayUnitNumber`). 창고 라벨 층 범위를 라운드 구간의 `MaximumVillaFloors`로 제한, 빌라는 라벨 최고층까지 최소 층수를 올림.
+- 빌드 후 실행: `configure_villa_door_slots.py`(커맨드릿) → CorridorShort(1×2), CorridorLong(2×2), WideHall(2×2), AnomalyLong(2×2) 문 자리. **완료.**
+- 에디터 검사(시드 40개씩): 작은 빌라(모듈 12~16, 1~2층)와 기본(28~40, 2~3층) 모두 40/40 성공, 빌라당 문 9개(주문 6 + 가짜 3), 배달 존 9개. 문 자리 부족으로 실패한 경우 없음. (에디터 월드엔 GameInstance가 없어서 라벨 층 맞추기는 PIE에서 확인)
+- 확인할 것: 문짝 위치/크기, 호수 텍스트 방향(거꾸로 보이면 `GetDoorZoneRelativeTransform`의 -90을 +90으로), 주문 상자 라벨 층과 실제 층이 맞는지, 호수 개수(주문 수 + 최대 3).
+- 남은 것(주소 배정 구조 때): 가짜 문 개수를 라운드 구간으로, 주문 수에 맞춰 빌라 배달지 수 조정.
+- 사용자 PIE 확인: 괜찮음. 문 메시는 나중에 구해서 `DoorPanelsMesh` 메시만 교체 예정. 마주 보는 문은 그대로 두기로(배달 존끼리 4m 이상 떨어짐).
+- 추가 (빌드 완료, 시드 40×2 검사: 성공 100%, 문 9개, 400cm 미만 쌍 0, 최소 간격 420 = 층 차이): 같은 층 문끼리 최소 간격 `UVillaGenerationDefinition::MinDoorSpacing`(400cm). 주문 문은 라벨 층 우선, 간격은 그다음(못 지키면 양보), 가짜 문은 간격 못 지키면 안 만듦.
+
+### ③-2 도로 격자 생성기 (빌드·맵 생성·검증 완료, **PIE 미확인**, 2026-11-05)
+- 사용자: 동네 생성기를 다 만든 뒤 한 번에 커밋/푸시.
+- `Gameplay/Neighborhood/NeighborhoodGenerator.h/.cpp` (`ANeighborhoodGenerator`): 칸 24m 격자. 시작 광장 (0,0)(= 생성기 원점, 트럭 앵커·종료 존을 맵에 둠)에서 +X로 큰 길 → 무작위로 꺾임(`TurnChance`), 큰 길 칸마다 옆길(`SideRoadChance`, T자·양쪽이면 십자) → 옆길 일부는 골목(라운드 구간 `AlleyChance`, 폭 5m, 입구에 볼라드 3개 = 사람만 통과). 새 도로 칸은 출발 칸 외 다른 도로와 붙지 않아서 나란한 도로가 없고 트리 구조, 양옆에 필지 자리가 남음.
+- 도로 칸 수 = 라운드 구간 `MinimumRoadCells~MaximumRoadCells`(+광장). 시드 = HashCombine(라운드 시드, 동네 salt). 구간이 없으면 Fallback 값.
+- `LotSlots`(서버): 도로 옆 빈 칸, 바라보는 방향, 골목 여부, 막다른 길 끝 여부 → ③-3 주택에 사용.
+- 리플리케이션: `RoadCells`만 복제, 각 머신이 ISM(도로/골목/볼라드, 충돌 BlockAll)을 직접 만듦. 에디터 버튼 `PreviewInEditor`.
+- `configure_neighborhood_map.py` 실행 완료 → `/Game/Maps/L_Neighborhood`(바닥 800m, 해·하늘, 플레이어 시작, 생성기·앵커·종료 존·트럭, GameMode BP_DeliveryGameMode). 에디터 미리보기는 시드 1.
+- `verify_neighborhood_roads.py`(읽기 전용, 시드 1~40): 오류 0(링크 대칭, 광장에서 전부 도달, 필지가 도로 위에 없음). 평균 도로 7.6칸, 골목 0.8, 교차로 0.95, 막다른 길 2.1, 필지 13.4. 골목 있는 시드 21/40.
+- 참고: 큰 길이 꺾여서 광장 뒤(-X) 쪽으로 가는 경우가 있음(시드 7). 광장 바로 옆 칸도 필지 후보. 문제 되면 ③-3에서 걸러냄.
+
+### 전체 루프 PIE 결과 (2026-11-10, 사용자)
+- 출발 → 동네 도착 → 배달까지 대체로 됨.
+- 주소 안 뜨는 "기본 택배상자": `DeliveryTestMap`에 손으로 놓인 `BP_DeliveryPackage` 2개(주문이 아님 → 수령인/주소 빈칸, Address_A, **필수**). 배달 못 해서 미배달 페널티(-2×2)로 평점이 깎임. (`audit_warehouse_packages.py`로 확인. TestMap에도 FragileGlass 1개.) → 처리 방법 사용자 결정 대기.
+- 복귀 안 됨: 평점과 무관. 결과 화면에 복귀 투표 버튼이 연결된 위젯이 없었음(`RequestReturnToWarehouse`를 부르는 BP 없음, `WarehouseReturnVoteText`도 미바인딩). 수정(**빌드 대기**): 결과 화면에서 Enter = 복귀 찬성(`PlayerController::SetupInputComponent`), 결과 텍스트 아래에 "[Enter] 창고 복귀 찬성 + 투표 현황"을 붙임. 나중에 WBP에 버튼을 달면 같은 함수 사용.
+- 사용자: 테스트 상자 2개 직접 삭제. Enter 복귀 확인됨("나머지는 다 잘 돼").
+- 수정(**빌드 대기**): 창고로 돌아오면 결과 화면의 UI 입력 모드/커서가 남던 문제 → `PlayerController::BeginPlay`(로컬)에서 `FInputModeGameOnly` + 커서 숨김. 들고 있는 상자(물리 꺼짐)의 Hit에서 `GetMass` 경고 → 물리 시뮬 중이 아니면 충격 처리 건너뜀(임펄스 0이라 동작 변화 없음).
+- 빌라 시드: L_Neighborhood 빌라 생성기 인스턴스가 `bUseRandomSeed=false`(항상 1337) → `fix_neighborhood_villa_seed.py`로 켬.
+
+### ③-6 배송 맵 전환 (완료, 2026-11-10)
+- `configure_neighborhood_delivery_map.py`: `BP_DeliveryGameMode.DeliveryMap` = `L_Neighborhood`(창고 맵 그대로). L_Neighborhood의 라운드 종료 존을 트럭 옆 (-200,-450,100)으로 이동(트럭 뒤 경사로 자리였음). 복귀 투표는 기존 종료 존 그대로.
+- 확인할 것: 창고에서 출발 → 동네에 트럭 도착·슬롯 복원 → 주택(번지)/빌라(호) 배달 → 종료 존 → 창고 복귀.
+- 이걸로 동네 생성기 6단계 끝. 사용자: 다 만든 뒤 한 번에 커밋/푸시.
+
+### ③-5 마당 방해 프레임워크 + 경비견 (빌드·검증 완료, PIE 확인됨, 2026-11-06)
+- 검증(시드 40, 폴백 1~2개): 오류 0, 평균 방해 1.48개(집당 1, 중복 없음). 실제 스폰은 게임 월드에서만이라 PIE 확인 필요.
+- `Gameplay/Neighborhood/YardHazard.h/.cpp` `AYardHazard`(추상): 생성기가 지연 스폰 → `ConfigureForYard`(종류, 집 번호/인덱스, 마당 프레임(X=도로 쪽), 마당 반 크기, 집 앞벽 위치, 주소) → 스폰 완료. `IsInsideYard`, `YardToWorld`, BP 이벤트 `On Yard Hazard Placed`. 손으로 배치한 경우 `HasYard()` false.
+- `AGuardDog` 부모를 `AYardHazard`로 변경(BP_GuardDog 그대로). 마당 개는 울타리 안(+50cm) 플레이어만 쫓고, 없으면 제자리로 돌아감(`ReturnSpeed`). 손 배치 개는 예전처럼 `DetectionRadius`.
+- 생성기 `PlaceHazards`: 개수 = 구간 `Min/MaximumYardHazards`(폴백 1~2), 집당 최대 `MaximumHazardsPerHouse`, 가중치 `HazardWeights` 중 `HazardClasses`에 클래스가 있는 종류만. 주문 있는 집부터 한 바퀴씩, 같은 집에 같은 종류 중복 없음. `HazardClasses` 기본값은 GuardDog → `/Game/testBP/BP_GuardDog`. 스폰 위치는 앞마당 보도 옆(두 번째는 반대편). 게임 월드 서버에서만 스폰.
+- 나머지 7종(폭우, 고장 대문, 센서등, 정원 장식, 산울타리 미로, 미믹 택배함, 번지 바뀜)은 클래스만 추가하면 됨.
+
+### ③-4 빌라 필지 (빌드·맵 배치·검증 완료, **PIE 미확인**, 2026-11-06)
+- `configure_neighborhood_villa.py` 실행 완료: L_Neighborhood에 "Villa Layout Generator (interior)" (200000,0,0). 검증 시드 40개 오류 0, 빌라가 골목에 놓인 경우 0. 포털은 게임 월드에서만 생겨서 PIE로 확인 필요.
+- `NeighborhoodGenerator::PlaceVillaLot`(주택보다 먼저): 트럭이 갈 수 있는 도로 옆, 막다른 길 아닌 필지 우선(없으면 도로 옆 아무 곳, 그래도 없으면 아무 필지). 광장 옆 제외. 주택은 그 칸을 피함.
+- 외관 블록아웃: 16×14m, 높이 = 층수×4.2m+0.6m (층수 = 구간 `MaximumVillaFloors`, 없으면 3), 지붕, 입구 캐노피, 현관, 넓은 보도, "빌라" 간판(한글 폰트 문제 동일). 담장 없음.
+- 포털 자동 생성(게임 월드 서버): 외부 문 = 외관 앞(포털 -X가 도로 쪽), 내부 문 = 맵의 `AVillaLayoutGenerator` 원점 +110 (L_Villa와 같은 배치). `SpawnActorDeferred`로 짝을 지정한 뒤 스폰. 클래스 기본값은 `/Game/Villa/BP_VillaEntrancePortal`.
+- 빌라 내부는 기존 생성기 그대로(구간·시드·폴백). 동네 맵에서는 주택 주소를 빼고 문을 만듦(③-3).
+- 빌드 후: `configure_neighborhood_villa.py`로 L_Neighborhood에 `BP_VillaLayoutGenerator`를 (200000,0,0)에 배치 → `verify_neighborhood_roads.py`(빌라 필지 검사 추가).
+
+### ③-3 주택 필지 (빌드·검증 완료, **PIE 미확인**, 2026-11-05)
+- 검증(시드 1~40, 에디터 폴백 2~4채): 오류 0, 평균 주택 3.0채, 골목 주택 0.65채.
+- 사용자 PIE: 모양 "나쁘지 않음". 미끼 집 거절은 아직 안 봄.
+- **나중에 고칠 것**: TextRender 기본 폰트에 한글이 없어 "번지"가 네모로 깨짐(대문 판, 배달 존 텍스트 모두). 한글 폰트(Font 에셋, 오프라인 캐시)를 만들어 텍스트 머티리얼/폰트를 지정해야 함.
+- 주소 분배(창고, `GameMode::PrepareRoundDisplayAddresses`): 라운드 시드로 주택 수(구간 `Min/MaximumHouseCount`) 결정 → 주문 주소 풀의 `HouseAddressShare`(구간, 기본 0.5)만큼을 주택 주소로(주택 수 이하, 빌라는 최소 1개 유지). 빌라 주소는 "302호", 주택 주소는 "12번지"(`GameInstance::BuildRoundHouseAddresses`, 번호 1~99 중복 없음).
+- 빌라: 맵에 `NeighborhoodGenerator`가 있으면 주택 주소를 빼고 문을 만든다(`MakeBaseDefinition`, 폴백 계획도 같은 정의 사용). L_Villa 단독 맵에서는 주택 주소도 빌라 문에 붙음(임시, ⑥에서 맵 교체).
+- 생성기 `PlaceHouses`: 주택 수 = 창고에서 정한 값(없으면 구간/폴백 2~4). 필지 우선순위: 골목 막다른 끝 → 도로 막다른 끝 → 나머지(광장 옆 필지 제외). 주문 주소는 무작위 집에, 나머지 집은 다른 번지의 디코이.
+- 블록아웃(필지 로컬, X=도로 쪽): 집 10×9×6m(앞벽이 필지 중심에서 3m), 지붕, 문, 현관 2×3m, 현관→도로 보도, 울타리 높이 1.3m(필지 안쪽 0.6m), 앞 대문 폭 2.2m(트럭 못 들어감), 대문 기둥 2.6m + 번지 판(텍스트). 마당 잔디는 충돌 없음.
+- 배달 존: 게임 월드 서버에서만 집마다 하나(디코이는 주소 None = 거절). `Houses` 복제 → 클라가 메시/번지 텍스트를 직접 만듦.
+- 검증: `verify_neighborhood_roads.py`에 주택 검사(도로/필지 위치, 도로를 바라봄, 번호 중복) 추가.
+
 ### 확인할 것 (빌드 후)
 1. 창고 맵 트럭 위치/방향, 터미널에서 "필수 상자 N개 부족" → 슬롯에 다 꽂으면 "출발 [E]".
 2. 출발 → L_Villa에서 트럭이 `DeliveryTruckArrivalAnchor`에 나타나고 택배가 슬롯에 꽂혀 있는지 (앵커 높이가 예전엔 택배 기준이었을 수 있음 → 트럭이 떨어지거나 묻히면 앵커를 바닥으로).

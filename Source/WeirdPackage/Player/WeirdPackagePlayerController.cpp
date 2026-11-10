@@ -22,6 +22,9 @@ void AWeirdPackagePlayerController::BeginPlay()
 
 	if (IsLocalController())
 	{
+		// The viewport keeps the previous map's UI input mode and cursor (round-result screen) across travel.
+		SetInputMode(FInputModeGameOnly());
+		bShowMouseCursor = false;
 		GetWorldTimerManager().SetTimer(HUDInitializationTimerHandle, this, &AWeirdPackagePlayerController::TryInitializeHUDViewModel, 0.1f, true);
 	}
 }
@@ -163,6 +166,23 @@ void AWeirdPackagePlayerController::ServerConfirmRoundEnd_Implementation(ADelive
 	if (IsValid(EndZone) && IsValid(DeliveryCharacter))
 	{
 		EndZone->TryConfirmRoundEnd(DeliveryCharacter);
+	}
+}
+
+void AWeirdPackagePlayerController::SetupInputComponent()
+{
+	Super::SetupInputComponent();
+	if (InputComponent)
+	{
+		InputComponent->BindKey(EKeys::Enter, IE_Pressed, this, &AWeirdPackagePlayerController::HandleReturnVoteKey);
+	}
+}
+
+void AWeirdPackagePlayerController::HandleReturnVoteKey()
+{
+	if (bRoundResultInputLocked)
+	{
+		RequestReturnToWarehouse();
 	}
 }
 

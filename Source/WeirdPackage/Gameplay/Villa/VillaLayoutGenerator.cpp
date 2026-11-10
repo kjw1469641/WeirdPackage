@@ -5,10 +5,13 @@
 #include "VillaModule.h"
 #include "Components/SceneComponent.h"
 #include "Engine/World.h"
+#include "EngineUtils.h"
 #include "Net/UnrealNetwork.h"
 #include "WeirdPackage/Gameplay/Data/VillaGenerationDefinition.h"
 #include "WeirdPackage/Gameplay/DeliveryDropoffZone.h"
+#include "WeirdPackage/Gameplay/Neighborhood/NeighborhoodGenerator.h"
 #include "WeirdPackage/Core/WeirdPackageGameInstance.h"
+#include "WeirdPackage/Core/WeirdPackageGameMode.h"
 
 namespace
 {
@@ -29,6 +32,9 @@ namespace
 		int32 PlacementIndex = INDEX_NONE;
 		TArray<FBox> Boxes;
 	};
+
+	/** Keeps the villa stream independent from other generators seeded by the same round seed. */
+	constexpr uint32 VillaSeedSalt = 0x56494C4Cu;
 }
 
 AVillaLayoutGenerator::AVillaLayoutGenerator()
@@ -48,7 +54,14 @@ void AVillaLayoutGenerator::BeginPlay()
 
 	if (HasAuthority() && bGenerateOnBeginPlay)
 	{
-		const int32 RequestedSeed = bUseRandomSeed ? FMath::Rand() : GenerationSeed;
+		int32 RequestedSeed = GenerationSeed;
+		if (bUseRandomSeed)
+		{
+			UWeirdPackageGameInstance* PackageGameInstance = GetGameInstance<UWeirdPackageGameInstance>();
+			RequestedSeed = PackageGameInstance
+				? static_cast<int32>(HashCombine(static_cast<uint32>(PackageGameInstance->GetOrCreateRoundWorldSeed()), VillaSeedSalt))
+				: FMath::Rand();
+		}
 		GenerateVillaLayout(RequestedSeed);
 	}
 }
@@ -68,23 +81,46 @@ bool AVillaLayoutGenerator::GenerateVillaLayout(int32 RequestedSeed)
 
 	ClearGeneratedActors();
 	GeneratedLayout.Reset();
-	GenerationSeed = RequestedSeed;
+	if (!GenerationDefinition)
+	{
+		ReportGenerationFailure(TEXT("GenerationDefinition is not assigned."));
+		ForceNetUpdate();
+		return false;
+	}
+
+	// The round's world band sizes the villa. If that layout cannot be built, fall back to the
+	// definition's own sizes and then to a few other seeds, so a round never starts without a villa.
+	struct FGenerationPlan
+	{
+		UVillaGenerationDefinition* Definition = nullptr;
+		int32 Seed = 0;
+	};
+	TArray<FGenerationPlan> Plans;
+	UVillaGenerationDefinition* BaseDefinition = MakeBaseDefinition();
+	UVillaGenerationDefinition* RoundDefinition = MakeRoundDefinition(BaseDefinition);
+	Plans.Add({RoundDefinition, RequestedSeed});
+	if (RoundDefinition != BaseDefinition)
+	{
+		Plans.Add({BaseDefinition, RequestedSeed});
+	}
+	for (int32 FallbackIndex = 1; FallbackIndex <= FallbackSeedCount; ++FallbackIndex)
+	{
+		Plans.Add({BaseDefinition, RequestedSeed + FallbackIndex * 104729});
+	}
 
 	FString FailureReason;
 	bool bGenerated = false;
-	const int32 RetryCount = FMath::Max(1, GenerationDefinition ? GenerationDefinition->MaxLayoutRetries : 1);
-	for (int32 AttemptIndex = 0; AttemptIndex < RetryCount; ++AttemptIndex)
+	for (const FGenerationPlan& Plan : Plans)
 	{
-		GeneratedLayout.Reset();
-		FRandomStream LayoutRandomStream(GenerationSeed + AttemptIndex * 7919);
-		FRandomStream AddressRandomStream(GenerationSeed + 104729);
-		if (BuildLayoutPlan(LayoutRandomStream, FailureReason)
-			&& ValidateLayout(FailureReason)
-			&& AssignDeliveryAddresses(AddressRandomStream, FailureReason))
+		ActiveDefinition = Plan.Definition;
+		GenerationSeed = Plan.Seed;
+		if (TryGenerateWithActiveDefinition(FailureReason))
 		{
 			bGenerated = true;
 			break;
 		}
+		UE_LOG(LogTemp, Warning, TEXT("Villa generation plan failed (seed %d, %s): %s"),
+			Plan.Seed, Plan.Definition == BaseDefinition ? TEXT("base sizes") : TEXT("round sizes"), *FailureReason);
 	}
 
 	if (!bGenerated)
@@ -147,22 +183,97 @@ bool AVillaLayoutGenerator::GenerateVillaLayout(int32 RequestedSeed)
 	return true;
 }
 
+UVillaGenerationDefinition* AVillaLayoutGenerator::MakeBaseDefinition()
+{
+	// In the neighbourhood map, house addresses get houses; the villa only builds doors for the rest.
+	UWorld* World = GetWorld();
+	const UWeirdPackageGameInstance* PackageGameInstance = GetGameInstance<UWeirdPackageGameInstance>();
+	if (!World || !PackageGameInstance || PackageGameInstance->GetRoundHouseNumbers().IsEmpty()
+		|| !TActorIterator<ANeighborhoodGenerator>(World))
+	{
+		return GenerationDefinition;
+	}
+	UVillaGenerationDefinition* BaseDefinition = DuplicateObject<UVillaGenerationDefinition>(GenerationDefinition, this);
+	BaseDefinition->DeliveryAddresses.RemoveAll([PackageGameInstance](const FGeneratedVillaAddress& Address)
+	{
+		return PackageGameInstance->IsRoundHouseAddress(Address.AddressId);
+	});
+	return BaseDefinition;
+}
+
+UVillaGenerationDefinition* AVillaLayoutGenerator::MakeRoundDefinition(UVillaGenerationDefinition* BaseDefinition)
+{
+	const UWorld* World = GetWorld();
+	const AWeirdPackageGameMode* DeliveryGameMode = World ? World->GetAuthGameMode<AWeirdPackageGameMode>() : nullptr;
+	const UWeirdPackageGameInstance* PackageGameInstance = GetGameInstance<UWeirdPackageGameInstance>();
+	const FDeliveryWorldBand* Band = DeliveryGameMode && DeliveryGameMode->RoundDefinition
+		? DeliveryGameMode->RoundDefinition->FindWorldBand(PackageGameInstance ? PackageGameInstance->GetDeliveryRoundNumber() : 1)
+		: nullptr;
+	if (!Band)
+	{
+		return BaseDefinition;
+	}
+
+	UVillaGenerationDefinition* RoundDefinition = DuplicateObject<UVillaGenerationDefinition>(BaseDefinition, this);
+	RoundDefinition->MinModuleCount = FMath::Max(2, Band->MinimumVillaModules);
+	RoundDefinition->MaxModuleCount = FMath::Max(RoundDefinition->MinModuleCount, Band->MaximumVillaModules);
+	RoundDefinition->MinFloors = FMath::Max(1, Band->MinimumVillaFloors);
+	RoundDefinition->MaxFloors = FMath::Max(RoundDefinition->MinFloors, Band->MaximumVillaFloors);
+	RoundDefinition->MinAnomalyModules = FMath::Max(0, Band->MinimumVillaAnomalies);
+	RoundDefinition->MaxAnomalyModules = FMath::Max(RoundDefinition->MinAnomalyModules, Band->MaximumVillaAnomalies);
+	// Order labels were printed in the warehouse; the villa must reach the highest floor they name.
+	if (PackageGameInstance)
+	{
+		for (const FGeneratedVillaAddress& Address : RoundDefinition->DeliveryAddresses)
+		{
+			int32 UnitNumber = 0;
+			if (PackageGameInstance->FindRoundDisplayUnitNumber(Address.AddressId, UnitNumber))
+			{
+				RoundDefinition->MinFloors = FMath::Max(RoundDefinition->MinFloors, UnitNumber / 100);
+			}
+		}
+		RoundDefinition->MaxFloors = FMath::Max(RoundDefinition->MaxFloors, RoundDefinition->MinFloors);
+	}
+	// The guaranteed main route has to fit in a smaller early-round budget.
+	RoundDefinition->MinMainPathModules = FMath::Min(RoundDefinition->MinMainPathModules, RoundDefinition->MinModuleCount);
+	RoundDefinition->MaxMainPathModules = FMath::Min(RoundDefinition->MaxMainPathModules, RoundDefinition->MaxModuleCount);
+	return RoundDefinition;
+}
+
+bool AVillaLayoutGenerator::TryGenerateWithActiveDefinition(FString& OutFailureReason)
+{
+	const int32 RetryCount = FMath::Max(1, ActiveDefinition->MaxLayoutRetries);
+	for (int32 AttemptIndex = 0; AttemptIndex < RetryCount; ++AttemptIndex)
+	{
+		GeneratedLayout.Reset();
+		FRandomStream LayoutRandomStream(GenerationSeed + AttemptIndex * 7919);
+		FRandomStream AddressRandomStream(GenerationSeed + 104729);
+		if (BuildLayoutPlan(LayoutRandomStream, OutFailureReason)
+			&& ValidateLayout(OutFailureReason)
+			&& AssignDeliveryAddresses(AddressRandomStream, OutFailureReason))
+		{
+			return true;
+		}
+	}
+	return false;
+}
+
 bool AVillaLayoutGenerator::BuildLayoutPlan(FRandomStream& RandomStream, FString& OutFailureReason)
 {
-	if (!GenerationDefinition)
+	if (!ActiveDefinition)
 	{
 		OutFailureReason = TEXT("GenerationDefinition is not assigned.");
 		return false;
 	}
 
-	const TArray<TSubclassOf<AVillaModule>>& EntrancePool = GenerationDefinition->EntranceModules.IsEmpty()
-		? GenerationDefinition->LobbyModules
-		: GenerationDefinition->EntranceModules;
-	TArray<TSubclassOf<AVillaModule>> ExpansionPool = GenerationDefinition->ExpansionModules;
+	const TArray<TSubclassOf<AVillaModule>>& EntrancePool = ActiveDefinition->EntranceModules.IsEmpty()
+		? ActiveDefinition->LobbyModules
+		: ActiveDefinition->EntranceModules;
+	TArray<TSubclassOf<AVillaModule>> ExpansionPool = ActiveDefinition->ExpansionModules;
 	if (ExpansionPool.IsEmpty())
 	{
-		ExpansionPool.Append(GenerationDefinition->CorridorModules);
-		ExpansionPool.Append(GenerationDefinition->StairModules);
+		ExpansionPool.Append(ActiveDefinition->CorridorModules);
+		ExpansionPool.Append(ActiveDefinition->StairModules);
 	}
 
 	if (EntrancePool.IsEmpty() || ExpansionPool.IsEmpty())
@@ -171,16 +282,16 @@ bool AVillaLayoutGenerator::BuildLayoutPlan(FRandomStream& RandomStream, FString
 		return false;
 	}
 
-	const int32 MinModuleCount = FMath::Max(2, GenerationDefinition->MinModuleCount);
-	const int32 MaxModuleCount = FMath::Max(MinModuleCount, GenerationDefinition->MaxModuleCount);
+	const int32 MinModuleCount = FMath::Max(2, ActiveDefinition->MinModuleCount);
+	const int32 MaxModuleCount = FMath::Max(MinModuleCount, ActiveDefinition->MaxModuleCount);
 	const int32 TargetModuleCount = RandomStream.RandRange(MinModuleCount, MaxModuleCount);
-	const int32 MinAnomalies = FMath::Max(0, GenerationDefinition->MinAnomalyModules);
-	const int32 MaxAnomalies = FMath::Max(MinAnomalies, GenerationDefinition->MaxAnomalyModules);
+	const int32 MinAnomalies = FMath::Max(0, ActiveDefinition->MinAnomalyModules);
+	const int32 MaxAnomalies = FMath::Max(MinAnomalies, ActiveDefinition->MaxAnomalyModules);
 	const int32 TargetAnomalyCount = RandomStream.RandRange(MinAnomalies, MaxAnomalies);
-	const int32 MinFloorCount = FMath::Max(1, GenerationDefinition->MinFloors);
-	const int32 MaxFloorCount = FMath::Max(MinFloorCount, GenerationDefinition->MaxFloors);
+	const int32 MinFloorCount = FMath::Max(1, ActiveDefinition->MinFloors);
+	const int32 MaxFloorCount = FMath::Max(MinFloorCount, ActiveDefinition->MaxFloors);
 	const int32 TargetFloorCount = RandomStream.RandRange(MinFloorCount, MaxFloorCount);
-	if (TargetAnomalyCount > 0 && GenerationDefinition->AnomalyModules.IsEmpty())
+	if (TargetAnomalyCount > 0 && ActiveDefinition->AnomalyModules.IsEmpty())
 	{
 		OutFailureReason = TEXT("The rules require anomaly modules, but the anomaly pool is empty.");
 		return false;
@@ -226,7 +337,7 @@ bool AVillaLayoutGenerator::BuildLayoutPlan(FRandomStream& RandomStream, FString
 	{
 		TArray<TSubclassOf<AVillaModule>> RemainingClasses = Pool;
 		const int32 AttemptCount = FMath::Min(
-			FMath::Max(1, GenerationDefinition->MaxPlacementAttemptsPerModule),
+			FMath::Max(1, ActiveDefinition->MaxPlacementAttemptsPerModule),
 			FMath::Max(1, RemainingClasses.Num()));
 		for (int32 AttemptIndex = 0; AttemptIndex < AttemptCount; ++AttemptIndex)
 		{
@@ -250,13 +361,13 @@ bool AVillaLayoutGenerator::BuildLayoutPlan(FRandomStream& RandomStream, FString
 			// on its lower flight and therefore has a lateral socket offset.
 			const FTransform CandidateTransform = CandidateCDO->GetEntryConnectorRelativeTransform().Inverse()
 				* Connector.RelativeTransform;
-			if (CandidateTransform.GetLocation().Size2D() > GenerationDefinition->MaxGenerationRadius)
+			if (CandidateTransform.GetLocation().Size2D() > ActiveDefinition->MaxGenerationRadius)
 			{
 				continue;
 			}
 
 			const TArray<FBox> CandidateBounds = CandidateCDO->GetPlacementBoundsList(
-				CandidateTransform, GenerationDefinition->PlacementBoundsInset);
+				CandidateTransform, ActiveDefinition->PlacementBoundsInset);
 			bool bOverlaps = false;
 			for (const FPlacedVillaBounds& Existing : OccupiedBounds)
 			{
@@ -293,7 +404,7 @@ bool AVillaLayoutGenerator::BuildLayoutPlan(FRandomStream& RandomStream, FString
 			Placement.ParentExitConnectorIndex = Connector.ParentExitConnectorIndex;
 			Placement.Depth = Connector.Depth;
 			Placement.bMainPath = bMainPath;
-			const float FloorHeight = FMath::Max(GenerationDefinition->FloorHeight, 1.0f);
+			const float FloorHeight = FMath::Max(ActiveDefinition->FloorHeight, 1.0f);
 			Placement.FloorIndex = FMath::Max(0, FMath::RoundToInt(CandidateTransform.GetLocation().Z / FloorHeight));
 			Placement.ModuleId = FName(*FString::Printf(TEXT("Depth_%02d_Module_%03d"), Connector.Depth, GeneratedLayout.Num()));
 			Placement.bAnomaly = CandidateCDO->bIsAnomalyModule;
@@ -344,9 +455,9 @@ bool AVillaLayoutGenerator::BuildLayoutPlan(FRandomStream& RandomStream, FString
 
 	// Build the guaranteed route first. Extra exits from junctions stay in the
 	// open list and become optional branches only after this route succeeds.
-	const int32 MinMainPathModules = FMath::Clamp(GenerationDefinition->MinMainPathModules, 3, TargetModuleCount);
+	const int32 MinMainPathModules = FMath::Clamp(ActiveDefinition->MinMainPathModules, 3, TargetModuleCount);
 	const int32 MaxMainPathModules = FMath::Clamp(
-		GenerationDefinition->MaxMainPathModules, MinMainPathModules, TargetModuleCount);
+		ActiveDefinition->MaxMainPathModules, MinMainPathModules, TargetModuleCount);
 	const int32 TargetMainPathModules = RandomStream.RandRange(MinMainPathModules, MaxMainPathModules);
 	int32 CurrentMainPlacementIndex = RootPlacementIndex;
 	while (GeneratedLayout.Num() < TargetMainPathModules)
@@ -368,7 +479,7 @@ bool AVillaLayoutGenerator::BuildLayoutPlan(FRandomStream& RandomStream, FString
 		const int32 ConnectorIndex = MainConnectorCandidates[SelectedListIndex];
 		const FOpenVillaConnector Connector = OpenConnectors[ConnectorIndex];
 		OpenConnectors.RemoveAt(ConnectorIndex);
-		if (Connector.Depth > GenerationDefinition->MaxGraphDepth)
+		if (Connector.Depth > ActiveDefinition->MaxGraphDepth)
 		{
 			OutFailureReason = TEXT("The guaranteed main path exceeded MaxGraphDepth.");
 			return false;
@@ -378,18 +489,18 @@ bool AVillaLayoutGenerator::BuildLayoutPlan(FRandomStream& RandomStream, FString
 		const int32 RemainingAnomalies = TargetAnomalyCount - PlacedAnomalyCount;
 		const int32 RemainingFloorTransitions = FMath::Max(0, TargetFloorCount - 1 - HighestReachedFloor);
 		const int32 ConnectorFloor = FMath::Max(0, FMath::RoundToInt(
-			Connector.RelativeTransform.GetLocation().Z / FMath::Max(GenerationDefinition->FloorHeight, 1.0f)));
+			Connector.RelativeTransform.GetLocation().Z / FMath::Max(ActiveDefinition->FloorHeight, 1.0f)));
 		const bool bForceStair = RemainingFloorTransitions > 0 && RemainingSlots <= RemainingFloorTransitions * 3;
 		const bool bChooseStair = RemainingFloorTransitions > 0
 			&& ConnectorFloor < TargetFloorCount - 1
-			&& !GenerationDefinition->StairModules.IsEmpty()
+			&& !ActiveDefinition->StairModules.IsEmpty()
 			&& (bForceStair || RandomStream.FRand() < 0.28f);
 		const bool bForceAnomaly = RemainingAnomalies > 0 && RemainingSlots <= RemainingAnomalies;
 		const bool bChooseAnomaly = !bChooseStair && RemainingAnomalies > 0
 			&& (bForceAnomaly || RandomStream.FRand() < 0.22f);
 		const TArray<TSubclassOf<AVillaModule>>& SelectedPool = bChooseStair
-			? GenerationDefinition->StairModules
-			: (bChooseAnomaly ? GenerationDefinition->AnomalyModules : ExpansionPool);
+			? ActiveDefinition->StairModules
+			: (bChooseAnomaly ? ActiveDefinition->AnomalyModules : ExpansionPool);
 		int32 NewPlacementIndex = INDEX_NONE;
 		if (!TryPlaceModule(SelectedPool, Connector, true, NewPlacementIndex))
 		{
@@ -420,8 +531,8 @@ bool AVillaLayoutGenerator::BuildLayoutPlan(FRandomStream& RandomStream, FString
 		const int32 ConnectorIndex = RandomStream.RandRange(0, OpenConnectors.Num() - 1);
 		const FOpenVillaConnector Connector = OpenConnectors[ConnectorIndex];
 		OpenConnectors.RemoveAtSwap(ConnectorIndex);
-		if (Connector.Depth > GenerationDefinition->MaxGraphDepth
-			|| Connector.BranchDepth >= GenerationDefinition->MaxBranchDepth)
+		if (Connector.Depth > ActiveDefinition->MaxGraphDepth
+			|| Connector.BranchDepth >= ActiveDefinition->MaxBranchDepth)
 		{
 			continue;
 		}
@@ -432,7 +543,7 @@ bool AVillaLayoutGenerator::BuildLayoutPlan(FRandomStream& RandomStream, FString
 		const bool bChooseAnomaly = RemainingAnomalies > 0
 			&& (bForceAnomaly || RandomStream.FRand() < 0.22f);
 		const TArray<TSubclassOf<AVillaModule>>& SelectedPool = bChooseAnomaly
-			? GenerationDefinition->AnomalyModules
+			? ActiveDefinition->AnomalyModules
 			: ExpansionPool;
 		int32 NewPlacementIndex = INDEX_NONE;
 		if (!TryPlaceModule(SelectedPool, Connector, false, NewPlacementIndex))
@@ -444,7 +555,7 @@ bool AVillaLayoutGenerator::BuildLayoutPlan(FRandomStream& RandomStream, FString
 			++PlacedAnomalyCount;
 		}
 
-		while (OpenConnectors.Num() > GenerationDefinition->MaxOpenConnectorCount)
+		while (OpenConnectors.Num() > ActiveDefinition->MaxOpenConnectorCount)
 		{
 			const int32 ExcessIndex = RandomStream.RandRange(0, OpenConnectors.Num() - 1);
 			OpenConnectors.RemoveAtSwap(ExcessIndex);
@@ -581,13 +692,13 @@ bool AVillaLayoutGenerator::ValidateLayout(FString& OutFailureReason) const
 			}
 			UniqueOpenExits.Add(ExitIndex);
 		}
-		if (Placement.RelativeTransform.GetLocation().Size2D() > GenerationDefinition->MaxGenerationRadius)
+		if (Placement.RelativeTransform.GetLocation().Size2D() > ActiveDefinition->MaxGenerationRadius)
 		{
 			OutFailureReason = FString::Printf(TEXT("Placement %d exceeds the generation radius."), PlacementIndex);
 			return false;
 		}
 		PlacementBounds[PlacementIndex] = ModuleCDO->GetPlacementBoundsList(
-			Placement.RelativeTransform, GenerationDefinition->PlacementBoundsInset);
+			Placement.RelativeTransform, ActiveDefinition->PlacementBoundsInset);
 	}
 
 	for (int32 PlacementIndex = 0; PlacementIndex < GeneratedLayout.Num(); ++PlacementIndex)
@@ -624,118 +735,158 @@ bool AVillaLayoutGenerator::ValidateLayout(FString& OutFailureReason) const
 
 bool AVillaLayoutGenerator::AssignDeliveryAddresses(FRandomStream& RandomStream, FString& OutFailureReason)
 {
-	TArray<int32> EligiblePlacementIndices;
+	struct FDoorCandidate
+	{
+		int32 PlacementIndex = INDEX_NONE;
+		int32 DoorSlotIndex = INDEX_NONE;
+		int32 Floor = 1;
+		/** Door position in generator space. */
+		FVector Location = FVector::ZeroVector;
+	};
+
+	// Unit doors only exist on wall slots of straight corridors and halls (AVillaModule::DoorSlots).
+	TArray<FDoorCandidate> FreeDoors;
 	for (int32 PlacementIndex = 0; PlacementIndex < GeneratedLayout.Num(); ++PlacementIndex)
 	{
-		const FVillaModulePlacement& Placement = GeneratedLayout[PlacementIndex];
+		FVillaModulePlacement& Placement = GeneratedLayout[PlacementIndex];
+		Placement.Doors.Reset();
+		Placement.DeliveryAddressId = NAME_None;
+		Placement.DisplayAddress = FText::GetEmpty();
 		const AVillaModule* ModuleCDO = Placement.ModuleClass ? Placement.ModuleClass->GetDefaultObject<AVillaModule>() : nullptr;
-		if (ModuleCDO && ModuleCDO->bCanHostDelivery)
+		for (int32 SlotIndex = 0; ModuleCDO && SlotIndex < ModuleCDO->DoorSlots.Num(); ++SlotIndex)
 		{
-			EligiblePlacementIndices.Add(PlacementIndex);
+			FreeDoors.Add({PlacementIndex, SlotIndex, Placement.FloorIndex + 1,
+				Placement.RelativeTransform.TransformPosition(ModuleCDO->DoorSlots[SlotIndex].RelativeLocation)});
 		}
 	}
+	for (int32 Index = FreeDoors.Num() - 1; Index > 0; --Index)
+	{
+		FreeDoors.Swap(Index, RandomStream.RandRange(0, Index));
+	}
 
-	if (EligiblePlacementIndices.Num() < GenerationDefinition->DeliveryAddresses.Num())
+	if (FreeDoors.Num() < ActiveDefinition->DeliveryAddresses.Num())
 	{
 		OutFailureReason = FString::Printf(
-			TEXT("The generated layout has %d delivery-capable modules, but %d addresses are configured."),
-			EligiblePlacementIndices.Num(),
-			GenerationDefinition->DeliveryAddresses.Num());
+			TEXT("The generated layout has %d unit door slots, but %d addresses are configured."),
+			FreeDoors.Num(),
+			ActiveDefinition->DeliveryAddresses.Num());
 		return false;
 	}
 
-	for (int32 Index = EligiblePlacementIndices.Num() - 1; Index > 0; --Index)
+	const UWeirdPackageGameInstance* PackageGameInstance = GetGameInstance<UWeirdPackageGameInstance>();
+	TSet<int32> UsedUnitNumbers;
+	// Numbered doors keep MinDoorSpacing apart so each has room for packages (floors are 420 cm apart,
+	// so the distance check only bites within a floor). Order doors prefer, in turn: their label's floor
+	// and spaced, their label's floor, spaced anywhere, anything. Decoys accept spaced doors only.
+	TArray<FVector> TakenDoorLocations;
+	const float MinDoorSpacingSquared = FMath::Square(FMath::Max(0.0f, ActiveDefinition->MinDoorSpacing));
+	auto IsSpaced = [&TakenDoorLocations, MinDoorSpacingSquared](const FDoorCandidate& Door)
 	{
-		EligiblePlacementIndices.Swap(Index, RandomStream.RandRange(0, Index));
-	}
+		for (const FVector& TakenLocation : TakenDoorLocations)
+		{
+			if (FVector::DistSquared(TakenLocation, Door.Location) < MinDoorSpacingSquared)
+			{
+				return false;
+			}
+		}
+		return true;
+	};
+	auto TakeDoor = [&FreeDoors, &TakenDoorLocations, &IsSpaced](int32 PreferredFloor, bool bSpacedOnly, FDoorCandidate& OutDoor) -> bool
+	{
+		int32 Chosen = FreeDoors.IndexOfByPredicate([&](const FDoorCandidate& Door) { return Door.Floor == PreferredFloor && IsSpaced(Door); });
+		if (Chosen == INDEX_NONE && !bSpacedOnly)
+		{
+			Chosen = FreeDoors.IndexOfByPredicate([PreferredFloor](const FDoorCandidate& Door) { return Door.Floor == PreferredFloor; });
+		}
+		if (Chosen == INDEX_NONE)
+		{
+			Chosen = FreeDoors.IndexOfByPredicate(IsSpaced);
+		}
+		if (Chosen == INDEX_NONE && !bSpacedOnly && !FreeDoors.IsEmpty())
+		{
+			Chosen = 0;
+		}
+		if (Chosen == INDEX_NONE)
+		{
+			return false;
+		}
+		OutDoor = FreeDoors[Chosen];
+		FreeDoors.RemoveAt(Chosen);
+		TakenDoorLocations.Add(OutDoor.Location);
+		return true;
+	};
+	auto AddDoor = [this](const FDoorCandidate& Door, FName AddressId, const FText& Label)
+	{
+		FVillaModulePlacement& Placement = GeneratedLayout[Door.PlacementIndex];
+		FVillaDoorAssignment& Assignment = Placement.Doors.AddDefaulted_GetRef();
+		Assignment.DoorSlotIndex = Door.DoorSlotIndex;
+		Assignment.DeliveryAddressId = AddressId;
+		Assignment.DisplayAddress = Label;
+		if (Placement.Doors.Num() == 1)
+		{
+			Placement.DeliveryAddressId = AddressId;
+			Placement.DisplayAddress = Label;
+		}
+	};
 
-	for (int32 AddressIndex = 0; AddressIndex < GenerationDefinition->DeliveryAddresses.Num(); ++AddressIndex)
+	// Order addresses go to a door on the floor their warehouse label names ("304호" -> floor 3).
+	for (int32 AddressIndex = 0; AddressIndex < ActiveDefinition->DeliveryAddresses.Num(); ++AddressIndex)
 	{
-		const FGeneratedVillaAddress& Address = GenerationDefinition->DeliveryAddresses[AddressIndex];
+		const FGeneratedVillaAddress& Address = ActiveDefinition->DeliveryAddresses[AddressIndex];
 		if (Address.AddressId.IsNone())
 		{
 			OutFailureReason = FString::Printf(TEXT("Delivery address entry %d has an empty AddressId."), AddressIndex);
 			return false;
 		}
 
-		FVillaModulePlacement& Placement = GeneratedLayout[EligiblePlacementIndices[AddressIndex]];
-		Placement.DeliveryAddressId = Address.AddressId;
-		FText RoundDisplayAddress;
-		const UWeirdPackageGameInstance* PackageGameInstance = GetGameInstance<UWeirdPackageGameInstance>();
-		Placement.DisplayAddress = PackageGameInstance && PackageGameInstance->FindRoundDisplayAddress(Address.AddressId, RoundDisplayAddress)
-			? RoundDisplayAddress
-			: Address.DisplayAddress;
-	}
-
-	const int32 AssignedAddressCount = GenerationDefinition->DeliveryAddresses.Num();
-	const int32 UnassignedRoomCount = EligiblePlacementIndices.Num() - AssignedAddressCount;
-	TSet<FString> UsedDisplayAddresses;
-	for (int32 AddressIndex = 0; AddressIndex < AssignedAddressCount; ++AddressIndex)
-	{
-		UsedDisplayAddresses.Add(GeneratedLayout[EligiblePlacementIndices[AddressIndex]].DisplayAddress.ToString());
-	}
-
-	TArray<FText> UnusedDisplayAddresses;
-	const UWeirdPackageGameInstance* PackageGameInstance = GetGameInstance<UWeirdPackageGameInstance>();
-	if (PackageGameInstance)
-	{
-		if (!PackageGameInstance->BuildUnusedRoundDisplayAddresses(
-			UnassignedRoomCount,
-			UsedDisplayAddresses,
-			RandomStream,
-			UnusedDisplayAddresses))
+		FText Label = Address.DisplayAddress;
+		int32 UnitNumber = 0;
+		const bool bHasRoundLabel = PackageGameInstance
+			&& PackageGameInstance->FindRoundDisplayAddress(Address.AddressId, Label)
+			&& PackageGameInstance->FindRoundDisplayUnitNumber(Address.AddressId, UnitNumber);
+		FDoorCandidate Door;
+		TakeDoor(bHasRoundLabel ? UnitNumber / 100 : INDEX_NONE, false, Door);
+		if (bHasRoundLabel && Door.Floor != UnitNumber / 100)
 		{
-			OutFailureReason = FString::Printf(
-				TEXT("The random address pool cannot provide %d additional unique room labels."),
-				UnassignedRoomCount);
-			return false;
+			UE_LOG(LogTemp, Warning, TEXT("Villa: no free door on floor %d for %s; placed on floor %d."),
+				UnitNumber / 100, *Label.ToString(), Door.Floor);
 		}
-	}
-	else
-	{
-		// Construction scripts and commandlet verification run in an editor world
-		// without a game instance. Keep those previews usable while reserving the
-		// persisted round address mapping for actual play worlds.
-		TArray<int32> CandidateUnitNumbers;
-		for (int32 Floor = 1; Floor <= 9; ++Floor)
+		if (bHasRoundLabel)
 		{
-			for (int32 RoomNumber = 1; RoomNumber <= 99; ++RoomNumber)
+			UsedUnitNumbers.Add(UnitNumber);
+		}
+		AddDoor(Door, Address.AddressId, Label);
+	}
+
+	// A few decoy doors carry real-looking numbers for the floor they are on.
+	const int32 MinRoomNumber = PackageGameInstance ? PackageGameInstance->GetRoundAddressMinRoomNumber() : 1;
+	const int32 MaxRoomNumber = PackageGameInstance ? PackageGameInstance->GetRoundAddressMaxRoomNumber() : 8;
+	const int32 DecoyCount = FMath::Min(FMath::Max(0, ActiveDefinition->MaxDecoyDoors), FreeDoors.Num());
+	for (int32 DecoyIndex = 0; DecoyIndex < DecoyCount; ++DecoyIndex)
+	{
+		FDoorCandidate Door;
+		if (!TakeDoor(INDEX_NONE, true, Door))
+		{
+			break;
+		}
+		TArray<int32> FreeUnitNumbers;
+		for (int32 RoomNumber = MinRoomNumber; RoomNumber <= MaxRoomNumber; ++RoomNumber)
+		{
+			const int32 UnitNumber = Door.Floor * 100 + RoomNumber;
+			if (!UsedUnitNumbers.Contains(UnitNumber))
 			{
-				const int32 UnitNumber = (Floor * 100) + RoomNumber;
-				if (!UsedDisplayAddresses.Contains(FString::Printf(TEXT("%d호"), UnitNumber)))
-				{
-					CandidateUnitNumbers.Add(UnitNumber);
-				}
+				FreeUnitNumbers.Add(UnitNumber);
 			}
 		}
-
-		for (int32 Index = CandidateUnitNumbers.Num() - 1; Index > 0; --Index)
+		if (FreeUnitNumbers.IsEmpty())
 		{
-			CandidateUnitNumbers.Swap(Index, RandomStream.RandRange(0, Index));
+			continue;
 		}
-		if (CandidateUnitNumbers.Num() < UnassignedRoomCount)
-		{
-			OutFailureReason = FString::Printf(
-				TEXT("The editor preview address pool cannot provide %d unique room labels."),
-				UnassignedRoomCount);
-			return false;
-		}
-
-		UnusedDisplayAddresses.Reserve(UnassignedRoomCount);
-		for (int32 Index = 0; Index < UnassignedRoomCount; ++Index)
-		{
-			UnusedDisplayAddresses.Add(FText::Format(
-				NSLOCTEXT("DeliveryAddress", "GeneratedEditorPreviewUnitNumber", "{0}호"),
-				FText::AsNumber(CandidateUnitNumbers[Index])));
-		}
+		const int32 UnitNumber = FreeUnitNumbers[RandomStream.RandRange(0, FreeUnitNumbers.Num() - 1)];
+		UsedUnitNumbers.Add(UnitNumber);
+		AddDoor(Door, NAME_None, FText::Format(
+			NSLOCTEXT("DeliveryAddress", "GeneratedDecoyUnitNumber", "{0}호"), FText::AsNumber(UnitNumber)));
 	}
-
-	for (int32 RoomIndex = 0; RoomIndex < UnassignedRoomCount; ++RoomIndex)
-	{
-		FVillaModulePlacement& Placement = GeneratedLayout[EligiblePlacementIndices[AssignedAddressCount + RoomIndex]];
-		Placement.DisplayAddress = UnusedDisplayAddresses[RoomIndex];
-	}
-
 	return true;
 }
 
@@ -782,12 +933,18 @@ void AVillaLayoutGenerator::RebuildGeneratedActors()
 
 		Module->PrepareGeneratedConnectorState(Placement.OpenExitConnectorIndices);
 		Module->FinishSpawning(WorldTransform);
+		TArray<int32> LabeledDoorSlots;
+		for (const FVillaDoorAssignment& Door : Placement.Doors)
+		{
+			LabeledDoorSlots.Add(Door.DoorSlotIndex);
+		}
 		Module->ApplyGeneratedPlacement(
 			Placement.ModuleId,
 			Placement.FloorIndex,
 			Placement.DeliveryAddressId,
 			Placement.DisplayAddress,
-			Placement.OpenExitConnectorIndices);
+			Placement.OpenExitConnectorIndices,
+			LabeledDoorSlots);
 		SpawnedModules.Add(Module);
 	}
 }
@@ -817,27 +974,25 @@ void AVillaLayoutGenerator::SpawnDeliveryZones()
 	const FTransform GeneratorTransform = GetActorTransform();
 	for (const FVillaModulePlacement& Placement : GeneratedLayout)
 	{
-		if (!Placement.ModuleClass || Placement.DisplayAddress.IsEmptyOrWhitespace())
-		{
-			continue;
-		}
-
-		const AVillaModule* ModuleCDO = Placement.ModuleClass->GetDefaultObject<AVillaModule>();
-		if (!ModuleCDO || !ModuleCDO->bCanHostDelivery)
+		const AVillaModule* ModuleCDO = Placement.ModuleClass ? Placement.ModuleClass->GetDefaultObject<AVillaModule>() : nullptr;
+		if (!ModuleCDO)
 		{
 			continue;
 		}
 
 		const FTransform ModuleWorldTransform = Placement.RelativeTransform * GeneratorTransform;
-		const FTransform ZoneWorldTransform = ModuleCDO->GetDeliveryMarkerRelativeTransform() * ModuleWorldTransform;
-		FActorSpawnParameters SpawnParameters;
-		SpawnParameters.Owner = this;
-		SpawnParameters.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
-		ADeliveryDropoffZone* DropoffZone = World->SpawnActor<ADeliveryDropoffZone>(DropoffZoneClass, ZoneWorldTransform, SpawnParameters);
-		if (DropoffZone)
+		for (const FVillaDoorAssignment& Door : Placement.Doors)
 		{
-			DropoffZone->ConfigureDeliveryAddress(Placement.DeliveryAddressId, Placement.DisplayAddress);
-			SpawnedDropoffZones.Add(DropoffZone);
+			const FTransform ZoneWorldTransform = ModuleCDO->GetDoorZoneRelativeTransform(Door.DoorSlotIndex) * ModuleWorldTransform;
+			FActorSpawnParameters SpawnParameters;
+			SpawnParameters.Owner = this;
+			SpawnParameters.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+			ADeliveryDropoffZone* DropoffZone = World->SpawnActor<ADeliveryDropoffZone>(DropoffZoneClass, ZoneWorldTransform, SpawnParameters);
+			if (DropoffZone)
+			{
+				DropoffZone->ConfigureDeliveryAddress(Door.DeliveryAddressId, Door.DisplayAddress);
+				SpawnedDropoffZones.Add(DropoffZone);
+			}
 		}
 	}
 }

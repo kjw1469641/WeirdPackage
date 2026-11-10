@@ -26,12 +26,34 @@ public:
 	int32 GetDeliveryRoundNumber() const { return DeliveryRoundNumber; }
 	void AdvanceDeliveryRoundNumber();
 
+	/**
+	 * One seed per delivery round, created on first use and kept across warehouse-to-delivery travel.
+	 * The neighbourhood and villa generators derive their streams from it. A new round gets a new seed.
+	 */
+	int32 GetOrCreateRoundWorldSeed();
+
 	/** Creates one display label per stable address and keeps it valid across warehouse-to-villa travel. */
 	void BuildRoundDisplayAddresses(const TArray<FName>& AddressIds, int32 MinFloor, int32 MaxFloor, int32 MinRoomNumber, int32 MaxRoomNumber);
 	bool HasRoundDisplayAddresses() const { return !RoundDisplayAddresses.IsEmpty(); }
 	bool FindRoundDisplayAddress(FName AddressId, FText& OutDisplayAddress) const;
+	/** Unit number behind a round label (304 for "304호"); the floor is UnitNumber / 100. */
+	bool FindRoundDisplayUnitNumber(FName AddressId, int32& OutUnitNumber) const;
+	int32 GetRoundAddressMinRoomNumber() const { return RoundAddressMinRoomNumber; }
+	int32 GetRoundAddressMaxRoomNumber() const { return RoundAddressMaxRoomNumber; }
 	bool BuildUnusedRoundDisplayAddresses(int32 Count, const TSet<FString>& AdditionalExcludedAddresses, FRandomStream& RandomStream, TArray<FText>& OutDisplayAddresses) const;
 	void ClearRoundDisplayAddresses();
+
+	/**
+	 * Gives each house address a unique house number ("12번지") and records how many houses this round's
+	 * neighbourhood builds. Call after BuildRoundDisplayAddresses, which only labels the villa addresses.
+	 */
+	void BuildRoundHouseAddresses(const TArray<FName>& HouseAddressIds, int32 HouseCount, FRandomStream& RandomStream);
+	/** Houses decided in the warehouse for this round, or INDEX_NONE when none were decided. */
+	int32 GetRoundHouseCount() const { return RoundHouseCount; }
+	bool IsRoundHouseAddress(FName AddressId) const { return RoundHouseNumbers.Contains(AddressId); }
+	const TMap<FName, int32>& GetRoundHouseNumbers() const { return RoundHouseNumbers; }
+
+	static constexpr int32 MaxHouseNumber = 99;
 
 private:
 	UPROPERTY(Transient)
@@ -46,8 +68,18 @@ private:
 	UPROPERTY(Transient)
 	int32 DeliveryRoundNumber = 1;
 
+	/** Zero until the round's generators ask for it. */
+	UPROPERTY(Transient)
+	int32 RoundWorldSeed = 0;
+
 	UPROPERTY(Transient)
 	TMap<FName, FText> RoundDisplayAddresses;
+
+	TMap<FName, int32> RoundDisplayUnitNumbers;
+
+	/** House address -> house number. These addresses are houses in the neighbourhood, not villa units. */
+	TMap<FName, int32> RoundHouseNumbers;
+	int32 RoundHouseCount = INDEX_NONE;
 
 	int32 RoundAddressMinFloor = 1;
 	int32 RoundAddressMaxFloor = 5;

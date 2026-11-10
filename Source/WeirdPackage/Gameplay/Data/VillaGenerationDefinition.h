@@ -109,7 +109,15 @@ public:
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Villa|Modules")
 	TArray<TSubclassOf<AVillaModule>> EndCapModules;
 
-	/** Address IDs used by package orders. One eligible module is assigned to each entry. */
+	/** Address IDs used by package orders. Each gets one unit door, on the floor its round label names. */
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Villa|Delivery")
 	TArray<FGeneratedVillaAddress> DeliveryAddresses;
+
+	/** Extra numbered doors that receive no order, so the right door still has to be found. */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Villa|Delivery", meta = (ClampMin = "0", ClampMax = "50"))
+	int32 MaxDecoyDoors = 3;
+
+	/** Minimum distance between numbered doors on one floor, leaving room for packages at each door. */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Villa|Delivery", meta = (ClampMin = "0.0"))
+	float MinDoorSpacing = 400.0f;
 };

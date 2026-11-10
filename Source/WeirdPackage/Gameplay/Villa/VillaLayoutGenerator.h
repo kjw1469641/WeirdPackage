@@ -11,6 +11,24 @@ class AVillaModule;
 class USceneComponent;
 class UVillaGenerationDefinition;
 
+/** One numbered unit door inside a placed module. */
+USTRUCT(BlueprintType)
+struct FVillaDoorAssignment
+{
+	GENERATED_BODY()
+
+	/** Index into the module's DoorSlots. */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Villa|Generated")
+	int32 DoorSlotIndex = INDEX_NONE;
+
+	/** Order address; None for a decoy door. */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Villa|Generated")
+	FName DeliveryAddressId;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Villa|Generated")
+	FText DisplayAddress;
+};
+
 USTRUCT(BlueprintType)
 struct FVillaModulePlacement
 {
@@ -54,6 +72,10 @@ struct FVillaModulePlacement
 	/** True for the guaranteed route grown before optional branches. */
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Villa|Generated")
 	bool bMainPath = false;
+
+	/** Unit doors shown in this module. DeliveryAddressId/DisplayAddress above mirror the first one. */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Villa|Generated")
+	TArray<FVillaDoorAssignment> Doors;
 };
 
 /**
@@ -86,8 +108,13 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Villa|Generation")
 	bool bGenerateOnBeginPlay = true;
 
+	/** True: seed from the round's world seed (UWeirdPackageGameInstance), so a round always rebuilds the same villa. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Villa|Generation")
 	bool bUseRandomSeed = true;
+
+	/** Extra seeds tried with the definition's own sizes when the round's layout cannot be built. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Villa|Generation", meta = (ClampMin = "0", ClampMax = "20"))
+	int32 FallbackSeedCount = 3;
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Replicated, Category = "Villa|Generation")
 	int32 GenerationSeed = 1337;
@@ -116,11 +143,20 @@ protected:
 	void OnRep_GeneratedLayout();
 
 private:
+	/** GenerationDefinition without the addresses that are neighbourhood houses this round. */
+	UVillaGenerationDefinition* MakeBaseDefinition();
+	/** BaseDefinition with the current round's world band applied, or BaseDefinition itself. */
+	UVillaGenerationDefinition* MakeRoundDefinition(UVillaGenerationDefinition* BaseDefinition);
+	bool TryGenerateWithActiveDefinition(FString& OutFailureReason);
 	bool BuildLayoutPlan(FRandomStream& RandomStream, FString& OutFailureReason);
 	bool ValidateLayout(FString& OutFailureReason) const;
 	bool AssignDeliveryAddresses(FRandomStream& RandomStream, FString& OutFailureReason);
 	void SpawnDeliveryZones();
 	void ReportGenerationFailure(const FString& Reason);
+
+	/** Definition used by the generation in progress (round-scaled copy or GenerationDefinition). */
+	UPROPERTY(Transient)
+	TObjectPtr<UVillaGenerationDefinition> ActiveDefinition;
 
 	UPROPERTY(Transient)
 	TArray<TObjectPtr<AVillaModule>> SpawnedModules;
