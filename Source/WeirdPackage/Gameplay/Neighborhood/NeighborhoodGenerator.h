@@ -218,6 +218,13 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Neighborhood|Hazards", meta = (ClampMin = "1"))
 	int32 FallbackMaxHazardsPerHouse = 1;
 
+	/**
+	 * Test aid: when not empty, the band's hazards are replaced by exactly these (each placed once, houses with
+	 * orders first). Types without a class are skipped. Leave empty for normal play.
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Neighborhood|Hazards|Debug")
+	TArray<EYardHazardType> DebugForcedHazards;
+
 	/** Reserve one lot for the villa exterior and link it to the map's villa generator. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Neighborhood|Villa")
 	bool bPlaceVilla = true;
@@ -328,6 +335,15 @@ public:
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, ReplicatedUsing = OnRep_Houses, Category = "Neighborhood|Generated")
 	int32 VillaNumber = 0;
 
+	/**
+	 * Changes the number on a house's gate plate on this machine only (the ShiftingHouseNumber hazard replicates
+	 * its own value and calls this everywhere). Number <= 0 restores the real house number.
+	 */
+	void SetHousePlateNumber(int32 HouseIndex, int32 Number);
+
+	/** World location of a house's gate plate text. */
+	FVector GetHousePlateLocation(int32 HouseIndex) const;
+
 	/** Builds a new road plan from the seed. Has an effect only with authority (server or editor). */
 	UFUNCTION(BlueprintCallable, BlueprintAuthorityOnly, Category = "Neighborhood")
 	bool GenerateNeighborhood(int32 Seed);
@@ -383,4 +399,11 @@ private:
 	/** House numbers on the gate posts, built locally on every machine. */
 	UPROPERTY(Transient)
 	TArray<TObjectPtr<UTextRenderComponent>> HouseNumberTexts;
+
+	/** Gate plate text per house index (null where a house has none yet). */
+	UPROPERTY(Transient)
+	TArray<TObjectPtr<UTextRenderComponent>> HousePlateTexts;
+
+	/** House index -> number shown instead of the real one, kept across plate rebuilds. */
+	TMap<int32, int32> HousePlateNumberOverrides;
 };

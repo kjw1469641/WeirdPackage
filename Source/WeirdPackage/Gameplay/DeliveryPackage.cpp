@@ -82,8 +82,8 @@ void ADeliveryPackage::Tick(float DeltaSeconds)
 {
 	Super::Tick(DeltaSeconds);
 
-	// A package seated in a truck cargo slot is in a safe zone: every timed rule pauses.
-	if (HasAuthority() && !bIsLost && !IsStoredInCargo())
+	// A package seated in a truck cargo slot is in a safe zone: every timed rule pauses. So does a swallowed one.
+	if (HasAuthority() && !bIsLost && !IsStoredInCargo() && !IsSwallowed())
 	{
 		UpdateCarbonatedPressure(DeltaSeconds);
 		UpdateFragileGlass(DeltaSeconds);
@@ -239,7 +239,7 @@ bool ADeliveryPackage::HearSpokenRecipientName(const FText& SpokenName, const FV
 
 bool ADeliveryPackage::TryClaim(AWeirdPackageCharacter* ClaimingCharacter)
 {
-	if (!HasAuthority() || !IsValid(ClaimingCharacter) || bIsDelivered || bIsDetonated || bIsLost)
+	if (!HasAuthority() || !IsValid(ClaimingCharacter) || bIsDelivered || bIsDetonated || bIsLost || IsSwallowed())
 	{
 		return false;
 	}
@@ -259,6 +259,62 @@ void ADeliveryPackage::SetStoredInTruck(ADeliveryTruck* Truck)
 	{
 		StoredInTruck = Truck;
 		ForceNetUpdate();
+	}
+}
+
+bool ADeliveryPackage::Swallow(AActor* Swallower)
+{
+	if (!HasAuthority() || !IsValid(Swallower) || IsSwallowed() || IsValid(HoldingCharacter) || IsStoredInCargo()
+		|| bIsDelivered || bIsLost || bIsDetonated)
+	{
+		return false;
+	}
+	SwallowedBy = Swallower;
+	ApplySwallowedState();
+	ForceNetUpdate();
+	return true;
+}
+
+bool ADeliveryPackage::ReleaseFromSwallow(const FVector& Location, const FVector& Velocity)
+{
+	if (!HasAuthority() || !IsSwallowed() || bIsLost)
+	{
+		return false;
+	}
+	SwallowedBy = nullptr;
+	SetActorLocation(Location, false, nullptr, ETeleportType::TeleportPhysics);
+	ApplySwallowedState();
+	if (PackageMesh && PackageMesh->IsSimulatingPhysics())
+	{
+		PackageMesh->SetPhysicsLinearVelocity(Velocity);
+	}
+	ForceNetUpdate();
+	return true;
+}
+
+void ADeliveryPackage::OnRep_SwallowedBy()
+{
+	ApplySwallowedState();
+}
+
+void ADeliveryPackage::ApplySwallowedState()
+{
+	// A lost package keeps its own frozen state (ApplyLostState).
+	if (bIsLost || !PackageMesh)
+	{
+		return;
+	}
+	const bool bSwallowed = IsSwallowed();
+	SetActorHiddenInGame(bSwallowed);
+	if (bSwallowed)
+	{
+		PackageMesh->SetSimulatePhysics(false);
+		PackageMesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	}
+	else
+	{
+		PackageMesh->SetCollisionProfileName(TEXT("PhysicsActor"));
+		PackageMesh->SetSimulatePhysics(true);
 	}
 }
 
@@ -1030,6 +1086,7 @@ void ADeliveryPackage::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& Out
 	DOREPLIFETIME(ADeliveryPackage, CarbonatedPressure);
 	DOREPLIFETIME(ADeliveryPackage, CarbonatedPressureState);
 	DOREPLIFETIME(ADeliveryPackage, bIsLost);
+	DOREPLIFETIME(ADeliveryPackage, SwallowedBy);
 	DOREPLIFETIME(ADeliveryPackage, bGlassWarningTriggered);
 	DOREPLIFETIME(ADeliveryPackage, GlassFloorExposureProgress);
 	DOREPLIFETIME(ADeliveryPackage, bFlowerWarningTriggered);

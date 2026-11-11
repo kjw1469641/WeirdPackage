@@ -203,6 +203,22 @@ public:
 	/** Server-only. Set by ADeliveryTruck when the package enters (truck) or leaves (nullptr) a cargo slot. */
 	void SetStoredInTruck(ADeliveryTruck* Truck);
 
+	/**
+	 * Actor that has swallowed this package (mimic parcel box). While set the package is hidden, has no collision
+	 * or physics, and its handling rules pause. The swallower later releases it or marks it lost.
+	 */
+	UPROPERTY(ReplicatedUsing = OnRep_SwallowedBy, VisibleAnywhere, BlueprintReadOnly, Category = "Package|State")
+	TObjectPtr<AActor> SwallowedBy;
+
+	UFUNCTION(BlueprintPure, Category = "Package|State")
+	bool IsSwallowed() const { return SwallowedBy != nullptr; }
+
+	/** Server-only. Hides the package inside Swallower. Fails while held, stored, delivered, lost or detonated. */
+	bool Swallow(AActor* Swallower);
+
+	/** Server-only. Puts a swallowed package back into the world at Location, moving at Velocity. */
+	bool ReleaseFromSwallow(const FVector& Location, const FVector& Velocity);
+
 	UPROPERTY(BlueprintAssignable, Category = "Package|Events")
 	FDeliveryPackageImpact OnPackageImpact;
 
@@ -336,6 +352,11 @@ protected:
 
 	UFUNCTION()
 	void OnRep_IsLost();
+
+	UFUNCTION()
+	void OnRep_SwallowedBy();
+
+	void ApplySwallowedState();
 
 	UFUNCTION()
 	void OnRep_CarbonatedPressure();
