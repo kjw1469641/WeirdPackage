@@ -17,6 +17,9 @@
 #include "WeirdPackage/Gameplay/Villa/VillaEntrancePortal.h"
 #include "WeirdPackage/Gameplay/GuardDog.h"
 #include "YardHazard.h"
+#include "ShiftingHouseNumberHazard.h"
+#include "MimicParcelBoxHazard.h"
+#include "FaultyGateHazard.h"
 #include "WeirdPackage/Gameplay/Villa/VillaLayoutGenerator.h"
 #include "EngineUtils.h"
 
@@ -108,6 +111,11 @@ ANeighborhoodGenerator::ANeighborhoodGenerator()
 		GuardDogClass = GuardDogClassFinder.Class;
 	}
 	HazardClasses.Add(EYardHazardType::GuardDog, GuardDogClass);
+	// No visuals of its own (it changes the gate plate), so the C++ class is used directly.
+	HazardClasses.Add(EYardHazardType::ShiftingHouseNumber, AShiftingHouseNumberHazard::StaticClass());
+	// Blockout box built in C++; a BP child can replace the look later.
+	HazardClasses.Add(EYardHazardType::MimicParcelBox, AMimicParcelBoxHazard::StaticClass());
+	HazardClasses.Add(EYardHazardType::FaultyGate, AFaultyGateHazard::StaticClass());
 	static ConstructorHelpers::FClassFinder<AVillaEntrancePortal> PortalClassFinder(TEXT("/Game/Villa/BP_VillaEntrancePortal"));
 	if (PortalClassFinder.Succeeded())
 	{
@@ -240,6 +248,31 @@ bool ANeighborhoodGenerator::GenerateNeighborhood(int32 Seed)
 	PlaceHouses(RandomStream, HouseCount);
 	const int32 HazardCount = RandomStream.RandRange(FMath::Max(0, MinHazards), FMath::Max(MinHazards, MaxHazards));
 	PlaceHazards(RandomStream, HazardCount, FMath::Max(1, MaxHazardsPerHouse), HazardWeights);
+	if (!DebugForcedHazards.IsEmpty() && !Houses.IsEmpty())
+	{
+		// Test aid: exactly the listed hazards, dealt to houses with orders first, one type per house in turn.
+		TArray<int32> HouseOrder;
+		for (int32 Index = 0; Index < Houses.Num(); ++Index)
+		{
+			Houses[Index].Hazards.Reset();
+			if (!Houses[Index].DeliveryAddressId.IsNone())
+			{
+				HouseOrder.Add(Index);
+			}
+		}
+		for (int32 Index = 0; Index < Houses.Num(); ++Index)
+		{
+			HouseOrder.AddUnique(Index);
+		}
+		int32 Slot = 0;
+		for (const EYardHazardType ForcedHazard : DebugForcedHazards)
+		{
+			if (HazardClasses.FindRef(ForcedHazard))
+			{
+				Houses[HouseOrder[Slot++ % HouseOrder.Num()]].Hazards.AddUnique(ForcedHazard);
+			}
+		}
+	}
 	RebuildRoadMeshes();
 	RebuildHouseMeshes();
 	SpawnHouseDropoffZones();
@@ -616,6 +649,8 @@ void ANeighborhoodGenerator::RebuildHouseMeshes()
 		}
 	}
 	HouseNumberTexts.Reset();
+	HousePlateTexts.Reset();
+	HousePlateTexts.SetNum(Houses.Num());
 
 	HouseWallMesh->SetMaterial(0, MakeColorMaterial(HouseWallColor));
 	HouseRoofMesh->SetMaterial(0, MakeColorMaterial(HouseRoofColor));
@@ -630,6 +665,7 @@ void ANeighborhoodGenerator::RebuildHouseMeshes()
 	// Number plate facing lot-local +X at FrontX: white frame, blue face, white number. Numbers only, because the
 	// TextRender font has no Hangul; the full "12번지" address is on the package label.
 	auto AddAddressPlate = [this](const FTransform& Frame, float FrontX, float Z, const FVector2D& FaceSize, float TextSize, int32 Number)
+		-> UTextRenderComponent*
 	{
 		constexpr float FrameBorder = 4.0f;
 		AddBox(AddressPlateFrameMesh, Frame, FVector(FrontX + 1.0f, 0.0f, Z), FVector(2.0f, FaceSize.X + FrameBorder * 2.0f, FaceSize.Y + FrameBorder * 2.0f));
@@ -646,6 +682,7 @@ void ANeighborhoodGenerator::RebuildHouseMeshes()
 		NumberText->SetText(UWeirdPackageGameInstance::MakeUnitPlateText(Number));
 		NumberText->RegisterComponent();
 		HouseNumberTexts.Add(NumberText);
+		return NumberText;
 	};
 
 	// Lot-local frame: X points at the road, Y runs along it.
@@ -699,7 +736,10 @@ void ANeighborhoodGenerator::RebuildHouseMeshes()
 		AddBox(FenceMesh, Frame, FVector(FenceLine, 0.0f, BoardZ), FVector(8.0f, GateWidth, GateBoardHeight));
 
 		// House number plate on the gate board, readable from the road.
-		AddAddressPlate(Frame, FenceLine + 4.0f, BoardZ, FVector2D(64.0f, 34.0f), 26.0f, House.HouseNumber);
+		const int32 HouseIndex = static_cast<int32>(&House - Houses.GetData());
+		const int32* OverrideNumber = HousePlateNumberOverrides.Find(HouseIndex);
+		HousePlateTexts[HouseIndex] = AddAddressPlate(Frame, FenceLine + 4.0f, BoardZ, FVector2D(64.0f, 34.0f), 26.0f,
+			OverrideNumber ? *OverrideNumber : House.HouseNumber);
 	}
 
 	// Villa exterior: a taller block with an entrance canopy. Its door is the exterior portal actor.
@@ -727,6 +767,38 @@ void ANeighborhoodGenerator::RebuildHouseMeshes()
 			AddAddressPlate(Frame, VillaFrontOffset, CanopyHeight + 90.0f, FVector2D(110.0f, 56.0f), 44.0f, VillaNumber);
 		}
 	}
+}
+
+void ANeighborhoodGenerator::SetHousePlateNumber(int32 HouseIndex, int32 Number)
+{
+	if (!Houses.IsValidIndex(HouseIndex))
+	{
+		return;
+	}
+	if (Number > 0)
+	{
+		HousePlateNumberOverrides.Add(HouseIndex, Number);
+	}
+	else
+	{
+		HousePlateNumberOverrides.Remove(HouseIndex);
+	}
+	if (HousePlateTexts.IsValidIndex(HouseIndex) && IsValid(HousePlateTexts[HouseIndex]))
+	{
+		HousePlateTexts[HouseIndex]->SetText(UWeirdPackageGameInstance::MakeUnitPlateText(Number > 0 ? Number : Houses[HouseIndex].HouseNumber));
+	}
+}
+
+FVector ANeighborhoodGenerator::GetHousePlateLocation(int32 HouseIndex) const
+{
+	if (!Houses.IsValidIndex(HouseIndex))
+	{
+		return GetActorLocation();
+	}
+	// Same spot as the gate plate text in RebuildHouseMeshes.
+	const float FenceLine = CellSize * 0.5f - FenceInset;
+	const FVector PlateLocal(FenceLine + 7.2f, 0.0f, GatePostHeight - GateBoardHeight * 0.5f);
+	return (GetHouseLocalFrame(Houses[HouseIndex]) * GetActorTransform()).TransformPosition(PlateLocal);
 }
 
 void ANeighborhoodGenerator::SpawnHouseDropoffZones()

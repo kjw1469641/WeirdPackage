@@ -82,7 +82,47 @@
 - `verify_neighborhood_roads.py`(읽기 전용, 시드 1~40): 오류 0(링크 대칭, 광장에서 전부 도달, 필지가 도로 위에 없음). 평균 도로 7.6칸, 골목 0.8, 교차로 0.95, 막다른 길 2.1, 필지 13.4. 골목 있는 시드 21/40.
 - 참고: 큰 길이 꺾여서 광장 뒤(-X) 쪽으로 가는 경우가 있음(시드 7). 광장 바로 옆 칸도 필지 후보. 문제 되면 ③-3에서 걸러냄.
 
-### 번지·호수 명패 (빌드·PIE 확인 완료, 커밋 안 함, 2026-11-10)
+### 마당 방해 ④ 고장 난 자동 대문 (빌드 완료, PIE 확인됨, 커밋 안 함, 2026-11-11)
+- `Gameplay/Neighborhood/FaultyGateHazard.h/.cpp` `AFaultyGateHazard`(AYardHazard + IInteractable), C++ 블록아웃 미닫이 패널 + 상태등:
+  - 서버 BeginPlay에서 대문 틈(마당 X = 울타리선)으로 이동. 패널은 울타리선 14cm 안쪽에서 +Y로 미끄러져 울타리 뒤로 열림. 폭은 생성기 `GateWidth`.
+  - 대문 중심에서 `OpenDistance`(200)+반폭 안(양쪽)에 플레이어가 오면 열림. `LockChance`(0.25)로 대신 `LockDuration`(4초) 잠김 → 끝나면 재굴림 없이 열림.
+  - 아무도 없으면 `CloseDelay`(1.5초) 뒤 닫힘. 열려 있는 동안 `SlamCheckInterval`(3초)마다 `SlamChance`(0.15)로 쾅 닫힘:
+    길목의 택배(안 들린 것)에 `SlamPackageSpeed`(600) 충격, 플레이어는 `SlamPlayerSpeed`(500)로 밀려남(각자 있던 쪽으로).
+  - 닫힌 뒤 `ReopenDelay`(2초) 동안 반응 안 함. 닫힌 대문은 두드리기(상호작용)로 즉시 열림(잠김 포함).
+  - 상태등: 초록 열림 / 빨강 잠김 / 어두운 노랑 닫힘. 복제 `bOpen`/`bLocked`, 쾅은 `MulticastSlam`.
+  - BP 이벤트: On Gate State Changed(열림, 잠김) / On Gate Slammed. 경비견 깨우기 연동은 보류.
+- 생성기 `HazardClasses`에 `FaultyGate → AFaultyGateHazard` 기본 등록. 가중치: R3+ 구간에만 있음(R1-2에는 없음).
+- 확인할 것: 다가가면 열리는지, 잠김·두드리기, 쾅 닫힐 때 밀려나는지, 문패 판(번지판)과 안 겹치는지, 클라이언트 패널 위치.
+- 1차 빌드 실패: 두 방해 cpp에서 `IsValid(Package->HoldingCharacter)`가 불완전 타입 → `WeirdPackageCharacter.h` include 추가
+  (가짜 택배함은 지난번 unity 빌드에서 우연히 통과했던 것).
+- 테스트 도구: 생성기 `DebugForcedHazards`(배열, 인스턴스에서 편집). 비어 있지 않으면 구간 대신 정확히 이 방해들을 주문 있는 집부터
+  하나씩 배치. 클래스 없는 종류는 건너뜀. **평소엔 비워 둘 것.** (2026-11-11 맵에 FaultyGate가 저장돼 있던 것을 `fix_neighborhood_debug_hazards.py`로 비움, 확인 스크립트 `audit_neighborhood_debug_hazards.py`)
+
+### 마당 방해 ③ 가짜 택배함 (빌드 완료, PIE 확인됨, 커밋 안 함, 2026-11-11)
+- `Gameplay/Neighborhood/MimicParcelBoxHazard.h/.cpp` `AMimicParcelBoxHazard`(AYardHazard + IInteractable), C++ 블록아웃(상자·경첩 뚜껑·파란 번호판):
+  - 서버 BeginPlay에서 현관 옆으로 이동: 마당 좌표 (집 앞벽 + 60, 215), 도로 쪽을 봄(`PlacementFromHouseFront`). 집 배달 존(±100)과 안 겹침.
+  - 상자 위 `SwallowZone`에 택배가 `RestingSpeed`(30) 이하로 `SwallowDelay`(1.5초) 머물면 삼킴(들고 있는 택배는 제외).
+  - 삼킨 뒤 `RecoverWindow`(5초) 안에 상호작용(두드리기, 들고 있어도 가능)하면 앞으로 뱉음(`SpitVelocity`). 지나면 `MarkLost`(기존 분실 감점·매니페스트).
+  - 플레이어가 `ReactDistance`(350) 안이면 뚜껑이 들썩임(복제 `bPlayerNearby`, 로컬 애니). 삼킬/뱉을 때 뚜껑 꽉 닫힘(`MulticastChomp`).
+  - BP 이벤트: On Player Nearby Changed / On Package Swallowed / On Packages Spat Out / On Package Digested / On Hit Empty.
+- `ADeliveryPackage`: `SwallowedBy`(복제) + `Swallow`/`ReleaseFromSwallow`/`IsSwallowed`. 삼켜지면 숨김·충돌/물리 끔·시간 규칙 정지·집기 불가.
+- 생성기 `HazardClasses`에 `MimicParcelBox → AMimicParcelBoxHazard` 기본 등록(BP 없음). 구간 가중치는 이미 있음(R1-2: 개 1 / 문패 0.5 / 택배함 0.5).
+- 확인할 것: 택배를 상자 위에 두면 1.5초 뒤 먹는지, 5초 안에 두드리면 뱉는지, 지나면 분실 처리(평점)되는지, 뚜껑 들썩임, 클라이언트에서도 숨김/복귀가 맞는지.
+
+### 마당 방해 ② 바뀌는 문패 (빌드·시드 40 검증 오류 0, PIE 확인됨, 커밋 안 함, 2026-11-10)
+- 순서(진우 승인): 바뀌는 문패 → 가짜 택배함 → 자동 대문 → 인체감지등 → 정원 장식물 → 폭우(택배 재질 속성 필요) → 미로.
+- `Gameplay/Neighborhood/ShiftingHouseNumberHazard.h/.cpp` `AShiftingHouseNumberHazard`(AYardHazard, 비주얼 없음, `bAlwaysRelevant`):
+  - 서버가 `DisplayedNumber`(복제)를 정함. 시작 시 `FakeChance`(0.6)로 가짜 번호.
+  - 플레이어가 `RevealDistance`(600) 안에서 판을 보면(시야 반각 `LookHalfAngle` 25°) 진짜 번호로 복귀.
+  - `ShiftInterval`(4초)마다, `WatchDistance`(4000) 안에서 아무도 판을 안 볼 때만 다시 굴림(진짜/가짜).
+  - 가짜 번호: `OtherHouseNumberChance`(0.5)로 동네 다른 집 번호를 빌려 옴(다른 진짜 주소와 겹칠 수 있음), 아니면 빈 번호. 빌라 번지·자기 번호는 제외.
+  - BP 이벤트 `On Displayed Number Changed(번호, 가짜 여부)`. EndPlay에서 원래 번호로 되돌림.
+- 생성기: `SetHousePlateNumber(집 인덱스, 번호)`(로컬, 0이면 원래 번호, 판 재생성 때도 유지), `GetHousePlateLocation`, `HousePlateTexts`.
+  `HazardClasses`에 `ShiftingHouseNumber → AShiftingHouseNumberHazard` 기본 등록(BP 없음).
+- 구간 가중치는 이미 들어 있음(R1-2: 개 1.0 / 문패 0.5 → 방해가 나오면 1/3 확률로 문패).
+- 확인할 것: 도로에서 가짜 번호가 보이는지, 가까이 가서 보면 진짜로 바뀌는지, 보고 있는 동안은 안 바뀌는지, 클라이언트도 같은 번호인지.
+
+### 번지·호수 명패 (빌드·PIE 확인 완료, 커밋 `cfd52a7`, 2026-11-10)
 - 배경: TextRender 기본 폰트(RobotoDistanceField)에 한글이 없어 "번지/호/빌라"가 깨짐. 한글 오프라인 폰트를 만들어 봤으나
   기본 텍스트 머티리얼이 디스턴스 필드용이라 일반 페이지(RGB 전부 흰색)는 글자가 꽉 찬 사각형으로 나옴. 진우 결정으로 폰트 방식은 버리고
   **명패 위에 숫자만** 적는 방식으로 변경(폰트 에셋·스크립트 삭제).
