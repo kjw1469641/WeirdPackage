@@ -20,6 +20,8 @@
 #include "ShiftingHouseNumberHazard.h"
 #include "MimicParcelBoxHazard.h"
 #include "FaultyGateHazard.h"
+#include "MotionLightHazard.h"
+#include "GardenOrnamentHazard.h"
 #include "WeirdPackage/Gameplay/Villa/VillaLayoutGenerator.h"
 #include "EngineUtils.h"
 
@@ -116,6 +118,8 @@ ANeighborhoodGenerator::ANeighborhoodGenerator()
 	// Blockout box built in C++; a BP child can replace the look later.
 	HazardClasses.Add(EYardHazardType::MimicParcelBox, AMimicParcelBoxHazard::StaticClass());
 	HazardClasses.Add(EYardHazardType::FaultyGate, AFaultyGateHazard::StaticClass());
+	HazardClasses.Add(EYardHazardType::MotionLight, AMotionLightHazard::StaticClass());
+	HazardClasses.Add(EYardHazardType::GardenOrnament, AGardenOrnamentHazard::StaticClass());
 	static ConstructorHelpers::FClassFinder<AVillaEntrancePortal> PortalClassFinder(TEXT("/Game/Villa/BP_VillaEntrancePortal"));
 	if (PortalClassFinder.Succeeded())
 	{
@@ -651,6 +655,7 @@ void ANeighborhoodGenerator::RebuildHouseMeshes()
 	HouseNumberTexts.Reset();
 	HousePlateTexts.Reset();
 	HousePlateTexts.SetNum(Houses.Num());
+	HouseDoorTransforms.Reset();
 
 	HouseWallMesh->SetMaterial(0, MakeColorMaterial(HouseWallColor));
 	HouseRoofMesh->SetMaterial(0, MakeColorMaterial(HouseRoofColor));
@@ -703,6 +708,8 @@ void ANeighborhoodGenerator::RebuildHouseMeshes()
 		AddBox(HouseRoofMesh, Frame, FVector(FrontX - Depth * 0.5f, 0.0f, WallHeight + RoofThickness * 0.5f),
 			FVector(Depth + RoofOverhang * 2.0f, Width + RoofOverhang * 2.0f, RoofThickness));
 		AddBox(HouseDoorMesh, Frame, FVector(FrontX + 4.0f, 0.0f, PorchHeight + DoorHeight * 0.5f), FVector(8.0f, DoorWidth, DoorHeight));
+		HouseDoorTransforms.Add(FTransform(FRotator::ZeroRotator, FVector(FrontX + 4.0f, 0.0f, PorchHeight + DoorHeight * 0.5f),
+			FVector(8.0f, DoorWidth, DoorHeight) / 100.0f) * Frame);
 		AddBox(PathMesh, Frame, FVector(FrontX + PorchDepth * 0.5f, 0.0f, PorchHeight * 0.5f), FVector(PorchDepth, PorchWidth, PorchHeight));
 
 		// Footpath from the porch through the gate to the road edge.
@@ -740,6 +747,12 @@ void ANeighborhoodGenerator::RebuildHouseMeshes()
 		const int32* OverrideNumber = HousePlateNumberOverrides.Find(HouseIndex);
 		HousePlateTexts[HouseIndex] = AddAddressPlate(Frame, FenceLine + 4.0f, BoardZ, FVector2D(64.0f, 34.0f), 26.0f,
 			OverrideNumber ? *OverrideNumber : House.HouseNumber);
+	}
+
+	const TSet<int32> DoorsToHide = HiddenHouseDoors;
+	for (const int32 HiddenDoor : DoorsToHide)
+	{
+		SetHouseDoorHidden(HiddenDoor, true);
 	}
 
 	// Villa exterior: a taller block with an entrance canopy. Its door is the exterior portal actor.
@@ -787,6 +800,28 @@ void ANeighborhoodGenerator::SetHousePlateNumber(int32 HouseIndex, int32 Number)
 	{
 		HousePlateTexts[HouseIndex]->SetText(UWeirdPackageGameInstance::MakeUnitPlateText(Number > 0 ? Number : Houses[HouseIndex].HouseNumber));
 	}
+}
+
+void ANeighborhoodGenerator::SetHouseDoorHidden(int32 HouseIndex, bool bDoorHidden)
+{
+	if (bDoorHidden)
+	{
+		HiddenHouseDoors.Add(HouseIndex);
+	}
+	else
+	{
+		HiddenHouseDoors.Remove(HouseIndex);
+	}
+	if (!HouseDoorTransforms.IsValidIndex(HouseIndex) || HouseIndex >= HouseDoorMesh->GetInstanceCount())
+	{
+		return;
+	}
+	FTransform DoorTransform = HouseDoorTransforms[HouseIndex];
+	if (bDoorHidden)
+	{
+		DoorTransform.SetScale3D(FVector(0.001f));
+	}
+	HouseDoorMesh->UpdateInstanceTransform(HouseIndex, DoorTransform, false, true, true);
 }
 
 FVector ANeighborhoodGenerator::GetHousePlateLocation(int32 HouseIndex) const

@@ -341,6 +341,9 @@ public:
 	 */
 	void SetHousePlateNumber(int32 HouseIndex, int32 Number);
 
+	/** Hides or shows a house's front door panel on this machine only (MotionLight hazard). Kept across rebuilds. */
+	void SetHouseDoorHidden(int32 HouseIndex, bool bDoorHidden);
+
 	/** World location of a house's gate plate text. */
 	FVector GetHousePlateLocation(int32 HouseIndex) const;
 
@@ -406,4 +409,10 @@ private:
 
 	/** House index -> number shown instead of the real one, kept across plate rebuilds. */
 	TMap<int32, int32> HousePlateNumberOverrides;
+
+	/** HouseDoorMesh instance transform per house index (one door per house, added in house order). */
+	TArray<FTransform> HouseDoorTransforms;
+
+	/** Houses whose door panel is hidden, kept across rebuilds. */
+	TSet<int32> HiddenHouseDoors;
 };

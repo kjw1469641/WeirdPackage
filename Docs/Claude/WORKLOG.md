@@ -82,6 +82,38 @@
 - `verify_neighborhood_roads.py`(읽기 전용, 시드 1~40): 오류 0(링크 대칭, 광장에서 전부 도달, 필지가 도로 위에 없음). 평균 도로 7.6칸, 골목 0.8, 교차로 0.95, 막다른 길 2.1, 필지 13.4. 골목 있는 시드 21/40.
 - 참고: 큰 길이 꺾여서 광장 뒤(-X) 쪽으로 가는 경우가 있음(시드 7). 광장 바로 옆 칸도 필지 후보. 문제 되면 ③-3에서 걸러냄.
 
+### 마당 방해 ⑥ 정원 장식물(난쟁이 인형) (빌드 완료, PIE 확인됨, 커밋 안 함, 2026-11-12)
+- `Gameplay/Neighborhood/GardenOrnamentHazard.h/.cpp` `AGardenOrnamentHazard`(서버 두뇌) + `GardenGnome.h/.cpp` `AGardenGnome`
+  (복제 몸체, 이동 복제, 원기둥 몸통·구 머리·원뿔 모자, BlockAll, IInteractable "난쟁이 인형 차기").
+  - 서버 BeginPlay에서 `GnomeHomes`(집 앞벽 기준 마당 좌표, 기본 2개: (450, 380), (650, -420))에 인형 스폰. EndPlay에서 제거.
+  - `WatchDistance`(2500) 안 플레이어가 시야 반각 `LookHalfAngle`(40°) 안에 두고 가리는 벽이 없으면(Visibility 트레이스) 그 인형은 정지.
+    끌던 택배도 수평 속도 0.
+  - 안 볼 때: 마당 바닥의 멈춘 택배(안 들림·배달/분실/삼킴/적재 아님, 은닉처 근처 아님)에 다가가 75cm 안이면 끌기 시작.
+    `StashPoint`(앞벽 기준 (-400, 880), 집 옆)까지 끌고 감. 택배는 물리 그대로 인형 뒤 50cm로 속도를 줘서 끌림(분실 아님).
+    집을 가로지르면 앞쪽 모서리를 돌아서 감(`RouteTo`).
+  - 끌 택배가 없으면 `BlockPoint`(앞벽 기준 (130, 0), 배달 존 앞)에 나란히 모여 막음.
+  - 차기: 즉시 집(시작 자리)으로 복귀, 끌던 택배 놓음. 플레이어가 택배를 집으면 인형은 놓음.
+  - BP 이벤트(인형): On Moving Changed(움직임 시작/정지, 긁는 소리용), On Kicked.
+- 생성기 `HazardClasses`에 `GardenOrnament → AGardenOrnamentHazard` 기본 등록. 가중치: 모든 구간(R1-2 포함)에 있음.
+- 1차 PIE 피드백(진우) → 수정(빌드 완료, PIE 확인됨):
+  - 시야: 원뿔 40° → 카메라 프러스텀(카메라 매니저 가로 FOV, `AssumedAspectRatio` 16:9, `ViewMarginDegrees` 6°). 발·몸통·모자 끝 3점 중 하나라도 화면 안 + 벽에 안 가리면 정지.
+  - 차기: 집으로 순간이동 → 물리로 날아감(차는 사람 반대쪽 `KickSpeed` 750 + 위 `KickUpSpeed` 450, 회전). 복제 `bKnocked`(클라도 물리 켬).
+    `KickRestTime`(0.6초) 멈추거나 `KickMaxAirTime`(5초) 지나면 착지 자리에서 다시 섬. BP `On Kicked(Kicker)` — 캐릭터 차기 애니는 몽타주가 생기면 여기서 연결.
+  - 활성 트리거: 플레이어가 대문에서 `ActivationDistance`(1500) 안에 처음 들어오기 전엔 안 움직임(`bActivated`).
+  - 배달 완료된 택배는 일부러 안 건드림(배달 판정 되돌리기 없음).
+
+### 마당 방해 ⑤ 인체감지등 (문 숨김 방식으로 수정·빌드 완료, PIE 확인됨, 커밋 안 함, 2026-11-11)
+- 2~4번 방해(문패·택배함·대문)는 커밋 `ac7c7ad`로 푸시됨. 1차 빌드 실패: 람다가 static `CubeMesh`를 캡처 → 캡처 제거.
+- `Gameplay/Neighborhood/MotionLightHazard.h/.cpp` `AMotionLightHazard`(AYardHazard), C++ 블록아웃:
+  - 서버 BeginPlay에서 집 앞벽 가운데(마당 X = `HouseFrontOffset`)로 이동. 현관 위 등(LampHousing) + 스포트라이트(그림자 끔).
+  - 마당 안 + 등에서 `DetectDistance`(800) 안의 플레이어가 `MoveSpeedThreshold`(20) 넘게 움직이면 켜짐.
+    감시 대상 전원이 `OffDelay`(3초) 동안 멈춰 있으면 꺼짐. 복제 `bLightOn`.
+  - 켜짐: 진짜 문 패널을 숨김(생성기 `SetHouseDoorHidden`, ISM 인스턴스 축소, 재생성 때도 유지; 처음엔 벽색 덮개였으나 튀어나와 어색해서 교체), 앞벽에 가짜 문 + 계단(`FakeDoor`/`FakeStep`, 진짜 문에서 `FakeDoorOffset` 350, 번지 홀짝으로 좌우).
+    꺼짐: 덮개·가짜 문 숨김. 배달 존은 진짜 문 그대로. 색은 생성기 HouseWallColor/HouseDoorColor/PathColor.
+  - 문 크기·현관 높이는 생성기 cpp 상수와 맞춰 둔 값(`DoorSize` 120×220, `PorchHeight` 15) — 생성기 값을 바꾸면 같이 바꿀 것.
+  - BP 이벤트 On Light Switched(켜짐).
+- 생성기 `HazardClasses`에 `MotionLight → AMotionLightHazard` 기본 등록. 가중치 R3+ 구간에만 있음 → 테스트는 `DebugForcedHazards`.
+
 ### 마당 방해 ④ 고장 난 자동 대문 (빌드 완료, PIE 확인됨, 커밋 안 함, 2026-11-11)
 - `Gameplay/Neighborhood/FaultyGateHazard.h/.cpp` `AFaultyGateHazard`(AYardHazard + IInteractable), C++ 블록아웃 미닫이 패널 + 상태등:
   - 서버 BeginPlay에서 대문 틈(마당 X = 울타리선)으로 이동. 패널은 울타리선 14cm 안쪽에서 +Y로 미끄러져 울타리 뒤로 열림. 폭은 생성기 `GateWidth`.
