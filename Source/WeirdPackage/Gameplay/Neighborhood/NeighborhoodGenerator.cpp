@@ -22,6 +22,7 @@
 #include "FaultyGateHazard.h"
 #include "MotionLightHazard.h"
 #include "GardenOrnamentHazard.h"
+#include "DownpourHazard.h"
 #include "WeirdPackage/Gameplay/Villa/VillaLayoutGenerator.h"
 #include "EngineUtils.h"
 
@@ -120,6 +121,7 @@ ANeighborhoodGenerator::ANeighborhoodGenerator()
 	HazardClasses.Add(EYardHazardType::FaultyGate, AFaultyGateHazard::StaticClass());
 	HazardClasses.Add(EYardHazardType::MotionLight, AMotionLightHazard::StaticClass());
 	HazardClasses.Add(EYardHazardType::GardenOrnament, AGardenOrnamentHazard::StaticClass());
+	HazardClasses.Add(EYardHazardType::Downpour, ADownpourHazard::StaticClass());
 	static ConstructorHelpers::FClassFinder<AVillaEntrancePortal> PortalClassFinder(TEXT("/Game/Villa/BP_VillaEntrancePortal"));
 	if (PortalClassFinder.Succeeded())
 	{

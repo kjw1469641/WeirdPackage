@@ -19,6 +19,18 @@ enum class EPackageHandlingRule : uint8
 	RecipientNameToy UMETA(DisplayName = "Recipient Name Toy"),
 };
 
+/** What the package is made of, independent of its handling rule. Decides how weather and similar hazards hurt it. */
+UENUM(BlueprintType)
+enum class EPackageMaterial : uint8
+{
+	/** Ordinary sealed box: rain does nothing. */
+	Standard UMETA(DisplayName = "Standard"),
+	/** Documents, books: soak through and turn to mush in the rain. */
+	Paper UMETA(DisplayName = "Paper"),
+	/** Gadgets, talking toys: short out in the rain. */
+	Electronics UMETA(DisplayName = "Electronics"),
+};
+
 /**
  * Reusable data for a package type. Individual package actors still own their
  * delivery address; this asset describes what the package is and how it reacts.
@@ -36,6 +48,18 @@ public:
 	/** Hidden gameplay behavior inferred from the exterior label. */
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Package|Rule")
 	EPackageHandlingRule HandlingRule = EPackageHandlingRule::Standard;
+
+	/** Material of the package. Paper and Electronics are hurt by rain (downpour yard hazard). */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Package|Material")
+	EPackageMaterial Material = EPackageMaterial::Standard;
+
+	/** Seconds in open rain before a water-sensitive package starts warning. */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Package|Material", meta = (ClampMin = "0.0"))
+	float WetWarningTime = 3.0f;
+
+	/** Total seconds in open rain before a water-sensitive package is ruined (damaged). It never dries. */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Package|Material", meta = (ClampMin = "0.1"))
+	float WetDamageTime = 6.0f;
 
 	/** Mass-normalized collision severity at which this package is damaged. */
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Package|Damage", meta = (ClampMin = "0.0"))

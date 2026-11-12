@@ -31,6 +31,7 @@ PACKAGE_BLUEPRINT_PATHS = {
     "flowers": "/Game/testBP/BP_Package_Flowers",
     "vintage_mirror": "/Game/testBP/BP_Package_VintageMirror",
     "recipient_name_toy": "/Game/testBP/BP_Package_RecipientNameToy",
+    "documents": "/Game/testBP/BP_Package_Documents",
 }
 
 
@@ -85,6 +86,7 @@ def build_package_selection_pool():
         make_package_candidate(classes["flowers"], 2.0, 3.0, 2, 2, 2, 1.4),
         make_package_candidate(classes["vintage_mirror"], 0.75, 2.0, 3, 2, 1, 1.8),
         make_package_candidate(classes["recipient_name_toy"], 0.5, 1.5, 3, 3, 1, 2.0),
+        make_package_candidate(classes["documents"], 2.5, 2.5, 1, 1, 2, 1.1),
     ]
 
 
