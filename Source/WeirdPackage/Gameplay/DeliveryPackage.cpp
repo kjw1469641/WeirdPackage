@@ -110,6 +110,10 @@ void ADeliveryPackage::ResetDamageState()
 	bFlowerWarningTriggered = false;
 	bFlowerOvergrown = false;
 	SetCarbonatedPressure(0.0f);
+	RainExposureTime = 0.0f;
+	SetWetness(0.0f);
+	bWetWarningTriggered = false;
+	bSoaked = false;
 
 	SetActorTickEnabled(HasAuthority() && !bIsMirrorDecoy && UsesTimedPackageRule());
 }
@@ -292,6 +296,96 @@ bool ADeliveryPackage::ReleaseFromSwallow(const FVector& Location, const FVector
 	return true;
 }
 
+bool ADeliveryPackage::IsWaterSensitive() const
+{
+	return PackageDefinition
+		&& (PackageDefinition->Material == EPackageMaterial::Paper || PackageDefinition->Material == EPackageMaterial::Electronics);
+}
+
+void ADeliveryPackage::AddRainExposure(float DeltaSeconds)
+{
+	if (!HasAuthority() || DeltaSeconds <= 0.0f || !IsWaterSensitive() || bIsMirrorDecoy
+		|| bSoaked || bIsDamaged || bIsDelivered || bIsDetonated || bIsLost || IsStoredInCargo() || IsSwallowed())
+	{
+		return;
+	}
+
+	RainExposureTime += DeltaSeconds;
+	const float DamageTime = FMath::Max(WetDamageTime, 0.1f);
+	SetWetness(RainExposureTime / DamageTime);
+
+	if (!bWetWarningTriggered && RainExposureTime >= FMath::Min(WetWarningTime, DamageTime))
+	{
+		bWetWarningTriggered = true;
+		NotifyWetWarning();
+		ForceNetUpdate();
+	}
+	if (RainExposureTime >= DamageTime)
+	{
+		bSoaked = true;
+		NotifySoaked();
+		DamagePackage(0.0f);
+		ForceNetUpdate();
+	}
+}
+
+void ADeliveryPackage::SetWetness(float NewWetness)
+{
+	const float Clamped = FMath::Clamp(NewWetness, 0.0f, 1.0f);
+	if (FMath::IsNearlyEqual(Wetness, Clamped, 0.001f))
+	{
+		return;
+	}
+	Wetness = Clamped;
+	OnRep_Wetness();
+}
+
+void ADeliveryPackage::OnRep_Wetness()
+{
+	OnWetnessChanged.Broadcast(this, Wetness);
+	BP_OnWetnessChanged(Wetness);
+}
+
+void ADeliveryPackage::OnRep_WetWarningTriggered()
+{
+	if (bWetWarningTriggered)
+	{
+		NotifyWetWarning();
+	}
+}
+
+void ADeliveryPackage::OnRep_Soaked()
+{
+	if (bSoaked)
+	{
+		NotifySoaked();
+	}
+}
+
+void ADeliveryPackage::NotifyWetWarning()
+{
+	const EPackageMaterial PackageMaterial = PackageDefinition ? PackageDefinition->Material : EPackageMaterial::Standard;
+	if (bShowRuleStateDebug && GEngine)
+	{
+		GEngine->AddOnScreenDebugMessage(-1, 2.0f, FColor::Yellow, PackageMaterial == EPackageMaterial::Electronics
+			? TEXT("[DEBUG] 전자기기 상자: 빗물이 스며들어 지직거립니다.")
+			: TEXT("[DEBUG] 종이 상자: 비에 젖어 흐물흐물해집니다."));
+	}
+	BP_OnWetWarningEffect(PackageMaterial);
+}
+
+void ADeliveryPackage::NotifySoaked()
+{
+	const EPackageMaterial PackageMaterial = PackageDefinition ? PackageDefinition->Material : EPackageMaterial::Standard;
+	if (bShowRuleStateDebug && GEngine)
+	{
+		GEngine->AddOnScreenDebugMessage(-1, 2.0f, FColor::Red, PackageMaterial == EPackageMaterial::Electronics
+			? TEXT("[DEBUG] 전자기기 상자: 합선됐습니다.")
+			: TEXT("[DEBUG] 종이 상자: 다 젖어서 망가졌습니다."));
+	}
+	BP_OnSoakedEffect(PackageMaterial);
+}
+
 void ADeliveryPackage::OnRep_SwallowedBy()
 {
 	ApplySwallowedState();
@@ -415,6 +509,8 @@ void ADeliveryPackage::ApplyPackageDefinition()
 	FlowerOvergrowthTime = PackageDefinition->FlowerOvergrowthTime;
 	MirrorDecoyOffset = PackageDefinition->MirrorDecoyOffset;
 	ToyHearingRange = PackageDefinition->ToyHearingRange;
+	WetWarningTime = PackageDefinition->WetWarningTime;
+	WetDamageTime = PackageDefinition->WetDamageTime;
 	CarbonatedMinimumImpactFraction = PackageDefinition->CarbonatedMinimumImpactFraction;
 	CarbonatedPressurePerImpact = PackageDefinition->CarbonatedPressurePerImpact;
 	CarbonatedPressureDecayRate = PackageDefinition->CarbonatedPressureDecayRate;
@@ -1087,6 +1183,9 @@ void ADeliveryPackage::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& Out
 	DOREPLIFETIME(ADeliveryPackage, CarbonatedPressureState);
 	DOREPLIFETIME(ADeliveryPackage, bIsLost);
 	DOREPLIFETIME(ADeliveryPackage, SwallowedBy);
+	DOREPLIFETIME(ADeliveryPackage, Wetness);
+	DOREPLIFETIME(ADeliveryPackage, bWetWarningTriggered);
+	DOREPLIFETIME(ADeliveryPackage, bSoaked);
 	DOREPLIFETIME(ADeliveryPackage, bGlassWarningTriggered);
 	DOREPLIFETIME(ADeliveryPackage, GlassFloorExposureProgress);
 	DOREPLIFETIME(ADeliveryPackage, bFlowerWarningTriggered);

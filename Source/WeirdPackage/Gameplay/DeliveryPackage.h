@@ -4,6 +4,7 @@
 
 #include "CoreMinimal.h"
 #include "GameFramework/Actor.h"
+#include "WeirdPackage/Gameplay/Data/PackageDefinition.h"
 #include "DeliveryPackage.generated.h"
 
 class UPrimitiveComponent;
@@ -39,6 +40,7 @@ DECLARE_DYNAMIC_MULTICAST_DELEGATE_TwoParams(FDeliveryPackageFlowerExposureChang
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_TwoParams(FDeliveryPackageMirrorDuplicated, ADeliveryPackage*, OriginalPackage, ADeliveryPackage*, DecoyPackage);
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FDeliveryPackageToyAwakened, ADeliveryPackage*, Package);
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FDeliveryPackageLost, ADeliveryPackage*, Package);
+DECLARE_DYNAMIC_MULTICAST_DELEGATE_TwoParams(FDeliveryPackageWetnessChanged, ADeliveryPackage*, Package, float, NormalizedWetness);
 
 /** A physics-driven delivery box. */
 UCLASS(Blueprintable)
@@ -295,6 +297,34 @@ public:
 	/** Server-only spoken-name stimulus. Returns true only when this call awakens the toy. */
 	bool HearSpokenRecipientName(const FText& SpokenName, const FVector& SourceLocation, float SourceBroadcastRadius);
 
+	/** True when the package definition's material is hurt by rain (Paper, Electronics). */
+	UFUNCTION(BlueprintPure, Category = "Package|Wetness")
+	bool IsWaterSensitive() const;
+
+	/**
+	 * Server-only. A rain source reports DeltaSeconds of open-sky rain on this package. Water-sensitive packages
+	 * soak it up (wetness never dries), warn at WetWarningTime and are damaged at WetDamageTime.
+	 */
+	void AddRainExposure(float DeltaSeconds);
+
+	/** Seconds this package has spent in open rain. */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Package|Wetness")
+	float RainExposureTime = 0.0f;
+
+	/** RainExposureTime / WetDamageTime, 0..1. */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, ReplicatedUsing = OnRep_Wetness, Category = "Package|Wetness")
+	float Wetness = 0.0f;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, ReplicatedUsing = OnRep_WetWarningTriggered, Category = "Package|Wetness")
+	bool bWetWarningTriggered = false;
+
+	/** True once rain ruined the package (it is also damaged). */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, ReplicatedUsing = OnRep_Soaked, Category = "Package|Wetness")
+	bool bSoaked = false;
+
+	UPROPERTY(BlueprintAssignable, Category = "Package|Events")
+	FDeliveryPackageWetnessChanged OnWetnessChanged;
+
 protected:
 	virtual void BeginPlay() override;
 	virtual void Tick(float DeltaSeconds) override;
@@ -355,6 +385,31 @@ protected:
 
 	UFUNCTION()
 	void OnRep_SwallowedBy();
+
+	UFUNCTION()
+	void OnRep_Wetness();
+
+	UFUNCTION()
+	void OnRep_WetWarningTriggered();
+
+	UFUNCTION()
+	void OnRep_Soaked();
+
+	void SetWetness(float NewWetness);
+	void NotifyWetWarning();
+	void NotifySoaked();
+
+	/** Drive darkening, dripping or sparking from a normalized 0..1 wetness. */
+	UFUNCTION(BlueprintImplementableEvent, Category = "Package|Wetness", meta = (DisplayName = "On Wetness Changed"))
+	void BP_OnWetnessChanged(float NormalizedWetness);
+
+	/** One-shot warning: paper goes limp, electronics crackle. */
+	UFUNCTION(BlueprintImplementableEvent, Category = "Package|Wetness", meta = (DisplayName = "On Wet Warning Effect"))
+	void BP_OnWetWarningEffect(EPackageMaterial PackageMaterial);
+
+	/** Rain ruined the package: paper turns to mush, electronics short out. */
+	UFUNCTION(BlueprintImplementableEvent, Category = "Package|Wetness", meta = (DisplayName = "On Soaked Effect"))
+	void BP_OnSoakedEffect(EPackageMaterial PackageMaterial);
 
 	void ApplySwallowedState();
 
@@ -432,6 +487,8 @@ protected:
 	float FlowerOvergrowthTime = 15.0f;
 	FVector MirrorDecoyOffset = FVector(0.0f, 100.0f, 20.0f);
 	float ToyHearingRange = 1000.0f;
+	float WetWarningTime = 3.0f;
+	float WetDamageTime = 6.0f;
 	float CarbonatedMinimumImpactFraction = 0.2f;
 	float CarbonatedPressurePerImpact = 0.45f;
 	float CarbonatedPressureDecayRate = 0.08f;

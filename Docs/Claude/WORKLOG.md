@@ -82,6 +82,19 @@
 - `verify_neighborhood_roads.py`(읽기 전용, 시드 1~40): 오류 0(링크 대칭, 광장에서 전부 도달, 필지가 도로 위에 없음). 평균 도로 7.6칸, 골목 0.8, 교차로 0.95, 막다른 길 2.1, 필지 13.4. 골목 있는 시드 21/40.
 - 참고: 큰 길이 꺾여서 광장 뒤(-X) 쪽으로 가는 경우가 있음(시드 7). 광장 바로 옆 칸도 필지 후보. 문제 되면 ③-3에서 걸러냄.
 
+### 마당 방해 ⑦ 국지성 폭우 (빌드·에셋 검증 완료, PIE 확인됨, 커밋 안 함, 2026-11-12)
+- PIE(진우, 2026-11-13): 작동 OK. 구름 생김새(납작한 구 격자)는 나중에 다듬을 때 바꾸기로.
+- `ADownpourHazard`(`Gameplay/Neighborhood/DownpourHazard.h/.cpp`): 앞마당(집 앞 벽~울타리) 위 `CloudHeight` 600에 구름(구 ISM 격자), 비 올 때 빗줄기(실린더 ISM, 로컬 연출).
+  - 주기(서버, 복제 `RainState`): 맑음 `DryDuration` 6 → 예고 `GatheringDuration` 2(구름 점점 어두워짐) → 비 `RainDuration` 8. 시작 지점은 랜덤.
+  - 비 올 때 `ExposureCheckInterval` 0.1초마다: 비 구역 안 + 위로 트레이스(Visibility, 택배·드는 사람 무시)가 구름 높이까지 안 막힌 물에 약한 택배에 `AddRainExposure`. 들고 있어도 젖음. 지붕 처마(40cm) 밑은 안 젖음.
+  - BP `On Rain State Changed(State)` — 소리/나이아가라는 여기서.
+- 택배 재질: `UPackageDefinition::Material`(`EPackageMaterial` Standard/Paper/Electronics) + `WetWarningTime`/`WetDamageTime`.
+  - `ADeliveryPackage`: `IsWaterSensitive`, `AddRainExposure`, 복제 `Wetness`(0~1, 안 마름)/`bWetWarningTriggered`/`bSoaked`. 다 젖으면 `DamagePackage`(평점·매니페스트 파손 기존대로).
+  - BP `On Wetness Changed`, `On Wet Warning Effect(Material)`, `On Soaked Effect(Material)`, 델리게이트 `OnWetnessChanged`. 디버그 메시지(지직거림/흐물흐물/합선/망가짐).
+- 에셋(`configure_package_materials.py`, 검증 후 저장): 장난감 = Electronics(2초/4초). 새 `DA_Package_Documents`("서류 · 도서", Standard, Paper, 3초/6초) + `BP_Package_Documents`(BP_DeliveryPackage 복제). `DA_Round_Test` 풀에 추가(필수 2.5, 선택 2.5, 티어 1, R1부터, 라운드당 2, 보상 ×1.1). `configure_round_definition.py`도 같이 갱신.
+- 생성기 `HazardClasses`에 `Downpour → ADownpourHazard` 기본 등록(L_Neighborhood 인스턴스에서도 확인). 가중치는 기존 대역 설정(R3+)에 이미 있음.
+- 종이 라벨 번짐은 보류(진우 승인한 초안에서 뺌).
+
 ### 마당 방해 ⑥ 정원 장식물(난쟁이 인형) (빌드 완료, PIE 확인됨, 커밋 안 함, 2026-11-12)
 - `Gameplay/Neighborhood/GardenOrnamentHazard.h/.cpp` `AGardenOrnamentHazard`(서버 두뇌) + `GardenGnome.h/.cpp` `AGardenGnome`
   (복제 몸체, 이동 복제, 원기둥 몸통·구 머리·원뿔 모자, BlockAll, IInteractable "난쟁이 인형 차기").

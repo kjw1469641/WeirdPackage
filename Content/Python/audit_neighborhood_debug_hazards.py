@@ -1,5 +1,5 @@
 """
-Read-only: prints DebugForcedHazards on L_Neighborhood's generator, so a test setting is not left in the map
+Read-only: prints DebugForcedHazards and HazardClasses on L_Neighborhood's generator, so a test setting is not left in the map
 (2026-11-11).
 """
 import unreal
@@ -16,6 +16,9 @@ def main():
         if isinstance(actor, unreal.NeighborhoodGenerator):
             forced = actor.get_editor_property("debug_forced_hazards")
             print("[DebugHazards] {} forced={}".format(actor.get_name(), [str(h) for h in forced]))
+            classes = actor.get_editor_property("hazard_classes")
+            print("[DebugHazards] {} classes={}".format(actor.get_name(),
+                {str(k): (v.get_name() if v else None) for k, v in classes.items()}))
     print("[DebugHazards] SUCCESS")
 
 
