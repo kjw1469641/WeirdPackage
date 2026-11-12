@@ -23,6 +23,7 @@
 #include "MotionLightHazard.h"
 #include "GardenOrnamentHazard.h"
 #include "DownpourHazard.h"
+#include "HedgeMazeHazard.h"
 #include "WeirdPackage/Gameplay/Villa/VillaLayoutGenerator.h"
 #include "EngineUtils.h"
 
@@ -122,6 +123,7 @@ ANeighborhoodGenerator::ANeighborhoodGenerator()
 	HazardClasses.Add(EYardHazardType::MotionLight, AMotionLightHazard::StaticClass());
 	HazardClasses.Add(EYardHazardType::GardenOrnament, AGardenOrnamentHazard::StaticClass());
 	HazardClasses.Add(EYardHazardType::Downpour, ADownpourHazard::StaticClass());
+	HazardClasses.Add(EYardHazardType::HedgeMaze, AHedgeMazeHazard::StaticClass());
 	static ConstructorHelpers::FClassFinder<AVillaEntrancePortal> PortalClassFinder(TEXT("/Game/Villa/BP_VillaEntrancePortal"));
 	if (PortalClassFinder.Succeeded())
 	{
@@ -714,9 +716,9 @@ void ANeighborhoodGenerator::RebuildHouseMeshes()
 			FVector(8.0f, DoorWidth, DoorHeight) / 100.0f) * Frame);
 		AddBox(PathMesh, Frame, FVector(FrontX + PorchDepth * 0.5f, 0.0f, PorchHeight * 0.5f), FVector(PorchDepth, PorchWidth, PorchHeight));
 
-		// Footpath from the porch through the gate to the road edge.
+		// Footpath from the porch through the gate to the road edge. A hedge maze yard keeps only the part outside the gate.
 		const float RoadEdge = CellSize - (House.bOnAlley ? AlleyWidth : RoadWidth) * 0.5f;
-		const float PathStart = FrontX + PorchDepth;
+		const float PathStart = House.Hazards.Contains(EYardHazardType::HedgeMaze) ? FenceLine : FrontX + PorchDepth;
 		if (RoadEdge > PathStart)
 		{
 			AddBox(PathMesh, Frame, FVector((PathStart + RoadEdge) * 0.5f, 0.0f, 1.5f), FVector(RoadEdge - PathStart, PathWidth, 3.0f));
@@ -873,6 +875,25 @@ void ANeighborhoodGenerator::PlaceHazards(FRandomStream& RandomStream, int32 Haz
 		House.Hazards.Reset();
 	}
 
+	// Pairs that do not work in one yard: gnomes walk straight lines and the guard dog cannot path through a maze.
+	auto AreCompatible = [](EYardHazardType A, EYardHazardType B)
+	{
+		auto IsPair = [A, B](EYardHazardType X, EYardHazardType Y) { return (A == X && B == Y) || (A == Y && B == X); };
+		return !IsPair(EYardHazardType::HedgeMaze, EYardHazardType::GardenOrnament)
+			&& !IsPair(EYardHazardType::HedgeMaze, EYardHazardType::GuardDog);
+	};
+	auto CanAdd = [&AreCompatible](const FNeighborhoodHouse& House, EYardHazardType Hazard)
+	{
+		for (const EYardHazardType Existing : House.Hazards)
+		{
+			if (Existing == Hazard || !AreCompatible(Existing, Hazard))
+			{
+				return false;
+			}
+		}
+		return true;
+	};
+
 	// Only hazards that have an actor class can be rolled.
 	TArray<FYardHazardWeight> Usable;
 	for (const FYardHazardWeight& Weight : Weights)
@@ -905,7 +926,7 @@ void ANeighborhoodGenerator::PlaceHazards(FRandomStream& RandomStream, int32 Haz
 	TArray<int32> HouseOrder = Addressed;
 	HouseOrder.Append(Decoys);
 
-	// One hazard per house per pass; later passes stack up to MaxPerHouse, never the same type twice.
+	// One hazard per house per pass; later passes stack up to MaxPerHouse, never the same type twice or an incompatible pair.
 	int32 Placed = 0;
 	for (int32 Pass = 0; Pass < MaxPerHouse && Placed < HazardCount; ++Pass)
 	{
@@ -919,7 +940,7 @@ void ANeighborhoodGenerator::PlaceHazards(FRandomStream& RandomStream, int32 Haz
 			float TotalWeight = 0.0f;
 			for (const FYardHazardWeight& Weight : Usable)
 			{
-				TotalWeight += House.Hazards.Contains(Weight.Hazard) ? 0.0f : Weight.Weight;
+				TotalWeight += CanAdd(House, Weight.Hazard) ? Weight.Weight : 0.0f;
 			}
 			if (TotalWeight <= 0.0f)
 			{
@@ -928,7 +949,7 @@ void ANeighborhoodGenerator::PlaceHazards(FRandomStream& RandomStream, int32 Haz
 			float Roll = RandomStream.FRandRange(0.0f, TotalWeight);
 			for (const FYardHazardWeight& Weight : Usable)
 			{
-				if (House.Hazards.Contains(Weight.Hazard))
+				if (!CanAdd(House, Weight.Hazard))
 				{
 					continue;
 				}

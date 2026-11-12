@@ -69,6 +69,9 @@ def check(generator, seed):
         hazard_total[0] += len(hazards)
         if len(hazards) > generator.get_editor_property("fallback_max_hazards_per_house") or len(set(hazards)) != len(hazards):
             errors.append("bad hazards at {}: {}".format(key, hazards))
+        maze = unreal.YardHazardType.HEDGE_MAZE
+        if maze in hazards and (unreal.YardHazardType.GARDEN_ORNAMENT in hazards or unreal.YardHazardType.GUARD_DOG in hazards):
+            errors.append("hedge maze shares a yard with gnomes or the dog at {}: {}".format(key, hazards))
         if hazards and str(h.get_editor_property("delivery_address_id")) == "None" and any(
                 str(x.get_editor_property("delivery_address_id")) != "None" and not x.get_editor_property("hazards") for x in houses):
             errors.append("decoy {} got a hazard before an addressed house".format(key))
