@@ -82,6 +82,17 @@
 - `verify_neighborhood_roads.py`(읽기 전용, 시드 1~40): 오류 0(링크 대칭, 광장에서 전부 도달, 필지가 도로 위에 없음). 평균 도로 7.6칸, 골목 0.8, 교차로 0.95, 막다른 길 2.1, 필지 13.4. 골목 있는 시드 21/40.
 - 참고: 큰 길이 꺾여서 광장 뒤(-X) 쪽으로 가는 경우가 있음(시드 7). 광장 바로 옆 칸도 필지 후보. 문제 되면 ③-3에서 걸러냄.
 
+### 마당 방해 ⑧ 정원 미로 (빌드·시드 40 검증 오류 0, PIE 확인됨, 커밋 안 함, 2026-11-13)
+- PIE(진우, 2026-11-13): 괜찮음. 캐릭터 크기가 더 작아질 수 있어서 칸·통로·높이 같은 세부 수치는 캐릭터가 들어온 뒤 조정.
+- `AHedgeMazeHazard`(`Gameplay/Neighborhood/HedgeMazeHazard.h/.cpp`): 포치 끝(집 앞 벽+`PorchDepth` 200)~앞 울타리 안쪽, 울타리 폭 전체에 `Rows` 3 × `Columns` 11 칸(약 2m) 미로.
+  - 산울타리: 큐브 ISM, 높이 `HedgeHeight` 220(눈높이 위, 던지면 넘어감 — 진우: 던지기 허용), 두께 50, BlockAll, 내비 영향 없음.
+  - 입구 = 대문 앞 가운데 칸, 출구 = 포치 앞 가운데 칸. 깊이 우선 백트래킹이라 길은 정확히 하나.
+  - 시드 = HashCombine(생성기 `GenerationSeed`, HouseIndex) → 라운드마다 새 미로, 집마다 다름, 라운드 중엔 고정. 시드만 복제하고 각 머신이 같은 벽(충돌 포함)을 만듦.
+  - 서버 로그 `[HedgeMaze] house N seed S: 3x11, H hedges, route R cells`. BP `On Maze Built`(나중에 진짜 산울타리 메시).
+- 생성기: 미로 집은 대문 안쪽 돌길을 안 깖(바깥 부분만). `PlaceHazards`에 같은 마당 금지 쌍: 미로+정원 장식물, 미로+경비견(디버그 강제 목록은 무시). `HazardClasses`에 `HedgeMaze` 기본 등록.
+- `verify_neighborhood_roads.py`에 금지 쌍 검사 추가.
+- 확장 아이디어(진우, 나중에): 라운드가 진행될수록 미로가 커지게(`Rows`/`Columns`를 대역별로). 라운드 중 미로 변경은 안 함.
+
 ### 마당 방해 ⑦ 국지성 폭우 (빌드·에셋 검증 완료, PIE 확인됨, 커밋 안 함, 2026-11-12)
 - PIE(진우, 2026-11-13): 작동 OK. 구름 생김새(납작한 구 격자)는 나중에 다듬을 때 바꾸기로.
 - `ADownpourHazard`(`Gameplay/Neighborhood/DownpourHazard.h/.cpp`): 앞마당(집 앞 벽~울타리) 위 `CloudHeight` 600에 구름(구 ISM 격자), 비 올 때 빗줄기(실린더 ISM, 로컬 연출).
