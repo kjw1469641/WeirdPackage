@@ -8,6 +8,7 @@
 #include "YardHazard.generated.h"
 
 class ANeighborhoodGenerator;
+class APlayerController;
 
 /**
  * Base for hazards the neighbourhood generator places in a house's yard (guard dog, mimic parcel box, ...).
@@ -65,6 +66,17 @@ public:
 	/** Yard-local point (X toward the road, Y along it, Z up from the ground) to world space. */
 	UFUNCTION(BlueprintPure, Category = "Yard Hazard")
 	FVector YardToWorld(const FVector& YardLocation) const;
+
+	/**
+	 * Server: where a player is looking from. The local player uses its real camera; for a remote player the server's
+	 * camera manager is not kept up to date, so this uses the pawn's eyes and control rotation, and FallbackFOV.
+	 * Returns false without a pawn.
+	 */
+	static bool GetPlayerView(const APlayerController* PlayerController, float FallbackFOV,
+		FVector& OutLocation, FRotator& OutRotation, float& OutHorizontalFOV);
+
+	/** Yard hazards stay relevant across the whole neighbourhood (it is wider than the default cull distance). */
+	static constexpr float HazardNetCullDistance = 50000.0f;
 
 protected:
 	virtual void BeginPlay() override;

@@ -152,14 +152,13 @@ bool AShiftingHouseNumberHazard::IsAnyPlayerLooking(float MaxDistance) const
 	const float MinDot = FMath::Cos(FMath::DegreesToRadians(LookHalfAngle));
 	for (FConstPlayerControllerIterator It = World->GetPlayerControllerIterator(); It; ++It)
 	{
-		const APlayerController* PlayerController = It->Get();
-		if (!PlayerController || !PlayerController->GetPawn())
+		FVector ViewLocation;
+		FRotator ViewRotation;
+		float UnusedFOV = 0.0f;
+		if (!GetPlayerView(It->Get(), 90.0f, ViewLocation, ViewRotation, UnusedFOV))
 		{
 			continue;
 		}
-		FVector ViewLocation;
-		FRotator ViewRotation;
-		PlayerController->GetPlayerViewPoint(ViewLocation, ViewRotation);
 		const FVector ToPlate = PlateLocation - ViewLocation;
 		const float Distance = ToPlate.Size();
 		if (Distance <= MaxDistance

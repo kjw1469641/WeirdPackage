@@ -386,6 +386,25 @@ void ADeliveryPackage::NotifySoaked()
 	BP_OnSoakedEffect(PackageMaterial);
 }
 
+void ADeliveryPackage::OnRep_StoredInTruck()
+{
+	if (!PackageMesh || bIsLost)
+	{
+		return;
+	}
+	if (IsStoredInCargo())
+	{
+		// Same as ADeliveryTruck::StorePackageInCargoSlot on the server.
+		PackageMesh->SetSimulatePhysics(false);
+		PackageMesh->SetCollisionResponseToChannel(ECC_Vehicle, ECR_Ignore);
+	}
+	else
+	{
+		// Simulation comes back through replicated movement once the package is detached.
+		PackageMesh->SetCollisionResponseToChannel(ECC_Vehicle, ECR_Block);
+	}
+}
+
 void ADeliveryPackage::OnRep_SwallowedBy()
 {
 	ApplySwallowedState();
@@ -400,6 +419,11 @@ void ADeliveryPackage::ApplySwallowedState()
 	}
 	const bool bSwallowed = IsSwallowed();
 	SetActorHiddenInGame(bSwallowed);
+	if (HasAuthority())
+	{
+		// Hidden with no collision would make the engine stop replicating it, and clients would destroy their copy.
+		bAlwaysRelevant = bSwallowed;
+	}
 	if (bSwallowed)
 	{
 		PackageMesh->SetSimulatePhysics(false);
@@ -1169,6 +1193,7 @@ void ADeliveryPackage::Detonate()
 void ADeliveryPackage::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const
 {
 	Super::GetLifetimeReplicatedProps(OutLifetimeProps);
+	DOREPLIFETIME(ADeliveryPackage, PackageDefinition);
 	DOREPLIFETIME(ADeliveryPackage, DeliveryAddressId);
 	DOREPLIFETIME(ADeliveryPackage, DeliveryOrderId);
 	DOREPLIFETIME(ADeliveryPackage, RecipientName);

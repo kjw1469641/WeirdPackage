@@ -834,6 +834,11 @@ void ADeliveryTruck::SetOccupantPresentation(AWeirdPackageCharacter* Character, 
 
 	Character->SetActorHiddenInGame(bRiding);
 	Character->SetActorEnableCollision(!bRiding);
+	if (Character->HasAuthority())
+	{
+		// Hidden with no collision would make the engine stop replicating the rider to other players.
+		Character->bAlwaysRelevant = bRiding;
+	}
 }
 
 void ADeliveryTruck::OnRep_DriverCharacter()

@@ -100,8 +100,8 @@ void AWeirdPackageGameMode::RestartCurrentRound()
 		PackageGameInstance->ClearRoundDisplayAddresses();
 	}
 
-	const FName CurrentLevelName = FName(*UGameplayStatics::GetCurrentLevelName(this, true));
-	UGameplayStatics::OpenLevel(this, CurrentLevelName);
+	// ServerTravel keeps connected clients; OpenLevel would drop them.
+	GetWorld()->ServerTravel(UGameplayStatics::GetCurrentLevelName(this, true));
 }
 
 bool AWeirdPackageGameMode::BeginDispatchFromTruck(ADeliveryTruck* Truck)

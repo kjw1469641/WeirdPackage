@@ -249,23 +249,18 @@ bool AGardenOrnamentHazard::IsWatched(const AGardenGnome* Gnome) const
 	for (FConstPlayerControllerIterator It = World->GetPlayerControllerIterator(); It; ++It)
 	{
 		const APlayerController* PlayerController = It->Get();
-		const APawn* Pawn = PlayerController ? PlayerController->GetPawn() : nullptr;
-		if (!Pawn)
+		FVector ViewLocation;
+		FRotator ViewRotation;
+		float HorizontalFOV = FallbackHorizontalFOV;
+		if (!GetPlayerView(PlayerController, FallbackHorizontalFOV, ViewLocation, ViewRotation, HorizontalFOV))
 		{
 			continue;
 		}
-		float HorizontalFOV = FallbackHorizontalFOV;
-		if (PlayerController->PlayerCameraManager && PlayerController->PlayerCameraManager->GetFOVAngle() > 1.0f)
-		{
-			HorizontalFOV = PlayerController->PlayerCameraManager->GetFOVAngle();
-		}
+		const APawn* Pawn = PlayerController->GetPawn();
 		const float HalfHorizontal = HorizontalFOV * 0.5f + ViewMarginDegrees;
 		const float HalfVertical = FMath::RadiansToDegrees(FMath::Atan(
 			FMath::Tan(FMath::DegreesToRadians(HorizontalFOV * 0.5f)) / FMath::Max(AssumedAspectRatio, 0.1f))) + ViewMarginDegrees;
 
-		FVector ViewLocation;
-		FRotator ViewRotation;
-		PlayerController->GetPlayerViewPoint(ViewLocation, ViewRotation);
 		const FRotationMatrix ViewAxes(ViewRotation);
 		const FVector Forward = ViewAxes.GetScaledAxis(EAxis::X);
 		const FVector Right = ViewAxes.GetScaledAxis(EAxis::Y);

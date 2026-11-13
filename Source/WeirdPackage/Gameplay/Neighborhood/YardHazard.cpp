@@ -2,12 +2,40 @@
 
 #include "YardHazard.h"
 
+#include "Camera/PlayerCameraManager.h"
+#include "GameFramework/Pawn.h"
+#include "GameFramework/PlayerController.h"
 #include "Net/UnrealNetwork.h"
 #include "NeighborhoodGenerator.h"
 
 AYardHazard::AYardHazard()
 {
 	bReplicates = true;
+	SetNetCullDistanceSquared(FMath::Square(HazardNetCullDistance));
+}
+
+bool AYardHazard::GetPlayerView(const APlayerController* PlayerController, float FallbackFOV,
+	FVector& OutLocation, FRotator& OutRotation, float& OutHorizontalFOV)
+{
+	const APawn* Pawn = PlayerController ? PlayerController->GetPawn() : nullptr;
+	if (!Pawn)
+	{
+		return false;
+	}
+	OutHorizontalFOV = FallbackFOV;
+	if (PlayerController->IsLocalController())
+	{
+		PlayerController->GetPlayerViewPoint(OutLocation, OutRotation);
+		if (PlayerController->PlayerCameraManager && PlayerController->PlayerCameraManager->GetFOVAngle() > 1.0f)
+		{
+			OutHorizontalFOV = PlayerController->PlayerCameraManager->GetFOVAngle();
+		}
+	}
+	else
+	{
+		Pawn->GetActorEyesViewPoint(OutLocation, OutRotation);
+	}
+	return true;
 }
 
 void AYardHazard::ConfigureForYard(ANeighborhoodGenerator* InGenerator, EYardHazardType InHazardType, int32 InHouseIndex,
