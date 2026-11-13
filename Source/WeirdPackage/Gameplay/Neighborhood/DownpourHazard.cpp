@@ -92,9 +92,10 @@ void ADownpourHazard::BeginPlay()
 		StateTimeLeft = FMath::Max(GetStateDuration(StartState) - Offset, 0.1f);
 	}
 
-	LocalStateTime = 100.0f;
 	BuildCloud();
 	OnRep_RainState();
+	// Joining mid-state (or becoming relevant again) shows the settled look, not the start of a fade.
+	LocalStateTime = 100.0f;
 }
 
 void ADownpourHazard::Tick(float DeltaSeconds)

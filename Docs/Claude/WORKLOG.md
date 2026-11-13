@@ -82,6 +82,11 @@
 - `verify_neighborhood_roads.py`(읽기 전용, 시드 1~40): 오류 0(링크 대칭, 광장에서 전부 도달, 필지가 도로 위에 없음). 평균 도로 7.6칸, 골목 0.8, 교차로 0.95, 막다른 길 2.1, 필지 13.4. 골목 있는 시드 21/40.
 - 참고: 큰 길이 꺾여서 광장 뒤(-X) 쪽으로 가는 경우가 있음(시드 7). 광장 바로 옆 칸도 필지 후보. 문제 되면 ③-3에서 걸러냄.
 
+### 멀티 점검 준비 (빌드 완료, **2인 PIE 미확인**, 커밋 안 함, 2026-11-13)
+- 점검표: `Docs/Claude/MULTI_TEST.md` (준비, 창고→동네→복귀 단계별, 방해 8종 클라 기준 확인, 결과 기록 표).
+- PIE 설정: `Saved/Config/WindowsEditor/EditorPerProjectUserSettings.ini` → Listen Server, 2명, 창 1280×720 (로컬 설정, git 아님).
+- 클라 전용 문제 6건 수정(자세한 건 MULTI_TEST.md): 선반 택배 OnRep, 먹힌 택배·탑승 캐릭터 `bAlwaysRelevant`, 원격 시야 `AYardHazard::GetPlayerView`, `RestartCurrentRound` ServerTravel, 방해 넷 컬 500m, `PackageDefinition` 복제.
+
 ### 마당 방해 ⑧ 정원 미로 (빌드·시드 40 검증 오류 0, PIE 확인됨, 커밋 안 함, 2026-11-13)
 - PIE(진우, 2026-11-13): 괜찮음. 캐릭터 크기가 더 작아질 수 있어서 칸·통로·높이 같은 세부 수치는 캐릭터가 들어온 뒤 조정.
 - `AHedgeMazeHazard`(`Gameplay/Neighborhood/HedgeMazeHazard.h/.cpp`): 포치 끝(집 앞 벽+`PorchDepth` 200)~앞 울타리 안쪽, 울타리 폭 전체에 `Rows` 3 × `Columns` 11 칸(약 2m) 미로.

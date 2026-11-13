@@ -54,8 +54,8 @@ public:
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Package")
 	TObjectPtr<UStaticMeshComponent> PackageMesh;
 
-	/** Optional reusable data asset that configures this package's hidden rule. */
-	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Package|Definition")
+	/** Optional reusable data asset that configures this package's hidden rule. Replicated: restored packages set it at runtime. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Replicated, Category = "Package|Definition")
 	TObjectPtr<UPackageDefinition> PackageDefinition;
 
 	/** Physics-only explosion source used by the Carbonated handling rule. */
@@ -195,8 +195,11 @@ public:
 	UPROPERTY(Replicated, VisibleAnywhere, BlueprintReadOnly, Category = "Package|Dispatch")
 	bool bIsLoadedForDispatch = false;
 
-	/** Truck whose cargo shelf holds this package. Handling rules and impact damage pause while set. */
-	UPROPERTY(Replicated, VisibleAnywhere, BlueprintReadOnly, Category = "Package|Cargo")
+	/**
+	 * Truck whose cargo shelf holds this package. Handling rules and impact damage pause while set.
+	 * An attached package gets no replicated movement, so clients apply the kinematic shelf state in the OnRep.
+	 */
+	UPROPERTY(ReplicatedUsing = OnRep_StoredInTruck, VisibleAnywhere, BlueprintReadOnly, Category = "Package|Cargo")
 	TObjectPtr<ADeliveryTruck> StoredInTruck;
 
 	UFUNCTION(BlueprintPure, Category = "Package|Cargo")
@@ -385,6 +388,9 @@ protected:
 
 	UFUNCTION()
 	void OnRep_SwallowedBy();
+
+	UFUNCTION()
+	void OnRep_StoredInTruck();
 
 	UFUNCTION()
 	void OnRep_Wetness();
