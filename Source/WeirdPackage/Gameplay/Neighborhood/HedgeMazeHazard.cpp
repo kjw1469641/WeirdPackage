@@ -36,6 +36,11 @@ AHedgeMazeHazard::AHedgeMazeHazard()
 	}
 }
 
+void AHedgeMazeHazard::ApplyHazardLevel(int32 Level)
+{
+	Columns = FMath::Clamp(FMath::RoundToInt(ColumnsByLevel.Get(Level)), 1, 31);
+}
+
 void AHedgeMazeHazard::BeginPlay()
 {
 	// Root on the ground at the middle of the house front wall, X toward the road.

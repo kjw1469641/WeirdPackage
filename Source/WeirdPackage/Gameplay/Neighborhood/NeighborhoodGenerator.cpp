@@ -24,6 +24,9 @@
 #include "GardenOrnamentHazard.h"
 #include "DownpourHazard.h"
 #include "HedgeMazeHazard.h"
+#include "HiddenTrapHazard.h"
+#include "RobotMowerHazard.h"
+#include "ElectricFenceHazard.h"
 #include "WeirdPackage/Gameplay/Villa/VillaLayoutGenerator.h"
 #include "EngineUtils.h"
 
@@ -124,6 +127,9 @@ ANeighborhoodGenerator::ANeighborhoodGenerator()
 	HazardClasses.Add(EYardHazardType::GardenOrnament, AGardenOrnamentHazard::StaticClass());
 	HazardClasses.Add(EYardHazardType::Downpour, ADownpourHazard::StaticClass());
 	HazardClasses.Add(EYardHazardType::HedgeMaze, AHedgeMazeHazard::StaticClass());
+	HazardClasses.Add(EYardHazardType::HiddenTrap, AHiddenTrapHazard::StaticClass());
+	HazardClasses.Add(EYardHazardType::RobotMower, ARobotMowerHazard::StaticClass());
+	HazardClasses.Add(EYardHazardType::ElectricFence, AElectricFenceHazard::StaticClass());
 	static ConstructorHelpers::FClassFinder<AVillaEntrancePortal> PortalClassFinder(TEXT("/Game/Villa/BP_VillaEntrancePortal"));
 	if (PortalClassFinder.Succeeded())
 	{
@@ -217,6 +223,7 @@ bool ANeighborhoodGenerator::GenerateNeighborhood(int32 Seed)
 	int32 MinHazards = FallbackMinYardHazards;
 	int32 MaxHazards = FallbackMaxYardHazards;
 	int32 MaxHazardsPerHouse = FallbackMaxHazardsPerHouse;
+	HazardLevel = FMath::Clamp(FallbackHazardLevel, 1, 3);
 	TArray<FYardHazardWeight> HazardWeights;
 	for (const TPair<EYardHazardType, TSubclassOf<AYardHazard>>& HazardClass : HazardClasses)
 	{
@@ -227,8 +234,10 @@ bool ANeighborhoodGenerator::GenerateNeighborhood(int32 Seed)
 	const UWorld* World = GetWorld();
 	const AWeirdPackageGameMode* DeliveryGameMode = World ? World->GetAuthGameMode<AWeirdPackageGameMode>() : nullptr;
 	const UWeirdPackageGameInstance* PackageGameInstance = GetGameInstance<UWeirdPackageGameInstance>();
+	FDeliveryWorldBand ResolvedBand;
 	if (const FDeliveryWorldBand* Band = DeliveryGameMode && DeliveryGameMode->RoundDefinition
-		? DeliveryGameMode->RoundDefinition->FindWorldBand(PackageGameInstance ? PackageGameInstance->GetDeliveryRoundNumber() : 1)
+		&& DeliveryGameMode->RoundDefinition->ResolveWorldBand(PackageGameInstance ? PackageGameInstance->GetDeliveryRoundNumber() : 1, ResolvedBand)
+		? &ResolvedBand
 		: nullptr)
 	{
 		MinRoadCells = Band->MinimumRoadCells;
@@ -241,6 +250,7 @@ bool ANeighborhoodGenerator::GenerateNeighborhood(int32 Seed)
 		MaxHazards = Band->MaximumYardHazards;
 		MaxHazardsPerHouse = Band->MaximumHazardsPerHouse;
 		HazardWeights = Band->HazardWeights;
+		HazardLevel = FMath::Clamp(Band->HazardLevel, 1, 3);
 	}
 
 	FRandomStream RandomStream(Seed);
@@ -879,8 +889,12 @@ void ANeighborhoodGenerator::PlaceHazards(FRandomStream& RandomStream, int32 Haz
 	auto AreCompatible = [](EYardHazardType A, EYardHazardType B)
 	{
 		auto IsPair = [A, B](EYardHazardType X, EYardHazardType Y) { return (A == X && B == Y) || (A == Y && B == X); };
+		// The maze fills the front yard (no lawn for traps or the mower); both gates use the same fence gap.
 		return !IsPair(EYardHazardType::HedgeMaze, EYardHazardType::GardenOrnament)
-			&& !IsPair(EYardHazardType::HedgeMaze, EYardHazardType::GuardDog);
+			&& !IsPair(EYardHazardType::HedgeMaze, EYardHazardType::GuardDog)
+			&& !IsPair(EYardHazardType::HedgeMaze, EYardHazardType::HiddenTrap)
+			&& !IsPair(EYardHazardType::HedgeMaze, EYardHazardType::RobotMower)
+			&& !IsPair(EYardHazardType::FaultyGate, EYardHazardType::ElectricFence);
 	};
 	auto CanAdd = [&AreCompatible](const FNeighborhoodHouse& House, EYardHazardType Hazard)
 	{
@@ -909,22 +923,16 @@ void ANeighborhoodGenerator::PlaceHazards(FRandomStream& RandomStream, int32 Haz
 		return;
 	}
 
-	// Houses with orders come first, so hazards stand in the way of real deliveries.
-	TArray<int32> Addressed;
-	TArray<int32> Decoys;
+	// Delivery and decoy houses are treated alike: a hazard in the yard must not give the delivery away.
+	TArray<int32> HouseOrder;
 	for (int32 Index = 0; Index < Houses.Num(); ++Index)
 	{
-		(Houses[Index].DeliveryAddressId.IsNone() ? Decoys : Addressed).Add(Index);
+		HouseOrder.Add(Index);
 	}
-	for (TArray<int32>* Group : {&Addressed, &Decoys})
+	for (int32 Index = HouseOrder.Num() - 1; Index > 0; --Index)
 	{
-		for (int32 Index = Group->Num() - 1; Index > 0; --Index)
-		{
-			Group->Swap(Index, RandomStream.RandRange(0, Index));
-		}
+		HouseOrder.Swap(Index, RandomStream.RandRange(0, Index));
 	}
-	TArray<int32> HouseOrder = Addressed;
-	HouseOrder.Append(Decoys);
 
 	// One hazard per house per pass; later passes stack up to MaxPerHouse, never the same type twice or an incompatible pair.
 	int32 Placed = 0;
@@ -997,7 +1005,7 @@ void ANeighborhoodGenerator::SpawnYardHazards()
 				continue;
 			}
 			Hazard->ConfigureForYard(this, House.Hazards[HazardIndex], HouseIndex, YardFrame, FenceLine, HouseFrontOffset,
-				House.HouseNumber, House.DeliveryAddressId);
+				House.HouseNumber, House.DeliveryAddressId, HazardLevel);
 			Hazard->FinishSpawning(SpawnTransform);
 			SpawnedHazards.Add(Hazard);
 		}

@@ -25,6 +25,13 @@ class WEIRDPACKAGE_API AWeirdPackageGameMode : public AGameModeBase
 public:
 	AWeirdPackageGameMode();
 
+	/**
+	 * Test aid: 2 or more starts the session (and a run started over after failure) at this round, with its orders,
+	 * map size, hazards and gated villa modules. 0 or 1 = normal start at round 1. Keep 0 when not testing.
+	 */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Delivery|Debug", meta = (ClampMin = "0"))
+	int32 DebugStartRound = 0;
+
 	/** Optional round data. Existing manually placed packages continue to work when this is empty. */
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Delivery|Round")
 	TObjectPtr<UDeliveryRoundDefinition> RoundDefinition;

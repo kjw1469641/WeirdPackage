@@ -1,0 +1,254 @@
+// Copyright Epic Games, Inc. All Rights Reserved.
+
+#pragma once
+
+#include "CoreMinimal.h"
+#include "GameFramework/Actor.h"
+#include "WeirdPackage/Core/Data/DeliveryWorldBand.h"
+#include "VillaCorridorHazards.generated.h"
+
+class ADeliveryPackage;
+class APackageEnvironmentVolume;
+class AVillaLayoutGenerator;
+class AVillaModule;
+class AWeirdPackageCharacter;
+class UBoxComponent;
+class UMaterialInterface;
+class UPostProcessComponent;
+class USceneComponent;
+class UStaticMeshComponent;
+
+/** One hazard in a corridor. Stretches run along the module's X axis (entry at 0). */
+USTRUCT(BlueprintType)
+struct FVillaHazardEntry
+{
+	GENERATED_BODY()
+
+	UPROPERTY(BlueprintReadOnly, Category = "Villa Hazard")
+	EVillaHazardType Type = EVillaHazardType::Blackout;
+
+	/** Start of the stretch along the corridor (module-local X). Unused by Blackout. */
+	UPROPERTY(BlueprintReadOnly, Category = "Villa Hazard")
+	float StartX = 0.0f;
+
+	UPROPERTY(BlueprintReadOnly, Category = "Villa Hazard")
+	float Length = 0.0f;
+
+	/** CollapsedFloor: centre of the plank across the hole (module-local Y) and its width. */
+	UPROPERTY(BlueprintReadOnly, Category = "Villa Hazard")
+	float PlankY = 0.0f;
+
+	UPROPERTY(BlueprintReadOnly, Category = "Villa Hazard")
+	float PlankWidth = 30.0f;
+
+	/** FloorTrap: the cracked floor has given way. */
+	UPROPERTY(BlueprintReadOnly, Category = "Villa Hazard")
+	bool bCollapsed = false;
+
+	bool HasOpenHole() const
+	{
+		return Type == EVillaHazardType::CollapsedFloor || (Type == EVillaHazardType::FloorTrap && bCollapsed);
+	}
+};
+
+/**
+ * Every hazard stacked in one villa corridor: blackout, slippery floor, floor trap (cracked stretch that collapses
+ * into a jumpable hole) and collapsed floor (hole too wide to jump, one plank across). The server spawns one per
+ * corridor; each machine reshapes its own local copy of the module (lights, floor pieces) once that module exists.
+ * Falling through a hole drops the player (and their package) onto a random spot one floor down with heavy damage;
+ * from the ground floor the fall is fatal and the package is lost.
+ */
+UCLASS(Blueprintable)
+class WEIRDPACKAGE_API AVillaCorridorHazards : public AActor
+{
+	GENERATED_BODY()
+
+public:
+	AVillaCorridorHazards();
+	virtual void Tick(float DeltaSeconds) override;
+	virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;
+
+	/** Server, before FinishSpawning. */
+	void Configure(AVillaLayoutGenerator* InGenerator, int32 InPlacementIndex, int32 InFloorIndex, int32 InHazardLevel,
+		const TArray<FVillaHazardEntry>& InEntries);
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Villa Hazard")
+	TObjectPtr<USceneComponent> HazardRoot;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Replicated, Category = "Villa Hazard")
+	TObjectPtr<AVillaLayoutGenerator> Generator;
+
+	/** Index into the generator's GeneratedLayout. */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Replicated, Category = "Villa Hazard")
+	int32 PlacementIndex = INDEX_NONE;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Replicated, Category = "Villa Hazard")
+	int32 FloorIndex = 0;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Replicated, Category = "Villa Hazard")
+	int32 HazardLevel = 1;
+
+	UPROPERTY(VisibleInstanceOnly, BlueprintReadOnly, ReplicatedUsing = OnRep_Entries, Category = "Villa Hazard")
+	TArray<FVillaHazardEntry> Entries;
+
+	/** Players sliding out of control after slipping. */
+	UPROPERTY(VisibleInstanceOnly, BlueprintReadOnly, ReplicatedUsing = OnRep_Stunned, Category = "Villa Hazard")
+	TArray<TObjectPtr<AWeirdPackageCharacter>> StunnedCharacters;
+
+	// --- Tuning (per hazard level where it says so) ---
+
+	/** Slippery: horizontal speed that makes a player slip (walk 500, sprint 800). */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Villa Hazard|Slippery Floor|Level")
+	FYardHazardLevelValue SlipSpeedByLevel = FYardHazardLevelValue(680.0f, 600.0f, 480.0f);
+
+	/** Seconds of sliding out of control after a slip (barely any steering, almost no friction). */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Villa Hazard|Slippery Floor|Level")
+	FYardHazardLevelValue SlipStunByLevel = FYardHazardLevelValue(1.0f, 1.4f, 1.8f);
+
+	/** A slip throws the player on in the direction they were going at this multiple of their speed. */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Villa Hazard|Slippery Floor", meta = (ClampMin = "0.0"))
+	float SlipSlideBoost = 1.15f;
+
+	/** While sliding: ground friction and acceleration (how much the player can still steer). */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Villa Hazard|Slippery Floor", meta = (ClampMin = "0.0"))
+	float SlideGroundFriction = 0.15f;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Villa Hazard|Slippery Floor", meta = (ClampMin = "0.0"))
+	float SlideAcceleration = 120.0f;
+
+	/** Blackout: exposure bias inside the dead corridor so eye adaptation cannot brighten it back up. */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Villa Hazard|Blackout")
+	float BlackoutExposureBias = -4.0f;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Villa Hazard|Slippery Floor|Level")
+	FYardHazardLevelValue SlipDamageByLevel = FYardHazardLevelValue(5.0f, 8.0f, 10.0f);
+
+	/** Landing from a fall faster than this (cm/s, downward) on the wet stretch also slips. */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Villa Hazard|Slippery Floor", meta = (ClampMin = "0.0"))
+	float SlipLandingSpeed = 250.0f;
+
+	/** Floor trap: seconds someone must stand on the cracks before they give way. */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Villa Hazard|Floor Trap|Level")
+	FYardHazardLevelValue CollapseDelayByLevel = FYardHazardLevelValue(1.2f, 0.8f, 0.5f);
+
+	/** Floor trap: how plain the cracks are, 1 = obvious, 0 = invisible. */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Villa Hazard|Floor Trap|Level")
+	FYardHazardLevelValue CrackVisibilityByLevel = FYardHazardLevelValue(1.0f, 0.6f, 0.3f);
+
+	/** Damage for falling one floor through a hole. */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Villa Hazard|Fall|Level")
+	FYardHazardLevelValue FallDamageByLevel = FYardHazardLevelValue(40.0f, 50.0f, 60.0f);
+
+	/** A package that falls through lands with a random downward speed in this range (it may or may not break). */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Villa Hazard|Fall")
+	FVector2D PackageFallSpeedRange = FVector2D(200.0f, 900.0f);
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Villa Hazard|Look")
+	FLinearColor CrackColor = FLinearColor(0.02f, 0.02f, 0.02f);
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Villa Hazard|Look")
+	FLinearColor WetColor = FLinearColor(0.18f, 0.26f, 0.34f);
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Villa Hazard|Look")
+	FLinearColor PlankColor = FLinearColor(0.42f, 0.28f, 0.14f);
+
+	bool HasOpenHoleAt(float LocalX) const;
+
+protected:
+	virtual void BeginPlay() override;
+	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
+
+	UFUNCTION()
+	void OnRep_Entries();
+
+	UFUNCTION()
+	void OnRep_Stunned();
+
+	UFUNCTION(NetMulticast, Unreliable)
+	void MulticastCreak(int32 EntryIndex);
+
+	UFUNCTION(NetMulticast, Reliable)
+	void MulticastFloorCollapsed(int32 EntryIndex);
+
+	UFUNCTION(NetMulticast, Unreliable)
+	void MulticastSlip(FVector Location);
+
+	UFUNCTION(NetMulticast, Unreliable)
+	void MulticastFall(FVector FromLocation, FVector ToLocation);
+
+	UFUNCTION(BlueprintImplementableEvent, Category = "Villa Hazard", meta = (DisplayName = "On Floor Creak"))
+	void BP_OnFloorCreak(FVector Location);
+
+	UFUNCTION(BlueprintImplementableEvent, Category = "Villa Hazard", meta = (DisplayName = "On Floor Collapsed"))
+	void BP_OnFloorCollapsed(FVector Location);
+
+	UFUNCTION(BlueprintImplementableEvent, Category = "Villa Hazard", meta = (DisplayName = "On Slip"))
+	void BP_OnSlip(FVector Location);
+
+	UFUNCTION(BlueprintImplementableEvent, Category = "Villa Hazard", meta = (DisplayName = "On Fall"))
+	void BP_OnFall(FVector FromLocation, FVector ToLocation);
+
+private:
+	/** Every machine: (re)shape the local module once it exists or was rebuilt. */
+	void ApplyToModule();
+	void BuildFloor(AVillaModule* Module);
+	void ClearPieces();
+	UStaticMeshComponent* AddPiece(const FVector& Center, const FVector& Size, const FLinearColor* Color, UMaterialInterface* Material,
+		bool bCollide, const FRotator& Rotation = FRotator::ZeroRotator);
+	void ApplyStunMovement();
+
+	void UpdateFloorTraps(float DeltaSeconds);
+	void UpdateSlippery();
+	void UpdateFalls();
+	void UpdateStuns();
+	void Slip(AWeirdPackageCharacter* Character);
+	void FallThrough(AWeirdPackageCharacter* Character);
+	void FallThrough(ADeliveryPackage* Package);
+	/** Where something one floor down lands; false on the ground floor. */
+	bool FindLandingPoint(FVector& OutLocation) const;
+
+	bool IsInStretch(const FVillaHazardEntry& Entry, const FVector& LocalLocation) const;
+	FVector ToLocal(const FVector& WorldLocation) const { return GetActorTransform().InverseTransformPosition(WorldLocation); }
+
+	TWeakObjectPtr<AVillaModule> AppliedModule;
+	float ModuleLength = 600.0f;
+	float ModuleWidth = 600.0f;
+	float FloorThickness = 20.0f;
+
+	UPROPERTY(Transient)
+	TArray<TObjectPtr<UStaticMeshComponent>> Pieces;
+
+	/** Per FloorTrap entry: the cracked slab and its cracks (hidden once it collapses). */
+	UPROPERTY(Transient)
+	TArray<TObjectPtr<UStaticMeshComponent>> TrapSlabs;
+
+	UPROPERTY(Transient)
+	TObjectPtr<APackageEnvironmentVolume> DarkVolume;
+
+	/** Local: bounds and post process that keep the blackout dark (neighbouring lights cast no shadows). */
+	UPROPERTY(Transient)
+	TObjectPtr<UBoxComponent> DarkBounds;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UPostProcessComponent> DarkPostProcess;
+
+	// Server state.
+	TMap<int32, float> TrapStandTimes;
+	TSet<int32> CreakedTraps;
+	TMap<TWeakObjectPtr<AWeirdPackageCharacter>, float> StunEndTimes;
+	TSet<TWeakObjectPtr<AWeirdPackageCharacter>> AirborneOverWet;
+	TMap<TWeakObjectPtr<AWeirdPackageCharacter>, float> SlipImmuneUntil;
+
+	/** Movement settings of sliding players, restored when the slide ends (every machine). */
+	struct FSavedMovement
+	{
+		float GroundFriction = 8.0f;
+		float BrakingDecelerationWalking = 2048.0f;
+		float BrakingFrictionFactor = 2.0f;
+		float MaxAcceleration = 2048.0f;
+	};
+	TMap<TWeakObjectPtr<AWeirdPackageCharacter>, FSavedMovement> SlidingCharacters;
+
+	// Local look.
+	TMap<int32, float> ShakeTimeLeft;
+};

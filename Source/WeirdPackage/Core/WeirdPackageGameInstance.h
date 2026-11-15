@@ -26,6 +26,12 @@ public:
 	int32 GetDeliveryRoundNumber() const { return DeliveryRoundNumber; }
 	void AdvanceDeliveryRoundNumber();
 
+	/** A failed run starts over: round 1, starting team rating (the GameState default), new world seed. */
+	void ResetRun();
+
+	/** Test aid: the first map of a session (and a run started over) begins at this round. Once per run. */
+	bool ApplyDebugStartRound(int32 StartRound);
+
 	/**
 	 * One seed per delivery round, created on first use and kept across warehouse-to-delivery travel.
 	 * The neighbourhood and villa generators derive their streams from it. A new round gets a new seed.
@@ -73,6 +79,9 @@ private:
 
 	UPROPERTY(Transient)
 	int32 DeliveryRoundNumber = 1;
+
+	UPROPERTY(Transient)
+	bool bDebugStartRoundApplied = false;
 
 	/** Zero until the round's generators ask for it. */
 	UPROPERTY(Transient)

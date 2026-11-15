@@ -13,6 +13,7 @@
 #include "Net/UnrealNetwork.h"
 #include "UObject/ConstructorHelpers.h"
 #include "WeirdPackage/Core/WeirdPackageGameInstance.h"
+#include "WeirdPackage/Core/WeirdPackageGameState.h"
 #include "WeirdPackage/Gameplay/DeliveryPackage.h"
 #include "WeirdPackage/Player/WeirdPackageCharacter.h"
 
@@ -84,6 +85,14 @@ AMimicParcelBoxHazard::AMimicParcelBoxHazard()
 	SwallowZone->SetCollisionResponseToChannel(ECC_PhysicsBody, ECR_Overlap);
 }
 
+void AMimicParcelBoxHazard::ApplyHazardLevel(int32 Level)
+{
+	SwallowDelay = FMath::Max(0.0f, SwallowDelayByLevel.Get(Level));
+	RecoverWindow = FMath::Max(0.0f, RecoverWindowByLevel.Get(Level));
+	ReactDistance = FMath::Max(0.0f, ReactDistanceByLevel.Get(Level));
+	FakeChance = FMath::Clamp(FakeChanceByLevel.Get(Level), 0.0f, 1.0f);
+}
+
 void AMimicParcelBoxHazard::BeginPlay()
 {
 	// Sit beside the porch, facing the road, before anything else reads the location.
@@ -93,6 +102,12 @@ void AMimicParcelBoxHazard::BeginPlay()
 		SetActorLocationAndRotation(YardToWorld(YardLocation), YardFrame.GetRotation());
 	}
 	Super::BeginPlay();
+	// Generated boxes are real or mimics at random; the level's FakeChance was applied in Super::BeginPlay.
+	if (HasAuthority() && HasYard())
+	{
+		bIsMimic = FMath::FRand() < FakeChance;
+		ForceNetUpdate();
+	}
 
 	ApplyColors();
 	NumberText->SetText(HouseNumber > 0 ? UWeirdPackageGameInstance::MakeUnitPlateText(HouseNumber) : FText::GetEmpty());
@@ -132,7 +147,7 @@ void AMimicParcelBoxHazard::UpdatePlayerNearby()
 {
 	bool bNearby = false;
 	const FVector BoxLocation = GetActorLocation();
-	for (FConstPlayerControllerIterator It = GetWorld()->GetPlayerControllerIterator(); It; ++It)
+	for (FConstPlayerControllerIterator It = GetWorld()->GetPlayerControllerIterator(); bIsMimic && ReactDistance > 0.0f && It; ++It)
 	{
 		const APlayerController* PlayerController = It->Get();
 		const APawn* Pawn = PlayerController ? PlayerController->GetPawn() : nullptr;
@@ -175,6 +190,7 @@ void AMimicParcelBoxHazard::UpdateRestingPackages(float DeltaSeconds)
 		if (Package->Swallow(this))
 		{
 			SwallowedTimes.Add(Package, 0.0f);
+			SetManifestInParcelBox(Package, true);
 			MulticastChomp();
 			MulticastPackageSwallowed(Package);
 		}
@@ -193,8 +209,9 @@ void AMimicParcelBoxHazard::UpdateSwallowedPackages(float DeltaSeconds)
 			continue;
 		}
 		It->Value += DeltaSeconds;
-		if (It->Value >= RecoverWindow)
+		if (bIsMimic && It->Value >= RecoverWindow)
 		{
+			SetManifestInParcelBox(Package, false);
 			Package->MarkLost();
 			MulticastPackageDigested(Package);
 			It.RemoveCurrent();
@@ -223,6 +240,7 @@ void AMimicParcelBoxHazard::SpitOutPackages()
 		const FVector Location = BoxTransform.TransformPosition(FVector(MimicBoxSize.X * 0.5f + 45.0f, Side, MimicBoxSize.Z + 30.0f));
 		if (Package->ReleaseFromSwallow(Location, BoxTransform.TransformVector(SpitVelocity)))
 		{
+			SetManifestInParcelBox(Package, false);
 			++SpatCount;
 		}
 	}
@@ -252,7 +270,27 @@ void AMimicParcelBoxHazard::UpdateLid(float DeltaSeconds)
 		const float Cycle = FMath::Fmod(RattleTime, 1.6f);
 		Pitch = Cycle < 0.35f ? FMath::Abs(FMath::Sin(Cycle * 40.0f)) * RattlePitch : 0.0f;
 	}
-	LidHinge->SetRelativeRotation(FRotator(Pitch, 0.0f, 0.0f));
+	else if (WindRattleTimeLeft > 0.0f)
+	{
+		// Wind shakes real and mimic lids alike, so a single rattle proves nothing.
+		WindRattleTimeLeft = FMath::Max(0.0f, WindRattleTimeLeft - DeltaSeconds);
+		Pitch = FMath::Abs(FMath::Sin(WindRattleTimeLeft * 40.0f)) * RattlePitch * 0.8f;
+	}
+
+	const float WindInterval = WindRattleIntervalByLevel.Get(HazardLevel);
+	if (WindInterval > 0.0f)
+	{
+		NextWindRattle -= DeltaSeconds;
+		if (NextWindRattle <= 0.0f)
+		{
+			WindRattleTimeLeft = ChompTimeLeft > 0.0f || bPlayerNearby ? 0.0f : 0.35f;
+			NextWindRattle = FMath::FRandRange(WindInterval * 0.5f, WindInterval * 1.5f);
+		}
+	}
+
+	// A mimic's lid never quite shuts.
+	const float RestPitch = bIsMimic ? FMath::Max(0.0f, LidGapByLevel.Get(HazardLevel)) : 0.0f;
+	LidHinge->SetRelativeRotation(FRotator(FMath::Max(Pitch, RestPitch), 0.0f, 0.0f));
 }
 
 void AMimicParcelBoxHazard::OnRep_PlayerNearby()
@@ -269,8 +307,41 @@ bool AMimicParcelBoxHazard::CanInteract_Implementation(AWeirdPackageCharacter* I
 FText AMimicParcelBoxHazard::GetInteractionPrompt_Implementation(AWeirdPackageCharacter* InteractingCharacter) const
 {
 	return HasSwallowedPackages()
-		? NSLOCTEXT("MimicParcelBox", "PromptSpit", "택배함 두드려서 뱉게 하기")
+		? NSLOCTEXT("MimicParcelBox", "PromptTakeOut", "택배함에서 꺼내기")
 		: NSLOCTEXT("MimicParcelBox", "PromptKnock", "택배함 두드리기");
+}
+
+void AMimicParcelBoxHazard::SetManifestInParcelBox(ADeliveryPackage* Package, bool bInBox) const
+{
+	if (AWeirdPackageGameState* DeliveryGameState = GetWorld() ? GetWorld()->GetGameState<AWeirdPackageGameState>() : nullptr)
+	{
+		DeliveryGameState->SetPackageInParcelBoxForManifest(Package, bInBox);
+	}
+}
+
+void AMimicParcelBoxHazard::SettleStoredDeliveries()
+{
+	if (!HasAuthority() || bIsMimic || DeliveryAddressId.IsNone())
+	{
+		return;
+	}
+	AWeirdPackageGameState* DeliveryGameState = GetWorld() ? GetWorld()->GetGameState<AWeirdPackageGameState>() : nullptr;
+	for (const TPair<TWeakObjectPtr<ADeliveryPackage>, float>& Stored : SwallowedTimes)
+	{
+		ADeliveryPackage* Package = Stored.Key.Get();
+		if (!IsValid(Package) || Package->SwallowedBy != this || Package->DeliveryAddressId != DeliveryAddressId
+			|| !Package->MarkDelivered())
+		{
+			continue;
+		}
+		if (DeliveryGameState)
+		{
+			DeliveryGameState->AddRoundRatingDelta(Package->DeliveryRatingReward);
+			DeliveryGameState->RegisterDeliveredPackage(Package);
+			DeliveryGameState->SetPackageInParcelBoxForManifest(Package, false);
+			DeliveryGameState->SetPackageDeliveredForManifest(Package, true);
+		}
+	}
 }
 
 void AMimicParcelBoxHazard::Interact_Implementation(AWeirdPackageCharacter* InteractingCharacter)
@@ -318,4 +389,5 @@ void AMimicParcelBoxHazard::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>
 	Super::GetLifetimeReplicatedProps(OutLifetimeProps);
 	DOREPLIFETIME(AMimicParcelBoxHazard, bPlayerNearby);
 	DOREPLIFETIME(AMimicParcelBoxHazard, SwallowedPackageCount);
+	DOREPLIFETIME(AMimicParcelBoxHazard, bIsMimic);
 }

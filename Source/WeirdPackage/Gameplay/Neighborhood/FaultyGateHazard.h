@@ -49,6 +49,10 @@ public:
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Yard Hazard|Faulty Gate", meta = (ClampMin = "0.0", ClampMax = "1.0"))
 	float LockChance = 0.25f;
 
+	/** LockChance per hazard level. */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Yard Hazard|Faulty Gate|Level")
+	FYardHazardLevelValue LockChanceByLevel = FYardHazardLevelValue(0.15f, 0.25f, 0.4f);
+
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Yard Hazard|Faulty Gate", meta = (ClampMin = "0.0"))
 	float LockDuration = 4.0f;
 
@@ -62,6 +66,10 @@ public:
 
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Yard Hazard|Faulty Gate", meta = (ClampMin = "0.0", ClampMax = "1.0"))
 	float SlamChance = 0.15f;
+
+	/** SlamChance per hazard level. */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Yard Hazard|Faulty Gate|Level")
+	FYardHazardLevelValue SlamChanceByLevel = FYardHazardLevelValue(0.1f, 0.15f, 0.25f);
 
 	/** After any close the gate waits this long before it reacts to players again. */
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Yard Hazard|Faulty Gate", meta = (ClampMin = "0.0"))
@@ -98,6 +106,7 @@ public:
 
 protected:
 	virtual void BeginPlay() override;
+	virtual void ApplyHazardLevel(int32 Level) override;
 
 	UFUNCTION()
 	void OnRep_GateState();

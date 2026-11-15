@@ -3,7 +3,10 @@
 #include "VillaLayoutGenerator.h"
 
 #include "VillaModule.h"
+#include "VillaCorridorHazards.h"
+#include "WeirdPackage/Core/Data/DeliveryRoundDefinition.h"
 #include "Components/SceneComponent.h"
+#include "Engine/Engine.h"
 #include "Engine/World.h"
 #include "EngineUtils.h"
 #include "Net/UnrealNetwork.h"
@@ -110,18 +113,29 @@ bool AVillaLayoutGenerator::GenerateVillaLayout(int32 RequestedSeed)
 
 	FString FailureReason;
 	bool bGenerated = false;
-	for (const FGenerationPlan& Plan : Plans)
+	// Decoy doors must outnumber order doors; only if no plan manages that is a villa with fewer decoys accepted.
+	for (const bool bStrictDecoys : {true, false})
 	{
-		ActiveDefinition = Plan.Definition;
-		GenerationSeed = Plan.Seed;
-		if (TryGenerateWithActiveDefinition(FailureReason))
+		bRequireDecoyMajority = bStrictDecoys;
+		for (const FGenerationPlan& Plan : Plans)
 		{
-			bGenerated = true;
+			ActiveDefinition = Plan.Definition;
+			GenerationSeed = Plan.Seed;
+			if (TryGenerateWithActiveDefinition(FailureReason))
+			{
+				bGenerated = true;
+				break;
+			}
+			UE_LOG(LogTemp, Warning, TEXT("Villa generation plan failed (seed %d, %s%s): %s"),
+				Plan.Seed, Plan.Definition == BaseDefinition ? TEXT("base sizes") : TEXT("round sizes"),
+				bStrictDecoys ? TEXT("") : TEXT(", decoys relaxed"), *FailureReason);
+		}
+		if (bGenerated)
+		{
 			break;
 		}
-		UE_LOG(LogTemp, Warning, TEXT("Villa generation plan failed (seed %d, %s): %s"),
-			Plan.Seed, Plan.Definition == BaseDefinition ? TEXT("base sizes") : TEXT("round sizes"), *FailureReason);
 	}
+	bRequireDecoyMajority = true;
 
 	if (!bGenerated)
 	{
@@ -133,6 +147,7 @@ bool AVillaLayoutGenerator::GenerateVillaLayout(int32 RequestedSeed)
 
 	RebuildGeneratedActors();
 	SpawnDeliveryZones();
+	PlaceCorridorHazards();
 	ForceNetUpdate();
 	int32 BranchModuleCount = 0;
 	int32 AnomalyModuleCount = 0;
@@ -185,18 +200,25 @@ bool AVillaLayoutGenerator::GenerateVillaLayout(int32 RequestedSeed)
 
 UVillaGenerationDefinition* AVillaLayoutGenerator::MakeBaseDefinition()
 {
-	// In the neighbourhood map, house addresses get houses; the villa only builds doors for the rest.
+	// Doors only for this round's villa addresses (the definition lists every order slot). In the neighbourhood
+	// map, house addresses get houses instead; a villa-only map still takes them.
 	UWorld* World = GetWorld();
 	const UWeirdPackageGameInstance* PackageGameInstance = GetGameInstance<UWeirdPackageGameInstance>();
-	if (!World || !PackageGameInstance || PackageGameInstance->GetRoundHouseNumbers().IsEmpty()
-		|| !TActorIterator<ANeighborhoodGenerator>(World))
+	if (!World || !PackageGameInstance || !PackageGameInstance->HasRoundDisplayAddresses())
 	{
 		return GenerationDefinition;
 	}
+	const bool bHasNeighbourhood = static_cast<bool>(TActorIterator<ANeighborhoodGenerator>(World));
 	UVillaGenerationDefinition* BaseDefinition = DuplicateObject<UVillaGenerationDefinition>(GenerationDefinition, this);
-	BaseDefinition->DeliveryAddresses.RemoveAll([PackageGameInstance](const FGeneratedVillaAddress& Address)
+	BaseDefinition->RemoveGatedModules(bDebugUnlockRoundGatedModules ? MAX_int32 : PackageGameInstance->GetDeliveryRoundNumber());
+	BaseDefinition->DeliveryAddresses.RemoveAll([PackageGameInstance, bHasNeighbourhood](const FGeneratedVillaAddress& Address)
 	{
-		return PackageGameInstance->IsRoundHouseAddress(Address.AddressId);
+		if (PackageGameInstance->IsRoundHouseAddress(Address.AddressId))
+		{
+			return bHasNeighbourhood;
+		}
+		int32 UnitNumber = 0;
+		return !PackageGameInstance->FindRoundDisplayUnitNumber(Address.AddressId, UnitNumber);
 	});
 	return BaseDefinition;
 }
@@ -206,8 +228,10 @@ UVillaGenerationDefinition* AVillaLayoutGenerator::MakeRoundDefinition(UVillaGen
 	const UWorld* World = GetWorld();
 	const AWeirdPackageGameMode* DeliveryGameMode = World ? World->GetAuthGameMode<AWeirdPackageGameMode>() : nullptr;
 	const UWeirdPackageGameInstance* PackageGameInstance = GetGameInstance<UWeirdPackageGameInstance>();
+	FDeliveryWorldBand ResolvedBand;
 	const FDeliveryWorldBand* Band = DeliveryGameMode && DeliveryGameMode->RoundDefinition
-		? DeliveryGameMode->RoundDefinition->FindWorldBand(PackageGameInstance ? PackageGameInstance->GetDeliveryRoundNumber() : 1)
+		&& DeliveryGameMode->RoundDefinition->ResolveWorldBand(PackageGameInstance ? PackageGameInstance->GetDeliveryRoundNumber() : 1, ResolvedBand)
+		? &ResolvedBand
 		: nullptr;
 	if (!Band)
 	{
@@ -215,6 +239,8 @@ UVillaGenerationDefinition* AVillaLayoutGenerator::MakeRoundDefinition(UVillaGen
 	}
 
 	UVillaGenerationDefinition* RoundDefinition = DuplicateObject<UVillaGenerationDefinition>(BaseDefinition, this);
+	RoundDefinition->RemoveGatedModules(bDebugUnlockRoundGatedModules ? MAX_int32
+		: PackageGameInstance ? PackageGameInstance->GetDeliveryRoundNumber() : 1);
 	RoundDefinition->MinModuleCount = FMath::Max(2, Band->MinimumVillaModules);
 	RoundDefinition->MaxModuleCount = FMath::Max(RoundDefinition->MinModuleCount, Band->MaximumVillaModules);
 	RoundDefinition->MinFloors = FMath::Max(1, Band->MinimumVillaFloors);
@@ -740,8 +766,12 @@ bool AVillaLayoutGenerator::AssignDeliveryAddresses(FRandomStream& RandomStream,
 		int32 PlacementIndex = INDEX_NONE;
 		int32 DoorSlotIndex = INDEX_NONE;
 		int32 Floor = 1;
+		/** The floor above too, for a half-floor door; otherwise equal to Floor. */
+		int32 AltFloor = 1;
 		/** Door position in generator space. */
 		FVector Location = FVector::ZeroVector;
+
+		bool IsOnFloor(int32 Wanted) const { return Floor == Wanted || AltFloor == Wanted; }
 	};
 
 	// Unit doors only exist on wall slots of straight corridors and halls (AVillaModule::DoorSlots).
@@ -756,6 +786,7 @@ bool AVillaLayoutGenerator::AssignDeliveryAddresses(FRandomStream& RandomStream,
 		for (int32 SlotIndex = 0; ModuleCDO && SlotIndex < ModuleCDO->DoorSlots.Num(); ++SlotIndex)
 		{
 			FreeDoors.Add({PlacementIndex, SlotIndex, Placement.FloorIndex + 1,
+				Placement.FloorIndex + (ModuleCDO->DoorSlots[SlotIndex].bHalfFloor ? 2 : 1),
 				Placement.RelativeTransform.TransformPosition(ModuleCDO->DoorSlots[SlotIndex].RelativeLocation)});
 		}
 	}
@@ -793,10 +824,10 @@ bool AVillaLayoutGenerator::AssignDeliveryAddresses(FRandomStream& RandomStream,
 	};
 	auto TakeDoor = [&FreeDoors, &TakenDoorLocations, &IsSpaced](int32 PreferredFloor, bool bSpacedOnly, FDoorCandidate& OutDoor) -> bool
 	{
-		int32 Chosen = FreeDoors.IndexOfByPredicate([&](const FDoorCandidate& Door) { return Door.Floor == PreferredFloor && IsSpaced(Door); });
+		int32 Chosen = FreeDoors.IndexOfByPredicate([&](const FDoorCandidate& Door) { return Door.IsOnFloor(PreferredFloor) && IsSpaced(Door); });
 		if (Chosen == INDEX_NONE && !bSpacedOnly)
 		{
-			Chosen = FreeDoors.IndexOfByPredicate([PreferredFloor](const FDoorCandidate& Door) { return Door.Floor == PreferredFloor; });
+			Chosen = FreeDoors.IndexOfByPredicate([PreferredFloor](const FDoorCandidate& Door) { return Door.IsOnFloor(PreferredFloor); });
 		}
 		if (Chosen == INDEX_NONE)
 		{
@@ -830,6 +861,13 @@ bool AVillaLayoutGenerator::AssignDeliveryAddresses(FRandomStream& RandomStream,
 		}
 	};
 
+	// Room numbers for plates. A villa played on its own has no warehouse labels, so its order doors take plate
+	// numbers from the same range as decoys; widen it so both always find free numbers.
+	const int32 MinRoomNumber = PackageGameInstance ? PackageGameInstance->GetRoundAddressMinRoomNumber() : 1;
+	const int32 MaxRoomNumber = PackageGameInstance && PackageGameInstance->HasRoundDisplayAddresses()
+		? PackageGameInstance->GetRoundAddressMaxRoomNumber()
+		: FMath::Max(PackageGameInstance ? PackageGameInstance->GetRoundAddressMaxRoomNumber() : 8, MinRoomNumber + 19);
+
 	// Order addresses go to a door on the floor their warehouse label names ("304호" -> floor 3).
 	for (int32 AddressIndex = 0; AddressIndex < ActiveDefinition->DeliveryAddresses.Num(); ++AddressIndex)
 	{
@@ -847,7 +885,23 @@ bool AVillaLayoutGenerator::AssignDeliveryAddresses(FRandomStream& RandomStream,
 			&& PackageGameInstance->FindRoundDisplayUnitNumber(Address.AddressId, UnitNumber);
 		FDoorCandidate Door;
 		TakeDoor(bHasRoundLabel ? UnitNumber / 100 : INDEX_NONE, false, Door);
-		if (bHasRoundLabel && Door.Floor != UnitNumber / 100)
+		if (!bHasRoundLabel)
+		{
+			// No warehouse label (villa played on its own): the plate still shows a number of the door's floor.
+			TArray<int32> FreeUnitNumbers;
+			for (int32 RoomNumber = MinRoomNumber; RoomNumber <= MaxRoomNumber; ++RoomNumber)
+			{
+				if (!UsedUnitNumbers.Contains(Door.Floor * 100 + RoomNumber))
+				{
+					FreeUnitNumbers.Add(Door.Floor * 100 + RoomNumber);
+				}
+			}
+			const int32 PlateNumber = FreeUnitNumbers.IsEmpty() ? 0 : FreeUnitNumbers[RandomStream.RandRange(0, FreeUnitNumbers.Num() - 1)];
+			UsedUnitNumbers.Add(PlateNumber);
+			AddDoor(Door, Address.AddressId, Label, PlateNumber);
+			continue;
+		}
+		if (bHasRoundLabel && !Door.IsOnFloor(UnitNumber / 100))
 		{
 			UE_LOG(LogTemp, Warning, TEXT("Villa: no free door on floor %d for %s; placed on floor %d."),
 				UnitNumber / 100, *Label.ToString(), Door.Floor);
@@ -860,9 +914,10 @@ bool AVillaLayoutGenerator::AssignDeliveryAddresses(FRandomStream& RandomStream,
 	}
 
 	// A few decoy doors carry real-looking numbers for the floor they are on.
-	const int32 MinRoomNumber = PackageGameInstance ? PackageGameInstance->GetRoundAddressMinRoomNumber() : 1;
-	const int32 MaxRoomNumber = PackageGameInstance ? PackageGameInstance->GetRoundAddressMaxRoomNumber() : 8;
-	const int32 DecoyCount = FMath::Min(FMath::Max(0, ActiveDefinition->MaxDecoyDoors), FreeDoors.Num());
+	// Decoys outnumber order doors, so finding the villa's order doors still means checking numbers.
+	const int32 RequiredDecoys = ActiveDefinition->DeliveryAddresses.Num() + FMath::Max(0, ActiveDefinition->MinDecoyDoorsOverAddresses);
+	const int32 DecoyCount = FMath::Min(FMath::Max(FMath::Max(0, ActiveDefinition->MaxDecoyDoors), RequiredDecoys), FreeDoors.Num());
+	int32 PlacedDecoys = 0;
 	for (int32 DecoyIndex = 0; DecoyIndex < DecoyCount; ++DecoyIndex)
 	{
 		FDoorCandidate Door;
@@ -870,10 +925,12 @@ bool AVillaLayoutGenerator::AssignDeliveryAddresses(FRandomStream& RandomStream,
 		{
 			break;
 		}
+		// A half-floor decoy takes the number of the floor below or above at random.
+		const int32 DecoyFloor = Door.AltFloor != Door.Floor && RandomStream.FRand() < 0.5f ? Door.AltFloor : Door.Floor;
 		TArray<int32> FreeUnitNumbers;
 		for (int32 RoomNumber = MinRoomNumber; RoomNumber <= MaxRoomNumber; ++RoomNumber)
 		{
-			const int32 UnitNumber = Door.Floor * 100 + RoomNumber;
+			const int32 UnitNumber = DecoyFloor * 100 + RoomNumber;
 			if (!UsedUnitNumbers.Contains(UnitNumber))
 			{
 				FreeUnitNumbers.Add(UnitNumber);
@@ -887,6 +944,13 @@ bool AVillaLayoutGenerator::AssignDeliveryAddresses(FRandomStream& RandomStream,
 		UsedUnitNumbers.Add(UnitNumber);
 		const int32 VillaNumber = PackageGameInstance ? PackageGameInstance->GetRoundVillaNumber() : INDEX_NONE;
 		AddDoor(Door, NAME_None, UWeirdPackageGameInstance::MakeVillaUnitAddress(VillaNumber, UnitNumber), UnitNumber);
+		++PlacedDecoys;
+	}
+	if (bRequireDecoyMajority && PlacedDecoys < RequiredDecoys)
+	{
+		OutFailureReason = FString::Printf(TEXT("Only %d spaced decoy doors fit, but %d order doors need at least %d."),
+			PlacedDecoys, ActiveDefinition->DeliveryAddresses.Num(), RequiredDecoys);
+		return false;
 	}
 	return true;
 }
@@ -1023,8 +1087,300 @@ void AVillaLayoutGenerator::ClearGeneratedActors()
 				SpawnedZone->Destroy();
 			}
 		}
+		for (AVillaCorridorHazards* Hazards : SpawnedCorridorHazards)
+		{
+			if (IsValid(Hazards))
+			{
+				Hazards->Destroy();
+			}
+		}
 	}
 	SpawnedDropoffZones.Reset();
+	SpawnedCorridorHazards.Reset();
+}
+
+AVillaModule* AVillaLayoutGenerator::FindSpawnedModule(int32 PlacementIndex) const
+{
+	if (!GeneratedLayout.IsValidIndex(PlacementIndex))
+	{
+		return nullptr;
+	}
+	const FName ModuleId = GeneratedLayout[PlacementIndex].ModuleId;
+	for (AVillaModule* Module : SpawnedModules)
+	{
+		if (IsValid(Module) && Module->GeneratedModuleId == ModuleId)
+		{
+			return Module;
+		}
+	}
+	return nullptr;
+}
+
+void AVillaLayoutGenerator::PlaceCorridorHazards()
+{
+	if (!HasAuthority())
+	{
+		return;
+	}
+	for (AVillaCorridorHazards* Hazards : SpawnedCorridorHazards)
+	{
+		if (IsValid(Hazards))
+		{
+			Hazards->Destroy();
+		}
+	}
+	SpawnedCorridorHazards.Reset();
+
+	// The round's world band decides how many, how many per corridor, which kinds and how strong.
+	int32 MinHazards = FallbackMinVillaHazards;
+	int32 MaxHazards = FallbackMaxVillaHazards;
+	int32 MaxPerCorridor = FallbackMaxVillaHazardsPerCorridor;
+	int32 Level = FallbackVillaHazardLevel;
+	TArray<FVillaHazardWeight> Weights;
+	for (const EVillaHazardType Type : {EVillaHazardType::Blackout, EVillaHazardType::SlipperyFloor, EVillaHazardType::FloorTrap, EVillaHazardType::CollapsedFloor})
+	{
+		Weights.Add({Type, 1.0f});
+	}
+	const AWeirdPackageGameMode* DeliveryGameMode = GetWorld() ? GetWorld()->GetAuthGameMode<AWeirdPackageGameMode>() : nullptr;
+	const UWeirdPackageGameInstance* PackageGameInstance = GetGameInstance<UWeirdPackageGameInstance>();
+	FDeliveryWorldBand Band;
+	if (DeliveryGameMode && DeliveryGameMode->RoundDefinition
+		&& DeliveryGameMode->RoundDefinition->ResolveWorldBand(PackageGameInstance ? PackageGameInstance->GetDeliveryRoundNumber() : 1, Band))
+	{
+		MinHazards = Band.MinimumVillaHazards;
+		MaxHazards = Band.MaximumVillaHazards;
+		MaxPerCorridor = Band.MaximumVillaHazardsPerCorridor;
+		Level = Band.HazardLevel;
+		Weights = Band.VillaHazardWeights;
+	}
+	Level = FMath::Clamp(Level, 1, 3);
+	MaxPerCorridor = FMath::Max(1, MaxPerCorridor);
+
+	FRandomStream Stream(GenerationSeed + 7717);
+	// Forced test hazards go first so the random ones cannot take their corridors.
+	TArray<EVillaHazardType> Wanted = DebugForcedVillaHazards;
+	const int32 ForcedCount = Wanted.Num();
+	const int32 Count = Stream.RandRange(FMath::Max(0, MinHazards), FMath::Max(MinHazards, MaxHazards));
+	float TotalWeight = 0.0f;
+	for (const FVillaHazardWeight& Weight : Weights)
+	{
+		TotalWeight += FMath::Max(0.0f, Weight.Weight);
+	}
+	for (int32 Index = 0; Index < Count && TotalWeight > 0.0f; ++Index)
+	{
+		float Roll = Stream.FRandRange(0.0f, TotalWeight);
+		for (const FVillaHazardWeight& Weight : Weights)
+		{
+			Roll -= FMath::Max(0.0f, Weight.Weight);
+			if (Roll <= 0.0f)
+			{
+				Wanted.Add(Weight.Hazard);
+				break;
+			}
+		}
+	}
+	if (Wanted.IsEmpty())
+	{
+		return;
+	}
+
+	// Straight, flat corridors past the entrance. Holes keep clear of the ends and of numbered doors' zones.
+	struct FCorridor
+	{
+		int32 Index = INDEX_NONE;
+		float Length = 0.0f;
+		float Width = 0.0f;
+		TArray<FVector2D> DoorBlocks;
+		TArray<FVector2D> Taken;
+		TArray<FVillaHazardEntry> Entries;
+	};
+	constexpr float EndMargin = 120.0f;
+	constexpr float DoorZoneMargin = 110.0f;
+	TArray<FCorridor> Corridors;
+	for (int32 Index = 0; Index < GeneratedLayout.Num(); ++Index)
+	{
+		const FVillaModulePlacement& Placement = GeneratedLayout[Index];
+		const AVillaModule* ModuleCDO = Placement.ModuleClass ? Placement.ModuleClass->GetDefaultObject<AVillaModule>() : nullptr;
+		if (!ModuleCDO || ModuleCDO->ModuleKind != EVillaModuleKind::Corridor || !FMath::IsNearlyZero(ModuleCDO->VerticalRise)
+			|| ModuleCDO->bIsAnomalyModule || Placement.bAnomaly || Placement.Depth < 1)
+		{
+			continue;
+		}
+		FCorridor& Corridor = Corridors.AddDefaulted_GetRef();
+		Corridor.Index = Index;
+		Corridor.Length = ModuleCDO->ModuleLength;
+		Corridor.Width = ModuleCDO->ModuleWidth;
+		for (const FVillaDoorAssignment& Door : Placement.Doors)
+		{
+			if (ModuleCDO->DoorSlots.IsValidIndex(Door.DoorSlotIndex))
+			{
+				const float DoorX = ModuleCDO->DoorSlots[Door.DoorSlotIndex].RelativeLocation.X;
+				const float Half = ModuleCDO->DoorWidth * 0.5f + DoorZoneMargin;
+				Corridor.DoorBlocks.Add(FVector2D(DoorX - Half, DoorX + Half));
+			}
+		}
+	}
+	if (Corridors.IsEmpty())
+	{
+		return;
+	}
+
+	auto Overlaps = [](const TArray<FVector2D>& Spans, float Start, float End)
+	{
+		return Spans.ContainsByPredicate([Start, End](const FVector2D& Span) { return Start < Span.Y && End > Span.X; });
+	};
+	// A random start for a stretch of Length that avoids Taken (and door zones when it is a hole).
+	auto FindStretch = [&Stream, &Overlaps](const FCorridor& Corridor, float Length, bool bHole, float& OutStart)
+	{
+		const float First = EndMargin;
+		const float Last = Corridor.Length - EndMargin - Length;
+		if (Last < First)
+		{
+			return false;
+		}
+		for (int32 Attempt = 0; Attempt < 24; ++Attempt)
+		{
+			const float Start = Stream.FRandRange(First, Last);
+			if (!Overlaps(Corridor.Taken, Start, Start + Length) && !(bHole && Overlaps(Corridor.DoorBlocks, Start, Start + Length)))
+			{
+				OutStart = Start;
+				return true;
+			}
+		}
+		return false;
+	};
+
+	int32 Placed = 0;
+	auto TryPlace = [&](const EVillaHazardType Type) -> bool
+	{
+		TArray<int32> Order;
+		for (int32 Index = 0; Index < Corridors.Num(); ++Index)
+		{
+			Order.Add(Index);
+		}
+		for (int32 Index = Order.Num() - 1; Index > 0; --Index)
+		{
+			Order.Swap(Index, Stream.RandRange(0, Index));
+		}
+		// When stacking is allowed, half the picks join a corridor that already has hazards (long corridors first),
+		// so three or four really do end up together instead of spreading one per corridor.
+		if (MaxPerCorridor > 1 && Stream.FRand() < 0.5f)
+		{
+			Order.StableSort([&Corridors](int32 A, int32 B)
+			{
+				const bool bA = !Corridors[A].Entries.IsEmpty();
+				const bool bB = !Corridors[B].Entries.IsEmpty();
+				return bA != bB ? bA : Corridors[A].Length > Corridors[B].Length;
+			});
+		}
+		for (const int32 CorridorIndex : Order)
+		{
+			FCorridor& Corridor = Corridors[CorridorIndex];
+			if (Corridor.Entries.Num() >= MaxPerCorridor
+				|| Corridor.Entries.ContainsByPredicate([Type](const FVillaHazardEntry& Entry) { return Entry.Type == Type; }))
+			{
+				continue;
+			}
+			FVillaHazardEntry Entry;
+			Entry.Type = Type;
+			bool bFits = true;
+			switch (Type)
+			{
+			case EVillaHazardType::SlipperyFloor:
+				Entry.Length = FMath::Min(200.0f + 100.0f * Level, Corridor.Length - EndMargin * 2.0f);
+				bFits = Entry.Length > 100.0f && FindStretch(Corridor, Entry.Length, false, Entry.StartX);
+				break;
+			case EVillaHazardType::FloorTrap:
+				// Jumpable once it has given way, but only with a running jump.
+				Entry.Length = FloorTrapLengthByLevel.Get(Level);
+				bFits = FindStretch(Corridor, Entry.Length, true, Entry.StartX);
+				break;
+			case EVillaHazardType::CollapsedFloor:
+				// Wider than any jump; the plank is the only way over.
+				Entry.Length = CollapsedFloorLengthByLevel.Get(Level);
+				Entry.PlankWidth = 40.0f - 6.0f * Level;
+				Entry.PlankY = Stream.FRandRange(-1.0f, 1.0f) * FMath::Max(0.0f, Corridor.Width * 0.5f - 80.0f);
+				bFits = FindStretch(Corridor, Entry.Length, true, Entry.StartX);
+				break;
+			default:
+				break;
+			}
+			if (!bFits)
+			{
+				continue;
+			}
+			if (Entry.Type != EVillaHazardType::Blackout)
+			{
+				Corridor.Taken.Add(FVector2D(Entry.StartX - 40.0f, Entry.StartX + Entry.Length + 40.0f));
+			}
+			Corridor.Entries.Add(Entry);
+			++Placed;
+			return true;
+		}
+		return false;
+	};
+	for (int32 WantedIndex = 0; WantedIndex < Wanted.Num(); ++WantedIndex)
+	{
+		const EVillaHazardType Type = Wanted[WantedIndex];
+		if (TryPlace(Type))
+		{
+			continue;
+		}
+		if (WantedIndex < ForcedCount)
+		{
+			const FString Name = StaticEnum<EVillaHazardType>()->GetNameStringByValue(static_cast<int64>(Type));
+			UE_LOG(LogTemp, Warning, TEXT("Villa hazards: forced %s fits in no corridor of this layout."), *Name);
+			if (GEngine)
+			{
+				GEngine->AddOnScreenDebugMessage(-1, 12.0f, FColor::Orange,
+					FString::Printf(TEXT("Villa: forced %s fits nowhere (needs a longer corridor; try another seed or bDebugUnlockRoundGatedModules)"), *Name));
+			}
+			continue;
+		}
+		// No corridor fits this kind (a collapsed floor needs a long corridor without doors): take another the band allows.
+		TArray<EVillaHazardType> Others;
+		for (const FVillaHazardWeight& Weight : Weights)
+		{
+			if (Weight.Weight > 0.0f && Weight.Hazard != Type)
+			{
+				Others.AddUnique(Weight.Hazard);
+			}
+		}
+		for (int32 Index = Others.Num() - 1; Index > 0; --Index)
+		{
+			Others.Swap(Index, Stream.RandRange(0, Index));
+		}
+		for (const EVillaHazardType Other : Others)
+		{
+			if (TryPlace(Other))
+			{
+				break;
+			}
+		}
+	}
+
+	const FTransform GeneratorTransform = GetActorTransform();
+	const TSubclassOf<AVillaCorridorHazards> HazardClass = CorridorHazardClass ? CorridorHazardClass : TSubclassOf<AVillaCorridorHazards>(AVillaCorridorHazards::StaticClass());
+	for (const FCorridor& Corridor : Corridors)
+	{
+		if (Corridor.Entries.IsEmpty())
+		{
+			continue;
+		}
+		const FVillaModulePlacement& Placement = GeneratedLayout[Corridor.Index];
+		const FTransform WorldTransform = Placement.RelativeTransform * GeneratorTransform;
+		AVillaCorridorHazards* Hazards = GetWorld()->SpawnActorDeferred<AVillaCorridorHazards>(HazardClass, WorldTransform, this, nullptr,
+			ESpawnActorCollisionHandlingMethod::AlwaysSpawn);
+		if (!Hazards)
+		{
+			continue;
+		}
+		Hazards->Configure(this, Corridor.Index, Placement.FloorIndex, Level, Corridor.Entries);
+		Hazards->FinishSpawning(WorldTransform);
+		SpawnedCorridorHazards.Add(Hazards);
+	}
+	UE_LOG(LogTemp, Display, TEXT("Villa hazards: %d of %d placed in %d corridors (level %d, up to %d per corridor)."),
+		Placed, Wanted.Num(), SpawnedCorridorHazards.Num(), Level, MaxPerCorridor);
 }
 
 void AVillaLayoutGenerator::OnRep_GeneratedLayout()

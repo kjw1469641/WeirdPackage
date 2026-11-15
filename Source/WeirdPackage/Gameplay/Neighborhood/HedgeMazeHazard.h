@@ -39,6 +39,10 @@ public:
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Yard Hazard|Hedge Maze", meta = (ClampMin = "1", ClampMax = "31"))
 	int32 Columns = 11;
 
+	/** Columns per hazard level: fewer columns are wider and easier. Keep them odd (entrance and exit sit in the middle). */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Yard Hazard|Hedge Maze|Level")
+	FYardHazardLevelValue ColumnsByLevel = FYardHazardLevelValue(7.0f, 9.0f, 11.0f);
+
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Yard Hazard|Hedge Maze", meta = (ClampMin = "50.0"))
 	float HedgeHeight = 220.0f;
 
@@ -65,6 +69,7 @@ public:
 
 protected:
 	virtual void BeginPlay() override;
+	virtual void ApplyHazardLevel(int32 Level) override;
 
 	UFUNCTION()
 	void OnRep_MazeSeed();

@@ -327,12 +327,14 @@ void UDeliveryHUDViewModel::RefreshRoundResultText()
 	RatingFormat.SetMinimumFractionalDigits(1);
 	RatingFormat.SetMaximumFractionalDigits(1);
 	const FText ResultTitle = GameStateSource->bDeliveryFailed
-		? LOCTEXT("DetailedFailureResult", "배달 실패")
+		? LOCTEXT("DetailedFailureResult", "배달 실패 · 게임 오버 (평점 {0} 이하)")
 		: LOCTEXT("DetailedSuccessResult", "배달 성공");
 
 	const FText ResultBody = FText::Format(
 		LOCTEXT("DetailedRoundResultFormat", "{0}\n배송 완료 {1}/{2}  |  파손 {3}  |  파괴 {4}\n분실 {5}  |  미배송 {6}\n팀 평점 {7}"),
-		ResultTitle,
+		GameStateSource->bDeliveryFailed
+			? FText::Format(ResultTitle, FText::AsNumber(GameStateSource->MinTeamRating, &RatingFormat))
+			: ResultTitle,
 		FText::AsNumber(DeliveredCount),
 		FText::AsNumber(ActivePackageCount),
 		FText::AsNumber(DamagedCount),
@@ -345,7 +347,9 @@ void UDeliveryHUDViewModel::RefreshRoundResultText()
 	RefreshWarehouseReturnVoteText();
 	UE_MVVM_SET_PROPERTY_VALUE(RoundResultText, WarehouseReturnVoteText.IsEmpty()
 		? ResultBody
-		: FText::Format(LOCTEXT("RoundResultWithReturnVoteFormat", "{0}\n\n[Enter] 창고 복귀 찬성\n{1}"), ResultBody, WarehouseReturnVoteText));
+		: FText::Format(GameStateSource->bDeliveryFailed
+			? LOCTEXT("RoundResultWithRestartVoteFormat", "{0}\n\n[Enter] 1라운드부터 다시 시작 찬성\n{1}")
+			: LOCTEXT("RoundResultWithReturnVoteFormat", "{0}\n\n[Enter] 창고 복귀 찬성\n{1}"), ResultBody, WarehouseReturnVoteText));
 }
 
 void UDeliveryHUDViewModel::RefreshHealthDisplayText()

@@ -4,9 +4,11 @@
 
 #include "CoreMinimal.h"
 #include "GameFramework/Actor.h"
+#include "WeirdPackage/Core/Data/DeliveryWorldBand.h"
 #include "VillaLayoutGenerator.generated.h"
 
 class ADeliveryDropoffZone;
+class AVillaCorridorHazards;
 class AVillaModule;
 class USceneComponent;
 class UVillaGenerationDefinition;
@@ -136,6 +138,43 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "Villa|Generation")
 	void ClearGeneratedActors();
 
+	/** This machine's module actor for a GeneratedLayout entry, or null while it is not built. */
+	AVillaModule* FindSpawnedModule(int32 PlacementIndex) const;
+
+	/** Spawned per corridor that has hazards (blackout, slippery floor, floor trap, collapsed floor). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Villa|Hazards")
+	TSubclassOf<AVillaCorridorHazards> CorridorHazardClass;
+
+	/** Villa hazards when no round world band applies (editor previews, maps played directly). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Villa|Hazards", meta = (ClampMin = "0"))
+	int32 FallbackMinVillaHazards = 0;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Villa|Hazards", meta = (ClampMin = "0"))
+	int32 FallbackMaxVillaHazards = 0;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Villa|Hazards", meta = (ClampMin = "1", ClampMax = "4"))
+	int32 FallbackMaxVillaHazardsPerCorridor = 1;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Villa|Hazards", meta = (ClampMin = "1", ClampMax = "3"))
+	int32 FallbackVillaHazardLevel = 2;
+
+	/** Test aid: exactly these hazards (on top of the round's), placed first where they fit. Ones that fit nowhere
+	 *  are named on screen (a collapsed floor needs a long corridor, which normally joins from round 5). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Villa|Hazards")
+	TArray<EVillaHazardType> DebugForcedVillaHazards;
+
+	/** Test aid: modules kept for later rounds (long corridor, half floor) may appear from round 1. Keep off. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Villa|Hazards")
+	bool bDebugUnlockRoundGatedModules = false;
+
+	/** Floor trap hole length (cm): jumpable with a running jump, not with a walking one. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Villa|Hazards")
+	FYardHazardLevelValue FloorTrapLengthByLevel = FYardHazardLevelValue(520.0f, 560.0f, 600.0f);
+
+	/** Collapsed floor hole length (cm): beyond any jump, so the plank is the only way over. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Villa|Hazards")
+	FYardHazardLevelValue CollapsedFloorLengthByLevel = FYardHazardLevelValue(900.0f, 940.0f, 980.0f);
+
 	UFUNCTION(BlueprintImplementableEvent, Category = "Villa|Generation", meta = (DisplayName = "On Villa Layout Generated"))
 	void BP_OnVillaLayoutGenerated(int32 Seed, int32 ModuleCount);
 
@@ -156,15 +195,23 @@ private:
 	bool ValidateLayout(FString& OutFailureReason) const;
 	bool AssignDeliveryAddresses(FRandomStream& RandomStream, FString& OutFailureReason);
 	void SpawnDeliveryZones();
+	/** Server: picks straight corridors for the round's villa hazards and spawns their actors. */
+	void PlaceCorridorHazards();
 	void ReportGenerationFailure(const FString& Reason);
 
 	/** Definition used by the generation in progress (round-scaled copy or GenerationDefinition). */
 	UPROPERTY(Transient)
 	TObjectPtr<UVillaGenerationDefinition> ActiveDefinition;
 
+	/** False only on the last-resort pass, which accepts a villa with fewer decoy doors than order doors. */
+	bool bRequireDecoyMajority = true;
+
 	UPROPERTY(Transient)
 	TArray<TObjectPtr<AVillaModule>> SpawnedModules;
 
 	UPROPERTY(Transient)
 	TArray<TObjectPtr<ADeliveryDropoffZone>> SpawnedDropoffZones;
+
+	UPROPERTY(Transient)
+	TArray<TObjectPtr<AVillaCorridorHazards>> SpawnedCorridorHazards;
 };

@@ -32,7 +32,9 @@ enum class EVillaStairStyle : uint8
 	Ramp,
 	StraightSteps,
 	HalfTurn,
-	Grand
+	Grand,
+	/** Half a floor up, a flat corridor with unit doors (the "half floor"), then the other half up. */
+	SplitLevel
 };
 
 USTRUCT(BlueprintType)
@@ -72,6 +74,10 @@ struct FVillaDoorSlot
 	/** X points away from the wall into the walkable space. */
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Villa Module|Doors")
 	FRotator RelativeRotation = FRotator(0.0f, 90.0f, 0.0f);
+
+	/** On a half floor (split-level landing): the door may carry a unit number of the floor below or above. */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Villa Module|Doors")
+	bool bHalfFloor = false;
 };
 
 /** One conservative occupancy region. Multiple regions approximate T/Y-shaped modules. */

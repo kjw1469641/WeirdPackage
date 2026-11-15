@@ -43,6 +43,14 @@ public:
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Yard Hazard|Shifting Number", meta = (ClampMin = "0.0", ClampMax = "1.0"))
 	float FakeChance = 0.6f;
 
+	/** ShiftInterval per hazard level. */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Yard Hazard|Shifting Number|Level")
+	FYardHazardLevelValue ShiftIntervalByLevel = FYardHazardLevelValue(6.0f, 4.0f, 2.5f);
+
+	/** FakeChance per hazard level. */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Yard Hazard|Shifting Number|Level")
+	FYardHazardLevelValue FakeChanceByLevel = FYardHazardLevelValue(0.4f, 0.6f, 0.8f);
+
 	/** Chance that a wrong number is borrowed from another house in the neighbourhood rather than made up. */
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Yard Hazard|Shifting Number", meta = (ClampMin = "0.0", ClampMax = "1.0"))
 	float OtherHouseNumberChance = 0.5f;
@@ -56,6 +64,7 @@ public:
 
 protected:
 	virtual void BeginPlay() override;
+	virtual void ApplyHazardLevel(int32 Level) override;
 	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
 
 	UFUNCTION()

@@ -9,6 +9,7 @@
 
 class ANeighborhoodGenerator;
 class APlayerController;
+class AWeirdPackageCharacter;
 
 /**
  * Base for hazards the neighbourhood generator places in a house's yard (guard dog, mimic parcel box, ...).
@@ -26,7 +27,8 @@ public:
 
 	/** Server, before FinishSpawning. YardFrame: world frame at the lot centre, X toward the road. */
 	void ConfigureForYard(ANeighborhoodGenerator* InGenerator, EYardHazardType InHazardType, int32 InHouseIndex,
-		const FTransform& InYardFrame, float InYardHalfSize, float InHouseFrontOffset, int32 InHouseNumber, FName InDeliveryAddressId);
+		const FTransform& InYardFrame, float InYardHalfSize, float InHouseFrontOffset, int32 InHouseNumber, FName InDeliveryAddressId,
+		int32 InHazardLevel);
 
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Replicated, Category = "Yard Hazard")
 	TObjectPtr<ANeighborhoodGenerator> Generator;
@@ -56,6 +58,10 @@ public:
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Replicated, Category = "Yard Hazard")
 	FName DeliveryAddressId;
 
+	/** Strength 1-3 from the round's world band. Hand-placed hazards (no yard) keep their own values. */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Replicated, Category = "Yard Hazard")
+	int32 HazardLevel = 1;
+
 	UFUNCTION(BlueprintPure, Category = "Yard Hazard")
 	bool HasYard() const { return HouseIndex != INDEX_NONE; }
 
@@ -78,8 +84,23 @@ public:
 	/** Yard hazards stay relevant across the whole neighbourhood (it is wider than the default cull distance). */
 	static constexpr float HazardNetCullDistance = 50000.0f;
 
+	/**
+	 * Server: hurts a player, makes them drop whatever package they carry, and launches them (zero velocity = no
+	 * launch). Used by the hazards that threaten players directly. Ignores downed players.
+	 */
+	void HitPlayer(AWeirdPackageCharacter* Character, float Damage, const FVector& LaunchVelocity);
+
+	/** Server: the package this character is carrying, if any. */
+	static class ADeliveryPackage* FindHeldPackage(const AWeirdPackageCharacter* Character);
+
 protected:
 	virtual void BeginPlay() override;
+
+	/**
+	 * Every machine, at the start of AYardHazard::BeginPlay (generator-placed hazards only): copy this level's
+	 * values from the *ByLevel properties into the working ones. Subclasses read them after Super::BeginPlay.
+	 */
+	virtual void ApplyHazardLevel(int32 Level) {}
 
 	/** Runs on every machine at BeginPlay once the yard is known (generator-placed hazards only). */
 	UFUNCTION(BlueprintImplementableEvent, Category = "Yard Hazard", meta = (DisplayName = "On Yard Hazard Placed"))

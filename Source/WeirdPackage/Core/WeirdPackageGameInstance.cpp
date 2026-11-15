@@ -20,6 +20,26 @@ void UWeirdPackageGameInstance::StoreTeamRating(float NewTeamRating)
 	bHasStoredTeamRating = true;
 }
 
+void UWeirdPackageGameInstance::ResetRun()
+{
+	bHasStoredTeamRating = false;
+	DeliveryRoundNumber = 1;
+	RoundWorldSeed = 0;
+	bDebugStartRoundApplied = false;
+}
+
+bool UWeirdPackageGameInstance::ApplyDebugStartRound(int32 StartRound)
+{
+	if (bDebugStartRoundApplied || StartRound <= 1)
+	{
+		return false;
+	}
+	bDebugStartRoundApplied = true;
+	DeliveryRoundNumber = StartRound;
+	RoundWorldSeed = 0;
+	return true;
+}
+
 void UWeirdPackageGameInstance::AdvanceDeliveryRoundNumber()
 {
 	DeliveryRoundNumber = FMath::Max(1, DeliveryRoundNumber + 1);

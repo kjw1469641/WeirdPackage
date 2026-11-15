@@ -59,17 +59,23 @@ struct FDeliveryContractBand
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Contract Band", meta = (ClampMin = "0"))
 	int32 MaximumRoundNumber = 0;
 
-	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Contract Band|Mandatory", meta = (ClampMin = "0"))
-	int32 MinimumMandatoryOrders = 1;
+	/** Orders (packages) in the round, mandatory and optional together. Capped by MaximumOrdersPerRound. */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Contract Band", meta = (ClampMin = "0"))
+	int32 MinimumOrders = 2;
 
-	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Contract Band|Mandatory", meta = (ClampMin = "0"))
-	int32 MaximumMandatoryOrders = 1;
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Contract Band", meta = (ClampMin = "0"))
+	int32 MaximumOrders = 3;
 
-	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Contract Band|Optional", meta = (ClampMin = "0"))
-	int32 MinimumOptionalOrders = 1;
+	/** Share of the orders that are mandatory (rounded; at least one while above zero). */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Contract Band", meta = (ClampMin = "0.0", ClampMax = "1.0"))
+	float MandatoryShare = 0.5f;
 
-	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Contract Band|Optional", meta = (ClampMin = "0"))
-	int32 MaximumOptionalOrders = 2;
+	/**
+	 * Most packages that may go to one address. Above 1, orders share addresses only as far as needed to keep
+	 * decoy houses and doors outnumbering delivery ones (plus a little at random).
+	 */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Contract Band", meta = (ClampMin = "1", ClampMax = "4"))
+	int32 MaximumPackagesPerAddress = 1;
 };
 
 /** One package order that may be selected for a delivery round. */
@@ -157,35 +163,30 @@ public:
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Round|Contract Generation")
 	TArray<FDeliveryOrderDefinition> OrderSlots;
 
-	/** First matching round range controls how many mandatory and optional slots are activated. */
+	/** First matching round range controls how many orders there are and how many of them are mandatory. */
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Round|Contract Generation")
 	TArray<FDeliveryContractBand> ContractBands;
 
-	/** Delivery world size and hazards per round range (neighbourhood, villa). See FindWorldBand. */
+	/** Hard cap on orders in one round: the truck's cargo shelf slots. */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Round|Contract Generation", meta = (ClampMin = "1"))
+	int32 MaximumOrdersPerRound = 18;
+
+	/** Delivery world size and hazards per round range (neighbourhood, villa). See ResolveWorldBand. */
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Round|World Generation")
 	TArray<FDeliveryWorldBand> WorldBands;
 
+	/** How contract and world bands keep growing after the last band (the game ends only in failure). */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Round|Endless Growth")
+	FDeliveryEndlessGrowth EndlessGrowth;
+
 	/**
-	 * First band whose range contains the round. Rounds past every band use the band with the highest
-	 * MinimumRoundNumber, so the last band is the size cap. Null when no bands are configured.
+	 * The world band for a round: the first band whose range contains it, or for rounds past every band the
+	 * last band (highest MinimumRoundNumber) grown by EndlessGrowth. False when no bands are configured.
 	 */
-	const FDeliveryWorldBand* FindWorldBand(int32 RoundNumber) const
-	{
-		const FDeliveryWorldBand* CapBand = nullptr;
-		for (const FDeliveryWorldBand& Band : WorldBands)
-		{
-			if (RoundNumber >= FMath::Max(1, Band.MinimumRoundNumber)
-				&& (Band.MaximumRoundNumber <= 0 || RoundNumber <= Band.MaximumRoundNumber))
-			{
-				return &Band;
-			}
-			if (!CapBand || Band.MinimumRoundNumber > CapBand->MinimumRoundNumber)
-			{
-				CapBand = &Band;
-			}
-		}
-		return CapBand;
-	}
+	bool ResolveWorldBand(int32 RoundNumber, FDeliveryWorldBand& OutBand) const;
+
+	/** Same for the contract band (order count and mandatory share). */
+	bool ResolveContractBand(int32 RoundNumber, FDeliveryContractBand& OutBand) const;
 
 	/** Number of entries randomly selected from MandatoryOrderCandidates. */
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Round", meta = (ClampMin = "0"))

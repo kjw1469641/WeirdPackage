@@ -218,6 +218,14 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Neighborhood|Hazards", meta = (ClampMin = "1"))
 	int32 FallbackMaxHazardsPerHouse = 1;
 
+	/** Hazard strength (1-3) when no round world band applies (editor preview, test maps). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Neighborhood|Hazards", meta = (ClampMin = "1", ClampMax = "3"))
+	int32 FallbackHazardLevel = 2;
+
+	/** Server: strength handed to every yard hazard this generation (from the world band). */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Neighborhood|Generated")
+	int32 HazardLevel = 2;
+
 	/**
 	 * Test aid: when not empty, the band's hazards are replaced by exactly these (each placed once, houses with
 	 * orders first). Types without a class are skipped. Leave empty for normal play.

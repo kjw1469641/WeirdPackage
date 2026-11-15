@@ -1,0 +1,733 @@
+// Copyright Epic Games, Inc. All Rights Reserved.
+
+#include "VillaCorridorHazards.h"
+
+#include "Components/BoxComponent.h"
+#include "Components/PointLightComponent.h"
+#include "Components/PostProcessComponent.h"
+#include "Components/SceneComponent.h"
+#include "Components/StaticMeshComponent.h"
+#include "Engine/StaticMesh.h"
+#include "Engine/World.h"
+#include "EngineUtils.h"
+#include "GameFramework/CharacterMovementComponent.h"
+#include "GameFramework/DamageType.h"
+#include "GameFramework/PlayerController.h"
+#include "Kismet/GameplayStatics.h"
+#include "Materials/MaterialInstanceDynamic.h"
+#include "Net/UnrealNetwork.h"
+#include "VillaLayoutGenerator.h"
+#include "VillaModule.h"
+#include "WeirdPackage/Gameplay/DeliveryPackage.h"
+#include "WeirdPackage/Gameplay/PackageEnvironmentVolume.h"
+#include "WeirdPackage/Gameplay/Neighborhood/YardHazard.h"
+#include "WeirdPackage/Player/PlayerHealthComponent.h"
+#include "WeirdPackage/Player/WeirdPackageCharacter.h"
+
+namespace
+{
+	/** Capsule centre below the floor by this much = fallen through. Packages use the smaller value. */
+	constexpr float VillaFallDepth = 60.0f;
+	constexpr float VillaPackageFallDepth = 30.0f;
+	/** Margin kept between a landing point and the module's walls and ends. */
+	constexpr float VillaLandingMargin = 90.0f;
+	constexpr float VillaCreakShakeTime = 0.6f;
+}
+
+AVillaCorridorHazards::AVillaCorridorHazards()
+{
+	PrimaryActorTick.bCanEverTick = true;
+	bReplicates = true;
+	bAlwaysRelevant = true;
+	HazardRoot = CreateDefaultSubobject<USceneComponent>(TEXT("HazardRoot"));
+	SetRootComponent(HazardRoot);
+}
+
+void AVillaCorridorHazards::Configure(AVillaLayoutGenerator* InGenerator, int32 InPlacementIndex, int32 InFloorIndex,
+	int32 InHazardLevel, const TArray<FVillaHazardEntry>& InEntries)
+{
+	Generator = InGenerator;
+	PlacementIndex = InPlacementIndex;
+	FloorIndex = InFloorIndex;
+	HazardLevel = FMath::Clamp(InHazardLevel, 1, 3);
+	Entries = InEntries;
+}
+
+void AVillaCorridorHazards::BeginPlay()
+{
+	Super::BeginPlay();
+	ApplyToModule();
+}
+
+void AVillaCorridorHazards::EndPlay(const EEndPlayReason::Type EndPlayReason)
+{
+	ClearPieces();
+	if (AVillaModule* Module = AppliedModule.Get())
+	{
+		Module->FloorMesh->SetVisibility(true);
+		Module->FloorMesh->SetCollisionEnabled(ECollisionEnabled::QueryAndPhysics);
+	}
+	if (IsValid(DarkVolume))
+	{
+		DarkVolume->Destroy();
+	}
+	StunnedCharacters.Reset();
+	ApplyStunMovement();
+	Super::EndPlay(EndPlayReason);
+}
+
+void AVillaCorridorHazards::Tick(float DeltaSeconds)
+{
+	Super::Tick(DeltaSeconds);
+	// Modules are local actors that may appear (or be rebuilt) after this hazard arrived.
+	ApplyToModule();
+
+	if (HasAuthority() && AppliedModule.IsValid())
+	{
+		UpdateFloorTraps(DeltaSeconds);
+		UpdateSlippery();
+		UpdateFalls();
+		UpdateStuns();
+	}
+
+	// Creaking slabs tremble a little.
+	for (auto It = ShakeTimeLeft.CreateIterator(); It; ++It)
+	{
+		It->Value -= DeltaSeconds;
+		const int32 EntryIndex = It->Key;
+		if (TrapSlabs.IsValidIndex(EntryIndex) && TrapSlabs[EntryIndex])
+		{
+			const FVector Base = TrapSlabs[EntryIndex]->GetRelativeLocation();
+			const float Jitter = It->Value > 0.0f ? FMath::Sin(It->Value * 90.0f) * 1.2f : 0.0f;
+			TrapSlabs[EntryIndex]->SetRelativeLocation(FVector(Base.X, Base.Y, -FloorThickness * 0.5f + Jitter));
+		}
+		if (It->Value <= 0.0f)
+		{
+			It.RemoveCurrent();
+		}
+	}
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Local module reshaping
+
+void AVillaCorridorHazards::ApplyToModule()
+{
+	AVillaModule* Module = IsValid(Generator) ? Generator->FindSpawnedModule(PlacementIndex) : nullptr;
+	if (!Module || Module == AppliedModule.Get())
+	{
+		return;
+	}
+	AppliedModule = Module;
+	SetActorTransform(Module->GetActorTransform());
+	ModuleLength = Module->ModuleLength;
+	ModuleWidth = Module->ModuleWidth;
+	FloorThickness = Module->SurfaceThickness;
+
+	const bool bBlackout = Entries.ContainsByPredicate([](const FVillaHazardEntry& Entry) { return Entry.Type == EVillaHazardType::Blackout; });
+	if (bBlackout && Module->CeilingLight)
+	{
+		Module->CeilingLight->SetIntensity(0.0f);
+		Module->CeilingLight->SetVisibility(false);
+	}
+	// Neighbouring ceiling lights cast no shadows and reach through the walls, and eye adaptation brightens a dark
+	// room back up. Inside the dead corridor, exposure is pulled down hard (flashlights still show).
+	if (bBlackout && !DarkPostProcess)
+	{
+		DarkBounds = NewObject<UBoxComponent>(this, TEXT("BlackoutBounds"));
+		DarkBounds->SetupAttachment(HazardRoot);
+		DarkBounds->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+		DarkBounds->RegisterComponent();
+		DarkPostProcess = NewObject<UPostProcessComponent>(this, TEXT("BlackoutPostProcess"));
+		DarkPostProcess->SetupAttachment(DarkBounds);
+		DarkPostProcess->bUnbound = false;
+		DarkPostProcess->BlendRadius = 150.0f;
+		DarkPostProcess->Settings.bOverride_AutoExposureBias = true;
+		DarkPostProcess->Settings.AutoExposureBias = BlackoutExposureBias;
+		DarkPostProcess->Settings.bOverride_AutoExposureSpeedUp = true;
+		DarkPostProcess->Settings.AutoExposureSpeedUp = 0.3f;
+		DarkPostProcess->RegisterComponent();
+	}
+	if (DarkBounds)
+	{
+		DarkBounds->SetRelativeLocation(FVector(Module->ModuleLength * 0.5f, 0.0f, Module->ModuleHeight * 0.5f));
+		DarkBounds->SetBoxExtent(FVector(Module->ModuleLength * 0.5f, Module->ModuleWidth * 0.5f, Module->ModuleHeight * 0.5f));
+	}
+	// Flowers treat the dead corridor as a dark, closed space.
+	if (bBlackout && HasAuthority() && !IsValid(DarkVolume))
+	{
+		FActorSpawnParameters Params;
+		Params.Owner = this;
+		DarkVolume = GetWorld()->SpawnActor<APackageEnvironmentVolume>(APackageEnvironmentVolume::StaticClass(),
+			GetActorTransform().TransformPosition(FVector(ModuleLength * 0.5f, 0.0f, Module->ModuleHeight * 0.5f)),
+			GetActorRotation(), Params);
+		if (DarkVolume && DarkVolume->EnvironmentVolume)
+		{
+			DarkVolume->bDark = true;
+			DarkVolume->bEnclosed = true;
+			DarkVolume->EnvironmentVolume->SetBoxExtent(FVector(ModuleLength * 0.5f, ModuleWidth * 0.5f, Module->ModuleHeight * 0.5f));
+		}
+	}
+	BuildFloor(Module);
+}
+
+void AVillaCorridorHazards::ClearPieces()
+{
+	for (UStaticMeshComponent* Piece : Pieces)
+	{
+		if (Piece)
+		{
+			Piece->DestroyComponent();
+		}
+	}
+	Pieces.Reset();
+	TrapSlabs.Reset();
+}
+
+UStaticMeshComponent* AVillaCorridorHazards::AddPiece(const FVector& Center, const FVector& Size, const FLinearColor* Color,
+	UMaterialInterface* Material, bool bCollide, const FRotator& Rotation)
+{
+	static UStaticMesh* Cube = LoadObject<UStaticMesh>(nullptr, TEXT("/Engine/BasicShapes/Cube.Cube"));
+	UStaticMeshComponent* Piece = NewObject<UStaticMeshComponent>(this);
+	Piece->SetupAttachment(HazardRoot);
+	Piece->SetStaticMesh(Cube);
+	Piece->SetMobility(EComponentMobility::Movable);
+	Piece->SetRelativeLocationAndRotation(Center, Rotation);
+	Piece->SetRelativeScale3D(Size / 100.0f);
+	if (bCollide)
+	{
+		Piece->SetCollisionProfileName(TEXT("BlockAll"));
+	}
+	else
+	{
+		Piece->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	}
+	if (Color)
+	{
+		if (UMaterialInterface* BaseMaterial = LoadObject<UMaterialInterface>(nullptr, TEXT("/Engine/BasicShapes/BasicShapeMaterial.BasicShapeMaterial")))
+		{
+			UMaterialInstanceDynamic* Dynamic = UMaterialInstanceDynamic::Create(BaseMaterial, this);
+			Dynamic->SetVectorParameterValue(TEXT("Color"), *Color);
+			Piece->SetMaterial(0, Dynamic);
+		}
+	}
+	else if (Material)
+	{
+		Piece->SetMaterial(0, Material);
+	}
+	Piece->RegisterComponent();
+	Pieces.Add(Piece);
+	return Piece;
+}
+
+void AVillaCorridorHazards::BuildFloor(AVillaModule* Module)
+{
+	ClearPieces();
+	TrapSlabs.SetNum(Entries.Num());
+
+	// Holes and trap slabs replace the module's one-piece floor with solid runs between them.
+	struct FSpan { float Start; float End; };
+	TArray<FSpan> Cuts;
+	for (const FVillaHazardEntry& Entry : Entries)
+	{
+		if (Entry.Type == EVillaHazardType::FloorTrap || Entry.Type == EVillaHazardType::CollapsedFloor)
+		{
+			Cuts.Add({Entry.StartX, Entry.StartX + Entry.Length});
+		}
+	}
+	UMaterialInterface* FloorMaterial = Module->FloorMesh ? Module->FloorMesh->GetMaterial(0) : nullptr;
+	if (!Cuts.IsEmpty())
+	{
+		Module->FloorMesh->SetVisibility(false);
+		Module->FloorMesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+		Cuts.Sort([](const FSpan& A, const FSpan& B) { return A.Start < B.Start; });
+		float Cursor = 0.0f;
+		for (const FSpan& Cut : Cuts)
+		{
+			if (Cut.Start > Cursor + 1.0f)
+			{
+				AddPiece(FVector((Cursor + Cut.Start) * 0.5f, 0.0f, -FloorThickness * 0.5f),
+					FVector(Cut.Start - Cursor, ModuleWidth, FloorThickness), nullptr, FloorMaterial, true);
+			}
+			Cursor = FMath::Max(Cursor, Cut.End);
+		}
+		if (ModuleLength > Cursor + 1.0f)
+		{
+			AddPiece(FVector((Cursor + ModuleLength) * 0.5f, 0.0f, -FloorThickness * 0.5f),
+				FVector(ModuleLength - Cursor, ModuleWidth, FloorThickness), nullptr, FloorMaterial, true);
+		}
+	}
+
+	const float CrackVisibility = FMath::Clamp(CrackVisibilityByLevel.Get(HazardLevel), 0.0f, 1.0f);
+	for (int32 Index = 0; Index < Entries.Num(); ++Index)
+	{
+		const FVillaHazardEntry& Entry = Entries[Index];
+		const float CenterX = Entry.StartX + Entry.Length * 0.5f;
+		switch (Entry.Type)
+		{
+		case EVillaHazardType::FloorTrap:
+		{
+			if (Entry.bCollapsed)
+			{
+				break;
+			}
+			UStaticMeshComponent* Slab = AddPiece(FVector(CenterX, 0.0f, -FloorThickness * 0.5f),
+				FVector(Entry.Length - 2.0f, ModuleWidth, FloorThickness), nullptr, FloorMaterial, true);
+			TrapSlabs[Index] = Slab;
+			// Cracks: dark hairlines across the slab, fewer and fainter at higher levels.
+			FRandomStream CrackStream(PlacementIndex * 131 + Index);
+			const int32 CrackCount = FMath::Max(1, FMath::RoundToInt(2.0f + 5.0f * CrackVisibility));
+			const FLinearColor Color = FMath::Lerp(FLinearColor(0.32f, 0.32f, 0.3f), CrackColor, CrackVisibility);
+			for (int32 Crack = 0; Crack < CrackCount; ++Crack)
+			{
+				const FVector CrackCenter(CenterX + CrackStream.FRandRange(-0.35f, 0.35f) * Entry.Length,
+					CrackStream.FRandRange(-0.4f, 0.4f) * ModuleWidth, 0.3f);
+				const float CrackLength = CrackStream.FRandRange(0.3f, 0.7f) * ModuleWidth * (0.5f + 0.5f * CrackVisibility);
+				UStaticMeshComponent* Line = AddPiece(CrackCenter, FVector(1.5f + 2.0f * CrackVisibility, CrackLength, 0.4f), &Color,
+					nullptr, false, FRotator(0.0f, CrackStream.FRandRange(-40.0f, 40.0f), 0.0f));
+				Line->AttachToComponent(Slab, FAttachmentTransformRules::KeepWorldTransform);
+			}
+			break;
+		}
+		case EVillaHazardType::CollapsedFloor:
+		{
+			const FLinearColor Color = PlankColor;
+			AddPiece(FVector(CenterX, Entry.PlankY, -3.0f), FVector(Entry.Length + 40.0f, Entry.PlankWidth, 6.0f), &Color, nullptr, true);
+			// Broken boards hang from both edges.
+			const FLinearColor Splinter = FLinearColor(0.25f, 0.2f, 0.15f);
+			AddPiece(FVector(Entry.StartX + 8.0f, ModuleWidth * 0.25f, -40.0f), FVector(10.0f, ModuleWidth * 0.3f, 60.0f), &Splinter, nullptr, false,
+				FRotator(-25.0f, 0.0f, 0.0f));
+			AddPiece(FVector(Entry.StartX + Entry.Length - 8.0f, -ModuleWidth * 0.2f, -40.0f), FVector(10.0f, ModuleWidth * 0.35f, 60.0f), &Splinter,
+				nullptr, false, FRotator(25.0f, 0.0f, 0.0f));
+			break;
+		}
+		case EVillaHazardType::SlipperyFloor:
+		{
+			// The wet sheen is plainer at low levels; the yellow sign only stands there at levels 1 and 2.
+			const float Plainness = HazardLevel <= 1 ? 1.0f : (HazardLevel == 2 ? 0.6f : 0.3f);
+			const FLinearColor Color = FMath::Lerp(FLinearColor(0.3f, 0.3f, 0.3f), WetColor, Plainness);
+			AddPiece(FVector(CenterX, 0.0f, 0.4f), FVector(Entry.Length, ModuleWidth - 20.0f, 0.5f), &Color, nullptr, false);
+			if (HazardLevel < 3)
+			{
+				const FLinearColor Sign = FLinearColor(0.95f, 0.78f, 0.05f);
+				const float SignY = ModuleWidth * 0.5f - 60.0f;
+				AddPiece(FVector(Entry.StartX - 30.0f, SignY, 35.0f), FVector(6.0f, 40.0f, 70.0f), &Sign, nullptr, false, FRotator(0.0f, 0.0f, 0.0f));
+				AddPiece(FVector(Entry.StartX - 40.0f, SignY, 35.0f), FVector(6.0f, 40.0f, 70.0f), &Sign, nullptr, false, FRotator(25.0f, 0.0f, 0.0f));
+			}
+			break;
+		}
+		default:
+			break;
+		}
+	}
+}
+
+void AVillaCorridorHazards::OnRep_Entries()
+{
+	if (AVillaModule* Module = AppliedModule.Get())
+	{
+		BuildFloor(Module);
+	}
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Server behaviour
+
+bool AVillaCorridorHazards::IsInStretch(const FVillaHazardEntry& Entry, const FVector& Local) const
+{
+	return Local.X >= Entry.StartX && Local.X <= Entry.StartX + Entry.Length && FMath::Abs(Local.Y) <= ModuleWidth * 0.5f;
+}
+
+bool AVillaCorridorHazards::HasOpenHoleAt(float LocalX) const
+{
+	return Entries.ContainsByPredicate([LocalX](const FVillaHazardEntry& Entry)
+	{
+		return Entry.HasOpenHole() && LocalX >= Entry.StartX - VillaLandingMargin && LocalX <= Entry.StartX + Entry.Length + VillaLandingMargin;
+	});
+}
+
+void AVillaCorridorHazards::UpdateFloorTraps(float DeltaSeconds)
+{
+	for (int32 Index = 0; Index < Entries.Num(); ++Index)
+	{
+		FVillaHazardEntry& Entry = Entries[Index];
+		if (Entry.Type != EVillaHazardType::FloorTrap || Entry.bCollapsed)
+		{
+			continue;
+		}
+		bool bOccupied = false;
+		for (FConstPlayerControllerIterator It = GetWorld()->GetPlayerControllerIterator(); It && !bOccupied; ++It)
+		{
+			const AWeirdPackageCharacter* Character = It->Get() ? Cast<AWeirdPackageCharacter>(It->Get()->GetPawn()) : nullptr;
+			if (!IsValid(Character) || !Character->GetCharacterMovement() || Character->GetCharacterMovement()->IsFalling())
+			{
+				continue;
+			}
+			const FVector Local = ToLocal(Character->GetActorLocation());
+			bOccupied = IsInStretch(Entry, Local) && Local.Z > 0.0f && Local.Z < 200.0f;
+		}
+
+		float& StandTime = TrapStandTimes.FindOrAdd(Index);
+		if (!bOccupied)
+		{
+			StandTime = FMath::Max(0.0f, StandTime - DeltaSeconds * 0.5f);
+			continue;
+		}
+		if (!CreakedTraps.Contains(Index) || StandTime <= 0.0f)
+		{
+			CreakedTraps.Add(Index);
+			MulticastCreak(Index);
+		}
+		StandTime += DeltaSeconds;
+		if (StandTime >= CollapseDelayByLevel.Get(HazardLevel))
+		{
+			Entry.bCollapsed = true;
+			OnRep_Entries();
+			MulticastFloorCollapsed(Index);
+			ForceNetUpdate();
+		}
+	}
+}
+
+void AVillaCorridorHazards::UpdateSlippery()
+{
+	const float SlipSpeed = SlipSpeedByLevel.Get(HazardLevel);
+	for (FConstPlayerControllerIterator It = GetWorld()->GetPlayerControllerIterator(); It; ++It)
+	{
+		AWeirdPackageCharacter* Character = It->Get() ? Cast<AWeirdPackageCharacter>(It->Get()->GetPawn()) : nullptr;
+		UCharacterMovementComponent* Movement = Character ? Character->GetCharacterMovement() : nullptr;
+		if (!IsValid(Character) || !Movement || StunEndTimes.Contains(Character))
+		{
+			continue;
+		}
+		if (const float* ImmuneUntil = SlipImmuneUntil.Find(Character))
+		{
+			if (GetWorld()->GetTimeSeconds() < *ImmuneUntil)
+			{
+				continue;
+			}
+			SlipImmuneUntil.Remove(Character);
+		}
+		const FVector Local = ToLocal(Character->GetActorLocation());
+		const bool bOverWet = Entries.ContainsByPredicate([this, &Local](const FVillaHazardEntry& Entry)
+		{
+			return Entry.Type == EVillaHazardType::SlipperyFloor && IsInStretch(Entry, Local) && Local.Z > -20.0f && Local.Z < 250.0f;
+		});
+		if (!bOverWet)
+		{
+			AirborneOverWet.Remove(Character);
+			continue;
+		}
+		if (Movement->IsFalling())
+		{
+			if (Character->GetVelocity().Z < -SlipLandingSpeed)
+			{
+				AirborneOverWet.Add(Character);
+			}
+			continue;
+		}
+		if (AirborneOverWet.Remove(Character) > 0 || Character->GetVelocity().Size2D() > SlipSpeed)
+		{
+			Slip(Character);
+		}
+	}
+}
+
+void AVillaCorridorHazards::Slip(AWeirdPackageCharacter* Character)
+{
+	if (Character->HealthComponent && Character->HealthComponent->bIsDowned)
+	{
+		return;
+	}
+	// The package flies on in the direction the player was going.
+	const FVector Velocity = Character->GetVelocity();
+	if (ADeliveryPackage* Package = AYardHazard::FindHeldPackage(Character))
+	{
+		Character->ForceReleasePackage(Package);
+		if (Package->PackageMesh && Package->PackageMesh->IsSimulatingPhysics())
+		{
+			Package->PackageMesh->SetPhysicsLinearVelocity(FVector(Velocity.X, Velocity.Y, 0.0f) * 1.1f + FVector(0.0f, 0.0f, 150.0f));
+		}
+	}
+	const float Damage = SlipDamageByLevel.Get(HazardLevel);
+	if (Damage > 0.0f)
+	{
+		UGameplayStatics::ApplyDamage(Character, Damage, nullptr, this, UDamageType::StaticClass());
+	}
+	StunEndTimes.Add(Character, GetWorld()->GetTimeSeconds() + SlipStunByLevel.Get(HazardLevel));
+	StunnedCharacters.AddUnique(Character);
+	ApplyStunMovement();
+	// Feet go out: a little hop on in the running direction, then an almost frictionless slide.
+	Character->LaunchCharacter(FVector(Velocity.X, Velocity.Y, 0.0f) * SlipSlideBoost + FVector(0.0f, 0.0f, 120.0f), true, true);
+	MulticastSlip(Character->GetActorLocation());
+	ForceNetUpdate();
+}
+
+void AVillaCorridorHazards::UpdateStuns()
+{
+	const float Now = GetWorld()->GetTimeSeconds();
+	bool bChanged = false;
+	for (auto It = StunEndTimes.CreateIterator(); It; ++It)
+	{
+		if (!It->Key.IsValid() || Now >= It->Value)
+		{
+			SlipImmuneUntil.Add(It->Key, Now + 0.8f);
+			StunnedCharacters.Remove(It->Key.Get());
+			It.RemoveCurrent();
+			bChanged = true;
+		}
+	}
+	StunnedCharacters.RemoveAll([](const TObjectPtr<AWeirdPackageCharacter>& Character) { return !IsValid(Character); });
+	if (bChanged)
+	{
+		ApplyStunMovement();
+		ForceNetUpdate();
+	}
+}
+
+void AVillaCorridorHazards::OnRep_Stunned()
+{
+	ApplyStunMovement();
+}
+
+void AVillaCorridorHazards::ApplyStunMovement()
+{
+	// Runs on the server and, through OnRep, on every client, so the owning client predicts the same slide.
+	TSet<TWeakObjectPtr<AWeirdPackageCharacter>> Sliding;
+	for (AWeirdPackageCharacter* Character : StunnedCharacters)
+	{
+		UCharacterMovementComponent* Movement = IsValid(Character) ? Character->GetCharacterMovement() : nullptr;
+		if (!Movement)
+		{
+			continue;
+		}
+		Sliding.Add(Character);
+		if (!SlidingCharacters.Contains(Character))
+		{
+			FSavedMovement& Saved = SlidingCharacters.Add(Character);
+			Saved.GroundFriction = Movement->GroundFriction;
+			Saved.BrakingDecelerationWalking = Movement->BrakingDecelerationWalking;
+			Saved.BrakingFrictionFactor = Movement->BrakingFrictionFactor;
+			Saved.MaxAcceleration = Movement->MaxAcceleration;
+			Movement->GroundFriction = SlideGroundFriction;
+			Movement->BrakingDecelerationWalking = 0.0f;
+			Movement->BrakingFrictionFactor = 0.0f;
+			Movement->MaxAcceleration = SlideAcceleration;
+		}
+	}
+	for (auto It = SlidingCharacters.CreateIterator(); It; ++It)
+	{
+		if (Sliding.Contains(It->Key))
+		{
+			continue;
+		}
+		AWeirdPackageCharacter* Character = It->Key.Get();
+		if (UCharacterMovementComponent* Movement = Character ? Character->GetCharacterMovement() : nullptr)
+		{
+			Movement->GroundFriction = It->Value.GroundFriction;
+			Movement->BrakingDecelerationWalking = It->Value.BrakingDecelerationWalking;
+			Movement->BrakingFrictionFactor = It->Value.BrakingFrictionFactor;
+			Movement->MaxAcceleration = It->Value.MaxAcceleration;
+		}
+		It.RemoveCurrent();
+	}
+}
+
+void AVillaCorridorHazards::UpdateFalls()
+{
+	TArray<const FVillaHazardEntry*> Holes;
+	for (const FVillaHazardEntry& Entry : Entries)
+	{
+		if (Entry.HasOpenHole())
+		{
+			Holes.Add(&Entry);
+		}
+	}
+	if (Holes.IsEmpty())
+	{
+		return;
+	}
+	auto InHole = [this, &Holes](const FVector& Local, float Depth)
+	{
+		return Local.Z < -Depth && Local.Z > -2000.0f
+			&& Holes.ContainsByPredicate([this, &Local](const FVillaHazardEntry* Entry) { return IsInStretch(*Entry, Local); });
+	};
+
+	for (FConstPlayerControllerIterator It = GetWorld()->GetPlayerControllerIterator(); It; ++It)
+	{
+		AWeirdPackageCharacter* Character = It->Get() ? Cast<AWeirdPackageCharacter>(It->Get()->GetPawn()) : nullptr;
+		if (IsValid(Character) && InHole(ToLocal(Character->GetActorLocation()), VillaFallDepth))
+		{
+			FallThrough(Character);
+		}
+	}
+	for (TActorIterator<ADeliveryPackage> It(GetWorld()); It; ++It)
+	{
+		ADeliveryPackage* Package = *It;
+		if (IsValid(Package) && !IsValid(Package->HoldingCharacter) && !Package->bIsLost && !Package->IsSwallowed()
+			&& !Package->IsStoredInCargo() && InHole(ToLocal(Package->GetActorLocation()), VillaPackageFallDepth))
+		{
+			FallThrough(Package);
+		}
+	}
+}
+
+bool AVillaCorridorHazards::FindLandingPoint(FVector& OutLocation) const
+{
+	if (!IsValid(Generator) || FloorIndex <= 0)
+	{
+		return false;
+	}
+	// Flat modules one floor down, avoiding their own holes.
+	TArray<int32> Candidates;
+	for (int32 Index = 0; Index < Generator->GeneratedLayout.Num(); ++Index)
+	{
+		const FVillaModulePlacement& Placement = Generator->GeneratedLayout[Index];
+		const AVillaModule* ModuleCDO = Placement.ModuleClass ? Placement.ModuleClass->GetDefaultObject<AVillaModule>() : nullptr;
+		if (Placement.FloorIndex == FloorIndex - 1 && ModuleCDO && FMath::IsNearlyZero(ModuleCDO->VerticalRise)
+			&& ModuleCDO->ModuleKind != EVillaModuleKind::Stair && !Placement.bAnomaly)
+		{
+			Candidates.Add(Index);
+		}
+	}
+	float TotalArea = 0.0f;
+	for (const int32 Index : Candidates)
+	{
+		const AVillaModule* ModuleCDO = Generator->GeneratedLayout[Index].ModuleClass->GetDefaultObject<AVillaModule>();
+		TotalArea += ModuleCDO->ModuleLength * ModuleCDO->ModuleWidth;
+	}
+	for (int32 Attempt = 0; Attempt < 24 && !Candidates.IsEmpty(); ++Attempt)
+	{
+		int32 Index = Candidates.Last();
+		float Roll = FMath::FRandRange(0.0f, TotalArea);
+		for (const int32 Candidate : Candidates)
+		{
+			const AVillaModule* ModuleCDO = Generator->GeneratedLayout[Candidate].ModuleClass->GetDefaultObject<AVillaModule>();
+			Roll -= ModuleCDO->ModuleLength * ModuleCDO->ModuleWidth;
+			if (Roll <= 0.0f)
+			{
+				Index = Candidate;
+				break;
+			}
+		}
+		const FVillaModulePlacement& Placement = Generator->GeneratedLayout[Index];
+		const AVillaModule* ModuleCDO = Placement.ModuleClass->GetDefaultObject<AVillaModule>();
+		const float HalfLength = FMath::Max(0.0f, ModuleCDO->ModuleLength * 0.5f - VillaLandingMargin);
+		const float HalfWidth = FMath::Max(0.0f, ModuleCDO->ModuleWidth * 0.5f - VillaLandingMargin);
+		const float LocalX = ModuleCDO->ModuleLength * 0.5f + FMath::FRandRange(-HalfLength, HalfLength);
+		bool bOverHole = false;
+		for (TActorIterator<AVillaCorridorHazards> HazardIt(GetWorld()); HazardIt; ++HazardIt)
+		{
+			bOverHole |= HazardIt->PlacementIndex == Index && HazardIt->HasOpenHoleAt(LocalX);
+		}
+		if (bOverHole)
+		{
+			continue;
+		}
+		const FTransform ModuleWorld = Placement.RelativeTransform * Generator->GetActorTransform();
+		OutLocation = ModuleWorld.TransformPosition(FVector(LocalX, FMath::FRandRange(-HalfWidth, HalfWidth), 0.0f));
+		return true;
+	}
+	return false;
+}
+
+void AVillaCorridorHazards::FallThrough(AWeirdPackageCharacter* Character)
+{
+	const FVector From = Character->GetActorLocation();
+	ADeliveryPackage* Package = AYardHazard::FindHeldPackage(Character);
+	FVector Landing;
+	if (FindLandingPoint(Landing))
+	{
+		// Arrive a little above the floor below, still holding the package, then let it fall out of the hands.
+		Character->TeleportWithHeldPackage(FTransform(Character->GetActorRotation(), Landing + FVector(0.0f, 0.0f, 160.0f)));
+		if (IsValid(Package))
+		{
+			Character->ForceReleasePackage(Package);
+			if (Package->PackageMesh && Package->PackageMesh->IsSimulatingPhysics())
+			{
+				Package->PackageMesh->SetPhysicsLinearVelocity(FVector(0.0f, 0.0f,
+					-FMath::FRandRange(PackageFallSpeedRange.X, PackageFallSpeedRange.Y)));
+			}
+		}
+		UGameplayStatics::ApplyDamage(Character, FallDamageByLevel.Get(HazardLevel), nullptr, this, UDamageType::StaticClass());
+		MulticastFall(From, Landing);
+		return;
+	}
+
+	// Ground floor: nothing below. The package is gone and the fall is fatal; the body is put back by the hole
+	// so it does not drop out of the world.
+	if (IsValid(Package))
+	{
+		Character->ForceReleasePackage(Package);
+		Package->MarkLost();
+	}
+	const FVector Local = ToLocal(From);
+	const FVillaHazardEntry* Hole = Entries.FindByPredicate([this, &Local](const FVillaHazardEntry& Entry)
+	{
+		return Entry.HasOpenHole() && IsInStretch(Entry, Local);
+	});
+	const float EdgeX = Hole ? FMath::Max(40.0f, Hole->StartX - 60.0f) : 40.0f;
+	Character->TeleportWithHeldPackage(FTransform(Character->GetActorRotation(), GetActorTransform().TransformPosition(FVector(EdgeX, Local.Y * 0.5f, 100.0f))));
+	const float Lethal = Character->HealthComponent ? Character->HealthComponent->MaxHealth * 10.0f : 10000.0f;
+	UGameplayStatics::ApplyDamage(Character, Lethal, nullptr, this, UDamageType::StaticClass());
+	MulticastFall(From, From);
+}
+
+void AVillaCorridorHazards::FallThrough(ADeliveryPackage* Package)
+{
+	FVector Landing;
+	if (!FindLandingPoint(Landing))
+	{
+		Package->MarkLost();
+		return;
+	}
+	const FVector From = Package->GetActorLocation();
+	Package->SetActorLocation(Landing + FVector(0.0f, 0.0f, 150.0f), false, nullptr, ETeleportType::TeleportPhysics);
+	if (Package->PackageMesh && Package->PackageMesh->IsSimulatingPhysics())
+	{
+		Package->PackageMesh->SetPhysicsLinearVelocity(FVector(0.0f, 0.0f, -FMath::FRandRange(PackageFallSpeedRange.X, PackageFallSpeedRange.Y)));
+	}
+	MulticastFall(From, Landing);
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+
+void AVillaCorridorHazards::MulticastCreak_Implementation(int32 EntryIndex)
+{
+	ShakeTimeLeft.Add(EntryIndex, VillaCreakShakeTime);
+	if (Entries.IsValidIndex(EntryIndex))
+	{
+		const FVillaHazardEntry& Entry = Entries[EntryIndex];
+		BP_OnFloorCreak(GetActorTransform().TransformPosition(FVector(Entry.StartX + Entry.Length * 0.5f, 0.0f, 0.0f)));
+	}
+}
+
+void AVillaCorridorHazards::MulticastFloorCollapsed_Implementation(int32 EntryIndex)
+{
+	if (Entries.IsValidIndex(EntryIndex))
+	{
+		const FVillaHazardEntry& Entry = Entries[EntryIndex];
+		BP_OnFloorCollapsed(GetActorTransform().TransformPosition(FVector(Entry.StartX + Entry.Length * 0.5f, 0.0f, 0.0f)));
+	}
+}
+
+void AVillaCorridorHazards::MulticastSlip_Implementation(FVector Location)
+{
+	BP_OnSlip(Location);
+}
+
+void AVillaCorridorHazards::MulticastFall_Implementation(FVector FromLocation, FVector ToLocation)
+{
+	BP_OnFall(FromLocation, ToLocation);
+}
+
+void AVillaCorridorHazards::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const
+{
+	Super::GetLifetimeReplicatedProps(OutLifetimeProps);
+	DOREPLIFETIME(AVillaCorridorHazards, Generator);
+	DOREPLIFETIME(AVillaCorridorHazards, PlacementIndex);
+	DOREPLIFETIME(AVillaCorridorHazards, FloorIndex);
+	DOREPLIFETIME(AVillaCorridorHazards, HazardLevel);
+	DOREPLIFETIME(AVillaCorridorHazards, Entries);
+	DOREPLIFETIME(AVillaCorridorHazards, StunnedCharacters);
+}

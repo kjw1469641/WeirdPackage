@@ -23,6 +23,10 @@ void UDeliveryJournalEntryWidget::SetManifestEntry(const FDeliveryManifestEntry&
 	{
 		Status = FText::FromString(TEXT("배송 완료"));
 	}
+	else if (Entry.bInParcelBox)
+	{
+		Status = FText::FromString(Entry.bDamaged ? TEXT("택배함 보관 (파손)") : TEXT("택배함 보관"));
+	}
 	else if (Entry.bDamaged)
 	{
 		Status = FText::FromString(TEXT("파손"));

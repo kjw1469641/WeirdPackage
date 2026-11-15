@@ -34,6 +34,12 @@ AGardenOrnamentHazard::AGardenOrnamentHazard()
 	GnomeClass = AGardenGnome::StaticClass();
 }
 
+void AGardenOrnamentHazard::ApplyHazardLevel(int32 Level)
+{
+	GnomeCount = FMath::Max(1, FMath::RoundToInt(GnomeCountByLevel.Get(Level)));
+	MoveSpeed = FMath::Max(0.0f, MoveSpeedByLevel.Get(Level));
+}
+
 void AGardenOrnamentHazard::BeginPlay()
 {
 	Super::BeginPlay();
@@ -45,6 +51,10 @@ void AGardenOrnamentHazard::BeginPlay()
 	const FRotator FacingRoad = YardFrame.GetRotation().Rotator();
 	for (const FVector2D& HomeSpot : GnomeHomes)
 	{
+		if (Gnomes.Num() >= GnomeCount)
+		{
+			break;
+		}
 		const FVector Home = YardPoint(HomeSpot);
 		FActorSpawnParameters SpawnParameters;
 		SpawnParameters.Owner = this;

@@ -53,6 +53,16 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Dog|Attack")
 	TSubclassOf<UDamageType> DamageType;
 
+	/** Yard dogs per hazard level (hand-placed dogs keep ChaseSpeed / AttackDamage / AttackCooldown). */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Dog|Level")
+	FYardHazardLevelValue ChaseSpeedByLevel = FYardHazardLevelValue(220.0f, 280.0f, 340.0f);
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Dog|Level")
+	FYardHazardLevelValue AttackDamageByLevel = FYardHazardLevelValue(15.0f, 20.0f, 30.0f);
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Dog|Level")
+	FYardHazardLevelValue AttackCooldownByLevel = FYardHazardLevelValue(2.0f, 1.5f, 1.0f);
+
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Replicated, Category = "Dog|State")
 	TObjectPtr<AWeirdPackageCharacter> TargetCharacter;
 
@@ -64,6 +74,7 @@ public:
 
 protected:
 	virtual void BeginPlay() override;
+	virtual void ApplyHazardLevel(int32 Level) override;
 
 	void FindTarget();
 	void ChaseTarget(float DeltaSeconds);

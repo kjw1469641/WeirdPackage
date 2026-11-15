@@ -3,6 +3,7 @@
 #include "WeirdPackageGameMode.h"
 
 #include "Algo/RandomShuffle.h"
+#include "Engine/Engine.h"
 #include "Engine/World.h"
 #include "GameFramework/PlayerController.h"
 #include "GameFramework/PlayerState.h"
@@ -34,7 +35,15 @@ void AWeirdPackageGameMode::InitGame(const FString& MapName, const FString& Opti
 {
 	Super::InitGame(MapName, Options, ErrorMessage);
 
-	const UWeirdPackageGameInstance* PackageGameInstance = GetGameInstance<UWeirdPackageGameInstance>();
+	UWeirdPackageGameInstance* PackageGameInstance = GetGameInstance<UWeirdPackageGameInstance>();
+	if (PackageGameInstance && PackageGameInstance->ApplyDebugStartRound(DebugStartRound))
+	{
+		UE_LOG(LogTemp, Warning, TEXT("Debug start round: this run begins at round %d."), DebugStartRound);
+		if (GEngine)
+		{
+			GEngine->AddOnScreenDebugMessage(-1, 8.0f, FColor::Orange, FString::Printf(TEXT("DEBUG: round %d start"), DebugStartRound));
+		}
+	}
 	if (!PackageGameInstance || !PackageGameInstance->HasPendingDispatch())
 	{
 		PrepareRoundDisplayAddresses();
@@ -153,8 +162,16 @@ bool AWeirdPackageGameMode::ReturnToWarehouse()
 	}
 
 	bReturnToWarehouseRequested = true;
-	PackageGameInstance->StoreTeamRating(DeliveryGameState->TeamRating);
-	PackageGameInstance->AdvanceDeliveryRoundNumber();
+	// The game only ends in failure: a failed round sends the team back to round 1 with a fresh rating.
+	if (DeliveryGameState->bDeliveryFailed)
+	{
+		PackageGameInstance->ResetRun();
+	}
+	else
+	{
+		PackageGameInstance->StoreTeamRating(DeliveryGameState->TeamRating);
+		PackageGameInstance->AdvanceDeliveryRoundNumber();
+	}
 	PackageGameInstance->ClearPendingDispatch();
 	PackageGameInstance->ClearRoundDisplayAddresses();
 	UGameplayStatics::SetGamePaused(this, false);
@@ -383,9 +400,15 @@ void AWeirdPackageGameMode::PrepareRoundDisplayAddresses()
 	}
 
 	TArray<FName> AddressIds;
+	// Only this round's orders get an address: unused slots would otherwise become villa doors and houses.
+	TArray<FDeliveryOrderDefinition> RoundOrders;
+	if (!RoundDefinition->OrderSlots.IsEmpty())
+	{
+		BuildOrdersForCurrentRound(RoundOrders);
+	}
 	const TArray<FDeliveryOrderDefinition>& AddressSource = RoundDefinition->OrderSlots.IsEmpty()
 		? RoundDefinition->MandatoryOrderCandidates
-		: RoundDefinition->OrderSlots;
+		: RoundOrders;
 	for (const FDeliveryOrderDefinition& Order : AddressSource)
 	{
 		AddressIds.Add(Order.DeliveryAddressId);
@@ -400,7 +423,10 @@ void AWeirdPackageGameMode::PrepareRoundDisplayAddresses()
 
 	// Unit labels must exist in this round's villa, so their floors stay within its maximum height.
 	int32 MaxDisplayFloor = RoundDefinition->MaxDisplayAddressFloor;
-	const FDeliveryWorldBand* WorldBand = RoundDefinition->FindWorldBand(PackageGameInstance->GetDeliveryRoundNumber());
+	FDeliveryWorldBand ResolvedWorldBand;
+	const FDeliveryWorldBand* WorldBand = RoundDefinition->ResolveWorldBand(PackageGameInstance->GetDeliveryRoundNumber(), ResolvedWorldBand)
+		? &ResolvedWorldBand
+		: nullptr;
 	if (WorldBand)
 	{
 		MaxDisplayFloor = FMath::Clamp(MaxDisplayFloor, RoundDefinition->MinDisplayAddressFloor, WorldBand->MaximumVillaFloors);
@@ -421,10 +447,20 @@ void AWeirdPackageGameMode::PrepareRoundDisplayAddresses()
 	if (WorldBand)
 	{
 		HouseCount = HouseStream.RandRange(FMath::Max(0, WorldBand->MinimumHouseCount), FMath::Max(WorldBand->MinimumHouseCount, WorldBand->MaximumHouseCount));
+		// Decoy houses outnumber delivery houses; whatever the villa cannot take goes to houses first.
+		const int32 AddressCount = VillaAddressIds.Num();
+		const int32 WantedHouseAddresses = FMath::Max(
+			FMath::RoundToInt(AddressCount * WorldBand->HouseAddressShare),
+			AddressCount - FMath::Max(1, WorldBand->MaximumVillaAddresses));
 		const int32 HouseAddressCount = FMath::Clamp(
-			FMath::RoundToInt(VillaAddressIds.Num() * WorldBand->HouseAddressShare),
+			WantedHouseAddresses,
 			0,
-			FMath::Max(0, FMath::Min(HouseCount, VillaAddressIds.Num() - 1)));
+			FMath::Max(0, FMath::Min((HouseCount - 1) / 2, AddressCount - 1)));
+		if (AddressCount - HouseAddressCount > WorldBand->MaximumVillaAddresses)
+		{
+			UE_LOG(LogTemp, Warning, TEXT("Round addresses: %d addresses, %d houses: the villa gets %d (cap %d)."),
+				AddressCount, HouseCount, AddressCount - HouseAddressCount, WorldBand->MaximumVillaAddresses);
+		}
 		for (int32 Index = 0; Index < HouseAddressCount; ++Index)
 		{
 			HouseAddressIds.Add(VillaAddressIds[HouseStream.RandRange(0, VillaAddressIds.Num() - 1)]);
@@ -472,22 +508,28 @@ void AWeirdPackageGameMode::AssignRandomRecipientNames(TArray<FDeliveryOrderDefi
 		}
 	}
 
-	if (UniqueRecipientNames.Num() < Orders.Num())
+	// Packages for the same address go to the same recipient.
+	TArray<FName> Addresses;
+	for (const FDeliveryOrderDefinition& Order : Orders)
+	{
+		Addresses.AddUnique(Order.DeliveryAddressId);
+	}
+	if (UniqueRecipientNames.Num() < Addresses.Num())
 	{
 		UE_LOG(
 			LogTemp,
 			Warning,
 			TEXT("Recipient randomization needs %d unique names, but DA '%s' contains only %d. Existing order recipients will be used."),
-			Orders.Num(),
+			Addresses.Num(),
 			*GetNameSafe(RoundDefinition),
 			UniqueRecipientNames.Num());
 		return;
 	}
 
 	Algo::RandomShuffle(UniqueRecipientNames);
-	for (int32 OrderIndex = 0; OrderIndex < Orders.Num(); ++OrderIndex)
+	for (FDeliveryOrderDefinition& Order : Orders)
 	{
-		Orders[OrderIndex].RecipientName = UniqueRecipientNames[OrderIndex];
+		Order.RecipientName = UniqueRecipientNames[Addresses.IndexOfByKey(Order.DeliveryAddressId)];
 	}
 }
 
@@ -586,47 +628,88 @@ void AWeirdPackageGameMode::BuildOrdersForCurrentRound(TArray<FDeliveryOrderDefi
 		return;
 	}
 
-	const UWeirdPackageGameInstance* PackageGameInstance = GetGameInstance<UWeirdPackageGameInstance>();
+	UWeirdPackageGameInstance* PackageGameInstance = GetGameInstance<UWeirdPackageGameInstance>();
 	const int32 RoundNumber = PackageGameInstance ? PackageGameInstance->GetDeliveryRoundNumber() : 1;
-	const FDeliveryContractBand* ActiveBand = nullptr;
-	for (const FDeliveryContractBand& Band : RoundDefinition->ContractBands)
-	{
-		if (RoundNumber >= FMath::Max(1, Band.MinimumRoundNumber)
-			&& (Band.MaximumRoundNumber <= 0 || RoundNumber <= Band.MaximumRoundNumber))
-		{
-			ActiveBand = &Band;
-			break;
-		}
-	}
+	FDeliveryContractBand ActiveBand;
+	RoundDefinition->ResolveContractBand(RoundNumber, ActiveBand);
 
-	FDeliveryContractBand FallbackBand;
-	if (!ActiveBand)
-	{
-		ActiveBand = &FallbackBand;
-	}
-
+	// Seeded by the round so every call in the round (address prep, then spawning) picks the same slots.
+	FRandomStream OrderStream(PackageGameInstance
+		? static_cast<int32>(HashCombine(static_cast<uint32>(PackageGameInstance->GetOrCreateRoundWorldSeed()), 0x4F524452u))
+		: FMath::Rand());
 	TArray<FDeliveryOrderDefinition> AvailableSlots = RoundDefinition->OrderSlots;
-	Algo::RandomShuffle(AvailableSlots);
-	const int32 SlotCount = AvailableSlots.Num();
-	const int32 MandatoryMinimum = FMath::Clamp(ActiveBand->MinimumMandatoryOrders, 0, SlotCount);
-	const int32 MandatoryMaximum = FMath::Clamp(
-		FMath::Max(ActiveBand->MaximumMandatoryOrders, MandatoryMinimum),
-		MandatoryMinimum,
-		SlotCount);
-	const int32 MandatoryCount = FMath::RandRange(MandatoryMinimum, MandatoryMaximum);
-	const int32 RemainingSlotCount = SlotCount - MandatoryCount;
-	const int32 OptionalMinimum = FMath::Clamp(ActiveBand->MinimumOptionalOrders, 0, RemainingSlotCount);
-	const int32 OptionalMaximum = FMath::Clamp(
-		FMath::Max(ActiveBand->MaximumOptionalOrders, OptionalMinimum),
-		OptionalMinimum,
-		RemainingSlotCount);
-	const int32 OptionalCount = FMath::RandRange(OptionalMinimum, OptionalMaximum);
+	for (int32 Index = AvailableSlots.Num() - 1; Index > 0; --Index)
+	{
+		AvailableSlots.Swap(Index, OrderStream.RandRange(0, Index));
+	}
+	// Every order needs its own slot (spawn point + address) and a place on the truck's cargo shelf.
+	const int32 OrderCap = FMath::Min(AvailableSlots.Num(), FMath::Max(1, RoundDefinition->MaximumOrdersPerRound));
+	const int32 OrderMinimum = FMath::Clamp(ActiveBand.MinimumOrders, 0, OrderCap);
+	const int32 OrderMaximum = FMath::Clamp(ActiveBand.MaximumOrders, OrderMinimum, OrderCap);
+	const int32 OrderCount = OrderStream.RandRange(OrderMinimum, OrderMaximum);
+	const float MandatoryShare = FMath::Clamp(ActiveBand.MandatoryShare, 0.0f, 1.0f);
+	const int32 MandatoryCount = OrderCount <= 0 || MandatoryShare <= 0.0f
+		? 0
+		: FMath::Clamp(FMath::RoundToInt(OrderCount * MandatoryShare), 1, OrderCount);
+	if (ActiveBand.MaximumOrders > OrderCap)
+	{
+		UE_LOG(LogTemp, Warning, TEXT("Round %d wants up to %d orders but only %d fit (order slots %d, cap %d)."),
+			RoundNumber, ActiveBand.MaximumOrders, OrderCap, AvailableSlots.Num(), RoundDefinition->MaximumOrdersPerRound);
+	}
+	UE_LOG(LogTemp, Log, TEXT("Round %d contract: %d orders, %d mandatory (share %.2f)."), RoundNumber, OrderCount, MandatoryCount, MandatoryShare);
 
-	for (int32 SlotIndex = 0; SlotIndex < MandatoryCount + OptionalCount; ++SlotIndex)
+	for (int32 SlotIndex = 0; SlotIndex < OrderCount; ++SlotIndex)
 	{
 		FDeliveryOrderDefinition Order = AvailableSlots[SlotIndex];
 		Order.bRequiredForRound = SlotIndex < MandatoryCount;
 		OutOrders.Add(MoveTemp(Order));
+	}
+
+	// Decoy doors and houses must outnumber delivery ones, so the world only fits so many addresses
+	// (villa cap + (fewest houses - 1) / 2). Later bands let a few orders share an address to stay inside it.
+	const int32 PackagesPerAddress = FMath::Max(1, ActiveBand.MaximumPackagesPerAddress);
+	FDeliveryWorldBand WorldBand;
+	if (PackagesPerAddress > 1 && OrderCount > 1 && RoundDefinition->ResolveWorldBand(RoundNumber, WorldBand))
+	{
+		const int32 AddressCapacity = FMath::Max(1, WorldBand.MaximumVillaAddresses)
+			+ FMath::Max(0, (WorldBand.MinimumHouseCount - 1) / 2);
+		const int32 MaximumShared = OrderCount - FMath::DivideAndRoundUp(OrderCount, PackagesPerAddress);
+		const int32 NeededShared = FMath::Max(0, OrderCount - AddressCapacity);
+		if (NeededShared > MaximumShared)
+		{
+			UE_LOG(LogTemp, Warning, TEXT("Round %d: %d orders need %d addresses even with %d per address, but decoys only outnumber %d."),
+				RoundNumber, OrderCount, OrderCount - MaximumShared, PackagesPerAddress, AddressCapacity);
+		}
+		const int32 SharedCount = FMath::Min(MaximumShared, OrderStream.RandRange(NeededShared, NeededShared + 2));
+
+		// Random orders (mandatory or not) give up their own address and join another order's.
+		TArray<int32> OrderIndices;
+		for (int32 Index = 0; Index < OrderCount; ++Index)
+		{
+			OrderIndices.Add(Index);
+		}
+		for (int32 Index = OrderIndices.Num() - 1; Index > 0; --Index)
+		{
+			OrderIndices.Swap(Index, OrderStream.RandRange(0, Index));
+		}
+		TArray<int32> HostSeats;
+		for (int32 HostPosition = SharedCount; HostPosition < OrderCount; ++HostPosition)
+		{
+			for (int32 Seat = 1; Seat < PackagesPerAddress; ++Seat)
+			{
+				HostSeats.Add(OrderIndices[HostPosition]);
+			}
+		}
+		for (int32 GuestPosition = 0; GuestPosition < SharedCount && !HostSeats.IsEmpty(); ++GuestPosition)
+		{
+			const int32 Host = HostSeats[OrderStream.RandRange(0, HostSeats.Num() - 1)];
+			HostSeats.RemoveSingleSwap(Host);
+			FDeliveryOrderDefinition& Guest = OutOrders[OrderIndices[GuestPosition]];
+			Guest.DeliveryAddressId = OutOrders[Host].DeliveryAddressId;
+			Guest.DisplayAddress = OutOrders[Host].DisplayAddress;
+		}
+		UE_LOG(LogTemp, Log, TEXT("Round %d addresses: %d orders share into %d addresses (capacity %d, up to %d per address)."),
+			RoundNumber, OrderCount, OrderCount - SharedCount, AddressCapacity, PackagesPerAddress);
 	}
 }
 

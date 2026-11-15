@@ -164,6 +164,7 @@ public:
 	/** Updates warehouse loading and outcome state for the matching manifest line. */
 	void SetPackageLoadedForManifest(ADeliveryPackage* Package, bool bLoaded);
 	void SetPackageDeliveredForManifest(ADeliveryPackage* Package, bool bDelivered);
+	void SetPackageInParcelBoxForManifest(ADeliveryPackage* Package, bool bInParcelBox);
 	void SetPackageDamagedForManifest(ADeliveryPackage* Package, bool bDamaged);
 	void SetPackageDestroyedForManifest(ADeliveryPackage* Package, bool bDestroyed);
 
