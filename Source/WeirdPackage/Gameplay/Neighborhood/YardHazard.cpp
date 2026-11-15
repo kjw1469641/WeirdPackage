@@ -3,10 +3,16 @@
 #include "YardHazard.h"
 
 #include "Camera/PlayerCameraManager.h"
+#include "EngineUtils.h"
+#include "GameFramework/DamageType.h"
 #include "GameFramework/Pawn.h"
 #include "GameFramework/PlayerController.h"
+#include "Kismet/GameplayStatics.h"
 #include "Net/UnrealNetwork.h"
 #include "NeighborhoodGenerator.h"
+#include "WeirdPackage/Gameplay/DeliveryPackage.h"
+#include "WeirdPackage/Player/PlayerHealthComponent.h"
+#include "WeirdPackage/Player/WeirdPackageCharacter.h"
 
 AYardHazard::AYardHazard()
 {
@@ -39,7 +45,8 @@ bool AYardHazard::GetPlayerView(const APlayerController* PlayerController, float
 }
 
 void AYardHazard::ConfigureForYard(ANeighborhoodGenerator* InGenerator, EYardHazardType InHazardType, int32 InHouseIndex,
-	const FTransform& InYardFrame, float InYardHalfSize, float InHouseFrontOffset, int32 InHouseNumber, FName InDeliveryAddressId)
+	const FTransform& InYardFrame, float InYardHalfSize, float InHouseFrontOffset, int32 InHouseNumber, FName InDeliveryAddressId,
+	int32 InHazardLevel)
 {
 	Generator = InGenerator;
 	HazardType = InHazardType;
@@ -49,10 +56,15 @@ void AYardHazard::ConfigureForYard(ANeighborhoodGenerator* InGenerator, EYardHaz
 	HouseFrontOffset = InHouseFrontOffset;
 	HouseNumber = InHouseNumber;
 	DeliveryAddressId = InDeliveryAddressId;
+	HazardLevel = FMath::Clamp(InHazardLevel, 1, 3);
 }
 
 void AYardHazard::BeginPlay()
 {
+	if (HasYard())
+	{
+		ApplyHazardLevel(HazardLevel);
+	}
 	Super::BeginPlay();
 	if (HasYard())
 	{
@@ -76,6 +88,43 @@ FVector AYardHazard::YardToWorld(const FVector& YardLocation) const
 	return YardFrame.TransformPosition(YardLocation);
 }
 
+ADeliveryPackage* AYardHazard::FindHeldPackage(const AWeirdPackageCharacter* Character)
+{
+	if (!IsValid(Character) || !Character->GetWorld())
+	{
+		return nullptr;
+	}
+	for (TActorIterator<ADeliveryPackage> It(Character->GetWorld()); It; ++It)
+	{
+		if (It->HoldingCharacter == Character)
+		{
+			return *It;
+		}
+	}
+	return nullptr;
+}
+
+void AYardHazard::HitPlayer(AWeirdPackageCharacter* Character, float Damage, const FVector& LaunchVelocity)
+{
+	if (!HasAuthority() || !IsValid(Character) || (Character->HealthComponent && Character->HealthComponent->bIsDowned))
+	{
+		return;
+	}
+	// Drop first: a package still held while the player flies off would be dragged along.
+	if (ADeliveryPackage* Package = FindHeldPackage(Character))
+	{
+		Character->ForceReleasePackage(Package);
+	}
+	if (Damage > 0.0f)
+	{
+		UGameplayStatics::ApplyDamage(Character, Damage, nullptr, this, UDamageType::StaticClass());
+	}
+	if (!LaunchVelocity.IsNearlyZero())
+	{
+		Character->LaunchCharacter(LaunchVelocity, true, true);
+	}
+}
+
 void AYardHazard::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const
 {
 	Super::GetLifetimeReplicatedProps(OutLifetimeProps);
@@ -87,4 +136,5 @@ void AYardHazard::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifet
 	DOREPLIFETIME(AYardHazard, HouseFrontOffset);
 	DOREPLIFETIME(AYardHazard, HouseNumber);
 	DOREPLIFETIME(AYardHazard, DeliveryAddressId);
+	DOREPLIFETIME(AYardHazard, HazardLevel);
 }

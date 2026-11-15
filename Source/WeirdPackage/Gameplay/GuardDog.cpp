@@ -20,6 +20,13 @@ AGuardDog::AGuardDog()
 	DogMesh->SetCollisionProfileName(TEXT("BlockAllDynamic"));
 }
 
+void AGuardDog::ApplyHazardLevel(int32 Level)
+{
+	ChaseSpeed = FMath::Max(0.0f, ChaseSpeedByLevel.Get(Level));
+	AttackDamage = FMath::Max(0.0f, AttackDamageByLevel.Get(Level));
+	AttackCooldown = FMath::Max(0.1f, AttackCooldownByLevel.Get(Level));
+}
+
 void AGuardDog::BeginPlay()
 {
 	Super::BeginPlay();

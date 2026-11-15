@@ -54,6 +54,10 @@ public:
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Yard Hazard|Motion Light", meta = (ClampMin = "0.0"))
 	float OffDelay = 3.0f;
 
+	/** OffDelay per hazard level: the longer the light stays on, the longer the real door stays hidden. */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Yard Hazard|Motion Light|Level")
+	FYardHazardLevelValue OffDelayByLevel = FYardHazardLevelValue(2.0f, 3.0f, 5.0f);
+
 	/** Fake door distance from the real door along the front wall; the side follows the house number. */
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Yard Hazard|Motion Light", meta = (ClampMin = "0.0"))
 	float FakeDoorOffset = 350.0f;
@@ -73,6 +77,7 @@ public:
 
 protected:
 	virtual void BeginPlay() override;
+	virtual void ApplyHazardLevel(int32 Level) override;
 	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
 
 	UFUNCTION()

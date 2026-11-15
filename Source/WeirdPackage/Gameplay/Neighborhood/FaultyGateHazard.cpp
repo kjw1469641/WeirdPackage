@@ -51,6 +51,12 @@ AFaultyGateHazard::AFaultyGateHazard()
 	}
 }
 
+void AFaultyGateHazard::ApplyHazardLevel(int32 Level)
+{
+	LockChance = FMath::Clamp(LockChanceByLevel.Get(Level), 0.0f, 1.0f);
+	SlamChance = FMath::Clamp(SlamChanceByLevel.Get(Level), 0.0f, 1.0f);
+}
+
 void AFaultyGateHazard::BeginPlay()
 {
 	// Stand in the fence gap, facing the road (+X).

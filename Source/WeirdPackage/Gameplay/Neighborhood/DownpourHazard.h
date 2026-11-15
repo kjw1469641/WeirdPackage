@@ -47,14 +47,22 @@ public:
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Yard Hazard|Downpour")
 	TObjectPtr<UInstancedStaticMeshComponent> RainStreaks;
 
+	/** Generator-placed hazards take it from the ByLevel value for the round's hazard level. */
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Yard Hazard|Downpour", meta = (ClampMin = "0.0"))
 	float DryDuration = 6.0f;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Yard Hazard|Downpour|Level")
+	FYardHazardLevelValue DryDurationByLevel = FYardHazardLevelValue(8.0f, 6.0f, 4.0f);
 
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Yard Hazard|Downpour", meta = (ClampMin = "0.0"))
 	float GatheringDuration = 2.0f;
 
+	/** Generator-placed hazards take it from the ByLevel value for the round's hazard level. */
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Yard Hazard|Downpour", meta = (ClampMin = "0.1"))
 	float RainDuration = 8.0f;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Yard Hazard|Downpour|Level")
+	FYardHazardLevelValue RainDurationByLevel = FYardHazardLevelValue(6.0f, 8.0f, 10.0f);
 
 	/** Cloud bottom height above the yard ground; also how far up the open-sky check looks. */
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Yard Hazard|Downpour", meta = (ClampMin = "100.0"))
@@ -95,6 +103,7 @@ public:
 
 protected:
 	virtual void BeginPlay() override;
+	virtual void ApplyHazardLevel(int32 Level) override;
 
 	UFUNCTION()
 	void OnRep_RainState();

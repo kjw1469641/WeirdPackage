@@ -19,6 +19,19 @@ struct FGeneratedVillaAddress
 	FText DisplayAddress;
 };
 
+/** A module that joins the generation pools only from a given round on. */
+USTRUCT(BlueprintType)
+struct FVillaRoundGatedModule
+{
+	GENERATED_BODY()
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Villa|Modules")
+	TSubclassOf<AVillaModule> ModuleClass;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Villa|Modules", meta = (ClampMin = "1"))
+	int32 MinimumRound = 1;
+};
+
 /** Tunable rules and module pools for one family of villa layouts. */
 UCLASS(BlueprintType)
 class WEIRDPACKAGE_API UVillaGenerationDefinition : public UPrimaryDataAsset
@@ -117,7 +130,34 @@ public:
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Villa|Delivery", meta = (ClampMin = "0", ClampMax = "50"))
 	int32 MaxDecoyDoors = 3;
 
+	/**
+	 * Decoy doors always outnumber order doors by at least this many (on top of MaxDecoyDoors being a floor).
+	 * A layout that cannot fit them is rebuilt; the last-resort fallback layouts accept fewer.
+	 */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Villa|Delivery", meta = (ClampMin = "0", ClampMax = "50"))
+	int32 MinDecoyDoorsOverAddresses = 1;
+
 	/** Minimum distance between numbered doors on one floor, leaving room for packages at each door. */
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Villa|Delivery", meta = (ClampMin = "0.0"))
 	float MinDoorSpacing = 400.0f;
+
+	/** Modules (in any pool above) that stay out of rounds before their MinimumRound (long corridor, half floor). */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Villa|Modules")
+	TArray<FVillaRoundGatedModule> RoundGatedModules;
+
+	/** Removes the modules RoundGatedModules keeps out of this round. Call on a duplicate, never on the asset. */
+	void RemoveGatedModules(int32 RoundNumber)
+	{
+		for (const FVillaRoundGatedModule& Gate : RoundGatedModules)
+		{
+			if (RoundNumber < Gate.MinimumRound)
+			{
+				for (TArray<TSubclassOf<AVillaModule>>* Pool : {&EntranceModules, &ExpansionModules, &AnomalyModules, &LobbyModules,
+					&CorridorModules, &StairModules, &EndCapModules})
+				{
+					Pool->Remove(Gate.ModuleClass);
+				}
+			}
+		}
+	}
 };

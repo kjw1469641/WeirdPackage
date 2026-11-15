@@ -20,6 +20,12 @@ AShiftingHouseNumberHazard::AShiftingHouseNumberHazard()
 	SetRootComponent(HazardRoot);
 }
 
+void AShiftingHouseNumberHazard::ApplyHazardLevel(int32 Level)
+{
+	ShiftInterval = FMath::Max(0.1f, ShiftIntervalByLevel.Get(Level));
+	FakeChance = FMath::Clamp(FakeChanceByLevel.Get(Level), 0.0f, 1.0f);
+}
+
 void AShiftingHouseNumberHazard::BeginPlay()
 {
 	Super::BeginPlay();

@@ -5,6 +5,7 @@ ROUND_DEFINITION_PATH = "/Game/DA/DA_Round_Test"
 GAME_MODE_BP_PATH = "/Game/Game/BP_DeliveryGameMode"
 VILLA_DEFINITION_PATH = "/Game/DA/DA_VillaGeneration_Default"
 TEST_MAP_PATH = "/Game/Maps/DeliveryTestMap"
+ROW_SPACING = 140.0
 
 RECIPIENT_NAMES = [
     "김민수",
@@ -23,7 +24,24 @@ RECIPIENT_NAMES = [
     "문가영",
     "신태훈",
     "배나연",
+    "유하준",
+    "서지아",
+    "장민재",
+    "권소율",
+    "황도현",
+    "안예은",
+    "전시우",
+    "홍다인",
+    "고은찬",
+    "남궁별",
+    "류세아",
+    "차준서",
+    "노하린",
+    "구민결",
 ]
+
+# Truck cargo shelf slots: the most orders one round can have.
+ORDER_SLOT_COUNT = 18
 
 PACKAGE_BLUEPRINT_PATHS = {
     "carbonated": "/Game/testBP/BP_Package_Carbonated",
@@ -81,12 +99,13 @@ def build_package_selection_pool():
         for key, path in PACKAGE_BLUEPRINT_PATHS.items()
     }
     return [
-        make_package_candidate(classes["carbonated"], 4.0, 2.0, 1, 1, 2, 1.0),
-        make_package_candidate(classes["fragile_glass"], 3.0, 2.5, 1, 1, 2, 1.1),
-        make_package_candidate(classes["flowers"], 2.0, 3.0, 2, 2, 2, 1.4),
-        make_package_candidate(classes["vintage_mirror"], 0.75, 2.0, 3, 2, 1, 1.8),
-        make_package_candidate(classes["recipient_name_toy"], 0.5, 1.5, 3, 3, 1, 2.0),
-        make_package_candidate(classes["documents"], 2.5, 2.5, 1, 1, 2, 1.1),
+        # Repeats are fine (18 orders); only the rarest types keep a per-round cap. 0 = no cap.
+        make_package_candidate(classes["carbonated"], 4.0, 2.0, 1, 1, 0, 1.0),
+        make_package_candidate(classes["fragile_glass"], 3.0, 2.5, 1, 1, 0, 1.1),
+        make_package_candidate(classes["flowers"], 2.0, 3.0, 2, 2, 4, 1.4),
+        make_package_candidate(classes["vintage_mirror"], 0.75, 2.0, 3, 2, 3, 1.8),
+        make_package_candidate(classes["recipient_name_toy"], 0.5, 1.5, 3, 3, 2, 2.0),
+        make_package_candidate(classes["documents"], 2.5, 2.5, 1, 1, 0, 1.1),
     ]
 
 
@@ -103,36 +122,36 @@ def build_order_slots():
             required_for_round=False,
             delivery_rating_reward=0.5,
         )
-        for index in range(1, 7)
+        for index in range(1, ORDER_SLOT_COUNT + 1)
     ]
+
+
+# (first round, last round or 0, orders min, orders max, mandatory share, packages per address). Same ranges
+# as the world bands in configure_delivery_world_bands.py. Orders reach the 18-slot cap mid-game with few
+# mandatory ones; after that only the mandatory share rises (DA EndlessGrowth adds to it every round past the
+# last band). Until R6 every order has its own address; from R7 up to 2 packages may share one, only as far
+# as needed to keep decoy doors and houses outnumbering delivery ones.
+CONTRACT_BANDS = (
+    (1, 2, 3, 4, 0.5, 1),
+    (3, 4, 6, 8, 0.4, 1),
+    (5, 6, 10, 12, 0.3, 1),
+    (7, 8, 14, 16, 0.25, 2),
+    (9, 10, 18, 18, 0.25, 2),
+    (11, 0, 18, 18, 0.3, 2),
+)
 
 
 def build_contract_bands():
     return [
         unreal.DeliveryContractBand(
-            minimum_round_number=1,
-            maximum_round_number=2,
-            minimum_mandatory_orders=1,
-            maximum_mandatory_orders=2,
-            minimum_optional_orders=1,
-            maximum_optional_orders=2,
-        ),
-        unreal.DeliveryContractBand(
-            minimum_round_number=3,
-            maximum_round_number=4,
-            minimum_mandatory_orders=2,
-            maximum_mandatory_orders=3,
-            minimum_optional_orders=1,
-            maximum_optional_orders=2,
-        ),
-        unreal.DeliveryContractBand(
-            minimum_round_number=5,
-            maximum_round_number=0,
-            minimum_mandatory_orders=2,
-            maximum_mandatory_orders=3,
-            minimum_optional_orders=2,
-            maximum_optional_orders=3,
-        ),
+            minimum_round_number=first,
+            maximum_round_number=last,
+            minimum_orders=low,
+            maximum_orders=high,
+            mandatory_share=share,
+            maximum_packages_per_address=per_address,
+        )
+        for first, last, low, high, share, per_address in CONTRACT_BANDS
     ]
 
 
@@ -147,7 +166,8 @@ def configure_round_definition():
 
     definition.set_editor_property("randomize_display_addresses", True)
     definition.set_editor_property("min_display_address_floor", 1)
-    definition.set_editor_property("max_display_address_floor", 5)
+    # The round's villa height caps this further (world band MaximumVillaFloors).
+    definition.set_editor_property("max_display_address_floor", 10)
     definition.set_editor_property("min_display_room_number", 1)
     definition.set_editor_property("max_display_room_number", 8)
     definition.set_editor_property("randomize_recipient_names", True)
@@ -155,6 +175,7 @@ def configure_round_definition():
     definition.set_editor_property("package_selection_pool", build_package_selection_pool())
     definition.set_editor_property("order_slots", build_order_slots())
     definition.set_editor_property("contract_bands", build_contract_bands())
+    definition.set_editor_property("maximum_orders_per_round", ORDER_SLOT_COUNT)
 
     # The legacy arrays are retained in C++ as a compatibility fallback, but
     # this migrated asset uses only the generated six-slot contract system.
@@ -173,7 +194,7 @@ def configure_villa_delivery_addresses():
                 address_id="Delivery_{:02d}".format(index),
                 display_address="{}호".format(100 + index),
             )
-            for index in range(1, 7)
+            for index in range(1, ORDER_SLOT_COUNT + 1)
         ],
     )
     save_asset(VILLA_DEFINITION_PATH)
@@ -233,6 +254,22 @@ def configure_warehouse_spawn_points():
         actor.set_actor_label("Package Spawn {}".format(index))
         spawn_points_by_id[spawn_id] = actor
 
+    # Slots 7-18: two more rows behind 1-6, toward the truck (-Y). Move them in the editor if they clip anything.
+    for index in range(7, ORDER_SLOT_COUNT + 1):
+        spawn_id = "Warehouse_{:02d}".format(index)
+        if spawn_id in spawn_points_by_id:
+            continue
+        row, column = divmod(index - 7, 6)
+        source = spawn_points_by_id["Warehouse_{:02d}".format(column + 1)].get_actor_location()
+        location = unreal.Vector(source.x, source.y - ROW_SPACING * (row + 1), 0.0)
+        actor = actor_subsystem.spawn_actor_from_class(template_class, location, template_rotation)
+        if actor is None:
+            raise RuntimeError("Failed to create {}.".format(spawn_id))
+        actor.set_editor_property("spawn_point_id", spawn_id)
+        actor.set_actor_label("Package Spawn {}".format(index))
+        spawn_points_by_id[spawn_id] = actor
+        print("[CodexRoundSetup] added {} at ({:.0f}, {:.0f})".format(spawn_id, location.x, location.y))
+
     if not level_subsystem.save_current_level():
         raise RuntimeError("Failed to save {}.".format(TEST_MAP_PATH))
 
@@ -263,7 +300,7 @@ def verify_configuration():
 
     order_slots = list(definition.get_editor_property("order_slots"))
     contract_bands = list(definition.get_editor_property("contract_bands"))
-    if len(order_slots) != 6 or len(contract_bands) != 3:
+    if len(order_slots) != ORDER_SLOT_COUNT or len(contract_bands) != len(CONTRACT_BANDS):
         raise RuntimeError(
             "Unexpected generated contract data: slots={} bands={}".format(
                 len(order_slots), len(contract_bands)
@@ -274,7 +311,7 @@ def verify_configuration():
         str(slot.get_editor_property("delivery_address_id"))
         for slot in order_slots
     ]
-    expected_ids = ["Delivery_{:02d}".format(index) for index in range(1, 7)]
+    expected_ids = ["Delivery_{:02d}".format(index) for index in range(1, ORDER_SLOT_COUNT + 1)]
     if actual_ids != expected_ids:
         raise RuntimeError("Unexpected delivery address IDs: {}".format(actual_ids))
 
@@ -291,7 +328,7 @@ def verify_configuration():
             warehouse_ids.add(str(actor.get_editor_property("spawn_point_id")))
         except Exception:
             continue
-    expected_warehouse_ids = {"Warehouse_{:02d}".format(index) for index in range(1, 7)}
+    expected_warehouse_ids = {"Warehouse_{:02d}".format(index) for index in range(1, ORDER_SLOT_COUNT + 1)}
     if not expected_warehouse_ids.issubset(warehouse_ids):
         raise RuntimeError(
             "Missing warehouse spawn IDs: {}".format(
@@ -304,11 +341,20 @@ def verify_configuration():
     if game_mode_defaults.get_editor_property("round_definition") != definition:
         raise RuntimeError("BP_DeliveryGameMode does not reference DA_Round_Test.")
 
+    for band, spec in zip(contract_bands, CONTRACT_BANDS):
+        if band.get_editor_property("maximum_packages_per_address") != spec[5]:
+            raise RuntimeError("Packages per address did not save for round {}".format(spec[0]))
+        print("[CodexRoundSetup] contract R{}-{}: orders {}-{} mandatory share {:.2f}, up to {} per address".format(
+            band.get_editor_property("minimum_round_number"), band.get_editor_property("maximum_round_number") or "end",
+            band.get_editor_property("minimum_orders"), band.get_editor_property("maximum_orders"),
+            band.get_editor_property("mandatory_share"), band.get_editor_property("maximum_packages_per_address")))
+    if definition.get_editor_property("maximum_orders_per_round") != ORDER_SLOT_COUNT:
+        raise RuntimeError("maximum_orders_per_round is not {}".format(ORDER_SLOT_COUNT))
     print("[CodexRoundSetup] VERIFIED: /Game/DA/DA_Round_Test is configured.")
-    print("[CodexRoundSetup] VERIFIED: six generated order/address slots are available.")
-    print("[CodexRoundSetup] VERIFIED: 16 unique recipient names are available.")
-    print("[CodexRoundSetup] VERIFIED: five weighted package candidates are available.")
-    print("[CodexRoundSetup] VERIFIED: villa and warehouse both expose six matching slots.")
+    print("[CodexRoundSetup] VERIFIED: {} generated order/address slots are available.".format(ORDER_SLOT_COUNT))
+    print("[CodexRoundSetup] VERIFIED: {} unique recipient names are available.".format(len(names)))
+    print("[CodexRoundSetup] VERIFIED: {} weighted package candidates are available.".format(len(package_pool)))
+    print("[CodexRoundSetup] VERIFIED: villa and warehouse both expose {} matching slots.".format(ORDER_SLOT_COUNT))
     print("[CodexRoundSetup] VERIFIED: BP_DeliveryGameMode references DA_Round_Test.")
 
 

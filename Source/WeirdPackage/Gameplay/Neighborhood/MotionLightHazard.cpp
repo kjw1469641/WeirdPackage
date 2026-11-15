@@ -52,6 +52,11 @@ AMotionLightHazard::AMotionLightHazard()
 	Floodlight->SetCastShadows(false);
 }
 
+void AMotionLightHazard::ApplyHazardLevel(int32 Level)
+{
+	OffDelay = FMath::Max(0.0f, OffDelayByLevel.Get(Level));
+}
+
 void AMotionLightHazard::BeginPlay()
 {
 	// Root on the ground at the middle of the house's front wall, facing the road.

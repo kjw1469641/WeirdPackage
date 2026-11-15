@@ -50,4 +50,8 @@ struct FDeliveryManifestEntry
 	/** The package entered an unrecoverable area and can no longer be delivered. */
 	UPROPERTY(BlueprintReadOnly, Category = "Manifest")
 	bool bLost = false;
+
+	/** Left in a parcel box (real or mimic): counted only when the round ends, if the box was real. */
+	UPROPERTY(BlueprintReadOnly, Category = "Manifest")
+	bool bInParcelBox = false;
 };

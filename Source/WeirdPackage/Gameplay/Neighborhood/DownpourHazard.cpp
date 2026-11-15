@@ -57,6 +57,12 @@ ADownpourHazard::ADownpourHazard()
 	}
 }
 
+void ADownpourHazard::ApplyHazardLevel(int32 Level)
+{
+	DryDuration = FMath::Max(0.0f, DryDurationByLevel.Get(Level));
+	RainDuration = FMath::Max(0.1f, RainDurationByLevel.Get(Level));
+}
+
 void ADownpourHazard::BeginPlay()
 {
 	// Root on the ground in the middle of the front yard, between the house front wall and the fence, facing the road.

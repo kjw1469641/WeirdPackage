@@ -39,10 +39,21 @@ public:
 
 	/** Starting spots on the lawn, yard-local: X from the house front wall toward the road, Y along it. */
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Yard Hazard|Garden Ornament")
-	TArray<FVector2D> GnomeHomes = {FVector2D(450.0f, 380.0f), FVector2D(650.0f, -420.0f)};
+	TArray<FVector2D> GnomeHomes = {FVector2D(450.0f, 380.0f), FVector2D(650.0f, -420.0f), FVector2D(300.0f, 700.0f)};
+
+	/** How many of GnomeHomes get a gnome, per hazard level (hand-placed hazards use them all). */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Yard Hazard|Garden Ornament|Level")
+	FYardHazardLevelValue GnomeCountByLevel = FYardHazardLevelValue(1.0f, 2.0f, 3.0f);
 
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Yard Hazard|Garden Ornament", meta = (ClampMin = "0.0"))
 	float MoveSpeed = 120.0f;
+
+	/** MoveSpeed per hazard level. */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Yard Hazard|Garden Ornament|Level")
+	FYardHazardLevelValue MoveSpeedByLevel = FYardHazardLevelValue(90.0f, 120.0f, 160.0f);
+
+	/** Gnomes spawned this round (set from GnomeCountByLevel). */
+	int32 GnomeCount = MAX_int32;
 
 	/** Players this close can freeze a gnome by looking at it. */
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Yard Hazard|Garden Ornament", meta = (ClampMin = "0.0"))
@@ -99,6 +110,7 @@ public:
 
 protected:
 	virtual void BeginPlay() override;
+	virtual void ApplyHazardLevel(int32 Level) override;
 	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
 
 private:

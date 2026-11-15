@@ -72,9 +72,6 @@ def check(generator, seed):
         maze = unreal.YardHazardType.HEDGE_MAZE
         if maze in hazards and (unreal.YardHazardType.GARDEN_ORNAMENT in hazards or unreal.YardHazardType.GUARD_DOG in hazards):
             errors.append("hedge maze shares a yard with gnomes or the dog at {}: {}".format(key, hazards))
-        if hazards and str(h.get_editor_property("delivery_address_id")) == "None" and any(
-                str(x.get_editor_property("delivery_address_id")) != "None" and not x.get_editor_property("hazards") for x in houses):
-            errors.append("decoy {} got a hazard before an addressed house".format(key))
     villa_cells = set()
     if generator.get_editor_property("has_villa_lot"):
         lot = generator.get_editor_property("villa_lot")

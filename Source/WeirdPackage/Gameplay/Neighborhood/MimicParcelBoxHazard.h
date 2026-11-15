@@ -14,9 +14,12 @@ class UStaticMeshComponent;
 class UTextRenderComponent;
 
 /**
- * Yard hazard: a parcel box beside the front door that looks like the real drop point. A package left resting on
- * it is swallowed after a moment; a player who hits the box soon enough makes it spit the package back out,
- * otherwise the package is lost. The lid rattles while a player is near.
+ * Parcel box beside the front door, either a real one or a mimic that looks the same. A package left resting on
+ * either is taken in after a moment, and hitting the box gives everything back. A real box keeps its packages
+ * safe and, when the round ends, counts the ones addressed to its house as delivered (not before, so the HUD
+ * cannot tell the two apart). A mimic digests a package once RecoverWindow runs out, and it is lost.
+ * Tells by hazard level: the mimic's lid rattles when a player is near (shorter range, then none) and sits a
+ * little ajar (less each level); from level 2 both kinds also rattle now and then in the wind.
  */
 UCLASS(Blueprintable)
 class WEIRDPACKAGE_API AMimicParcelBoxHazard : public AYardHazard, public IInteractable
@@ -61,6 +64,10 @@ public:
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Yard Hazard|Mimic Box", meta = (ClampMin = "0.0"))
 	float SwallowDelay = 1.5f;
 
+	/** SwallowDelay per hazard level. */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Yard Hazard|Mimic Box|Level")
+	FYardHazardLevelValue SwallowDelayByLevel = FYardHazardLevelValue(2.5f, 1.5f, 0.8f);
+
 	/** A package moving faster than this (cm/s) does not count as resting. */
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Yard Hazard|Mimic Box", meta = (ClampMin = "0.0"))
 	float RestingSpeed = 30.0f;
@@ -68,6 +75,10 @@ public:
 	/** Seconds after swallowing during which hitting the box gets the package back. After that it is lost. */
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Yard Hazard|Mimic Box", meta = (ClampMin = "0.0"))
 	float RecoverWindow = 5.0f;
+
+	/** RecoverWindow per hazard level. */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Yard Hazard|Mimic Box|Level")
+	FYardHazardLevelValue RecoverWindowByLevel = FYardHazardLevelValue(7.0f, 5.0f, 3.0f);
 
 	/** The lid rattles while a player is within this distance. */
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Yard Hazard|Mimic Box", meta = (ClampMin = "0.0"))
@@ -93,8 +104,32 @@ public:
 	UFUNCTION(BlueprintPure, Category = "Yard Hazard|Mimic Box")
 	bool HasSwallowedPackages() const { return SwallowedPackageCount > 0; }
 
+	/** False for a real parcel box. Rolled on the server from FakeChance for generated boxes; placed boxes keep this. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Replicated, Category = "Yard Hazard|Mimic Box")
+	bool bIsMimic = true;
+
+	/** Chance a generated box is a mimic, per hazard level. */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Yard Hazard|Mimic Box|Level")
+	FYardHazardLevelValue FakeChanceByLevel = FYardHazardLevelValue(0.6f, 0.55f, 0.5f);
+
+	/** ReactDistance per hazard level (0 = the mimic never rattles at players). */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Yard Hazard|Mimic Box|Level")
+	FYardHazardLevelValue ReactDistanceByLevel = FYardHazardLevelValue(350.0f, 150.0f, 0.0f);
+
+	/** Degrees the mimic's lid stays open at rest, per hazard level (a real lid shuts flat). */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Yard Hazard|Mimic Box|Level")
+	FYardHazardLevelValue LidGapByLevel = FYardHazardLevelValue(4.0f, 2.5f, 1.2f);
+
+	/** Average seconds between wind rattles of any box, per hazard level (0 = no wind rattle). */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Yard Hazard|Mimic Box|Level")
+	FYardHazardLevelValue WindRattleIntervalByLevel = FYardHazardLevelValue(0.0f, 7.0f, 5.0f);
+
+	/** Server, at round end: a real box hands its packages for this house over as delivered. */
+	void SettleStoredDeliveries();
+
 protected:
 	virtual void BeginPlay() override;
+	virtual void ApplyHazardLevel(int32 Level) override;
 
 	UFUNCTION()
 	void OnRep_PlayerNearby();
@@ -139,6 +174,10 @@ private:
 	void UpdateLid(float DeltaSeconds);
 	void SpitOutPackages();
 	void ApplyColors();
+	void SetManifestInParcelBox(ADeliveryPackage* Package, bool bInBox) const;
+
+	/** Chance this generated box is a mimic (FakeChanceByLevel). */
+	float FakeChance = 1.0f;
 
 	/** Server: resting time per package on the box. */
 	TMap<TWeakObjectPtr<ADeliveryPackage>, float> RestingTimes;
@@ -152,4 +191,6 @@ private:
 	/** Local lid animation. */
 	float ChompTimeLeft = 0.0f;
 	float RattleTime = 0.0f;
+	float WindRattleTimeLeft = 0.0f;
+	float NextWindRattle = 0.0f;
 };

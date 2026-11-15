@@ -9,6 +9,7 @@
 #include "Net/UnrealNetwork.h"
 #include "TimerManager.h"
 #include "WeirdPackage/Gameplay/Data/PackageDefinition.h"
+#include "WeirdPackage/Gameplay/Neighborhood/MimicParcelBoxHazard.h"
 #include "WeirdPackage/Player/WeirdPackageCharacter.h"
 #include "WeirdPackage/Player/PlayerHealthComponent.h"
 #include "GameFramework/PlayerController.h"
@@ -104,6 +105,12 @@ bool AWeirdPackageGameState::TryEndDeliveryRound()
 		return false;
 	}
 
+	// Real parcel boxes hand over what they hold now; until the round ends nobody can tell real from mimic.
+	for (TActorIterator<AMimicParcelBoxHazard> It(GetWorld()); It; ++It)
+	{
+		It->SettleStoredDeliveries();
+	}
+
 	const int32 MissingRequiredPackageCount = FMath::Max(RequiredPackageCount - DeliveredPackageCount, 0);
 	if (MissingRequiredPackageCount > 0)
 	{
@@ -196,6 +203,23 @@ void AWeirdPackageGameState::SetPackageDeliveredForManifest(ADeliveryPackage* Pa
 		if (Entry->bDelivered != bDelivered)
 		{
 			Entry->bDelivered = bDelivered;
+			NotifyDeliveryManifestChanged();
+		}
+	}
+}
+
+void AWeirdPackageGameState::SetPackageInParcelBoxForManifest(ADeliveryPackage* Package, bool bInParcelBox)
+{
+	if (!HasAuthority())
+	{
+		return;
+	}
+
+	if (FDeliveryManifestEntry* Entry = FindManifestEntry(Package))
+	{
+		if (Entry->bInParcelBox != bInParcelBox)
+		{
+			Entry->bInParcelBox = bInParcelBox;
 			NotifyDeliveryManifestChanged();
 		}
 	}

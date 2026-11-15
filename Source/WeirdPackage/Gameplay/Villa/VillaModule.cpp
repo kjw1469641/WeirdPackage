@@ -354,7 +354,44 @@ void AVillaModule::UpdateBlockoutGeometry()
 			StairStepsMesh->AddInstance(FTransform(FRotator::ZeroRotator, Location, Scale));
 		};
 
-		if (StairStyle == EVillaStairStyle::HalfTurn)
+		if (StairStyle == EVillaStairStyle::SplitLevel)
+		{
+			// Flight, flat landing corridor at half height (doors live here), flight.
+			const int32 StepsPerFlight = FMath::Max(4, StairStepCount / 2);
+			const float FlightLength = FMath::Clamp(SafeLength * 0.25f, 300.0f, 600.0f);
+			const float LandingEnd = SafeLength - FlightLength;
+			const float HalfRise = VerticalRise * 0.5f;
+			const float StepDepth = FlightLength / static_cast<float>(StepsPerFlight);
+			for (int32 StepIndex = 0; StepIndex < StepsPerFlight; ++StepIndex)
+			{
+				const float FirstTop = HalfRise * static_cast<float>(StepIndex + 1) / static_cast<float>(StepsPerFlight);
+				AddSolidStep(FVector((StepIndex + 0.5f) * StepDepth, 0.0f, 0.0f), StepDepth + 1.0f, SafeWidth, FirstTop);
+				const float SecondTop = HalfRise + HalfRise * static_cast<float>(StepIndex + 1) / static_cast<float>(StepsPerFlight);
+				AddSolidStep(FVector(LandingEnd + (StepIndex + 0.5f) * StepDepth, 0.0f, 0.0f), StepDepth + 1.0f, SafeWidth, SecondTop);
+			}
+			AddSolidStep(FVector((FlightLength + LandingEnd) * 0.5f, 0.0f, 0.0f), LandingEnd - FlightLength + 1.0f, SafeWidth, HalfRise);
+			const float FlightRampLength = FMath::Sqrt(FMath::Square(FlightLength) + FMath::Square(HalfRise));
+			const float FlightPitch = FMath::RadiansToDegrees(FMath::Atan2(HalfRise, FlightLength));
+			ConfigureHiddenRamp(
+				StairRampCollisionA,
+				true,
+				FVector(FlightLength * 0.5f, 0.0f, HalfRise * 0.5f - SafeThickness * 0.5f + 2.0f),
+				FRotator(FlightPitch, 0.0f, 0.0f),
+				FVector((FlightRampLength + 4.0f) / 100.0f, SafeWidth / 100.0f, SafeThickness / 100.0f));
+			ConfigureHiddenRamp(
+				StairRampCollisionB,
+				true,
+				FVector(LandingEnd + FlightLength * 0.5f, 0.0f, HalfRise + HalfRise * 0.5f - SafeThickness * 0.5f + 2.0f),
+				FRotator(FlightPitch, 0.0f, 0.0f),
+				FVector((FlightRampLength + 4.0f) / 100.0f, SafeWidth / 100.0f, SafeThickness / 100.0f));
+			ConfigureHiddenRamp(
+				StairLandingCollision,
+				true,
+				FVector((FlightLength + LandingEnd) * 0.5f, 0.0f, HalfRise - SafeThickness * 0.5f + 2.0f),
+				FRotator::ZeroRotator,
+				FVector((LandingEnd - FlightLength + 4.0f) / 100.0f, SafeWidth / 100.0f, SafeThickness / 100.0f));
+		}
+		else if (StairStyle == EVillaStairStyle::HalfTurn)
 		{
 			const int32 StepsPerFlight = FMath::Max(4, StairStepCount / 2);
 			const float LandingDepth = FMath::Clamp(SafeLength * 0.22f, 160.0f, 300.0f);
