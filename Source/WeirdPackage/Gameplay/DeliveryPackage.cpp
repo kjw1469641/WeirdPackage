@@ -3,6 +3,7 @@
 #include "DeliveryPackage.h"
 
 #include "Components/StaticMeshComponent.h"
+#include "Components/SceneComponent.h"
 #include "DeliveryDropoffZone.h"
 #include "Engine/Engine.h"
 #include "Engine/World.h"
@@ -27,6 +28,10 @@ ADeliveryPackage::ADeliveryPackage()
 
 	PackageMesh = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("PackageMesh"));
 	SetRootComponent(PackageMesh);
+	LeftHandGrip = CreateDefaultSubobject<USceneComponent>(TEXT("LeftHandGrip"));
+	LeftHandGrip->SetupAttachment(PackageMesh);
+	RightHandGrip = CreateDefaultSubobject<USceneComponent>(TEXT("RightHandGrip"));
+	RightHandGrip->SetupAttachment(PackageMesh);
 	PackageMesh->SetCollisionProfileName(TEXT("PhysicsActor"));
 	PackageMesh->SetSimulatePhysics(true);
 	PackageMesh->SetIsReplicated(true);
@@ -39,10 +44,49 @@ ADeliveryPackage::ADeliveryPackage()
 	ExplosionForce->bImpulseVelChange = true;
 }
 
+bool ADeliveryPackage::GetHandGripWorldTransforms(FTransform& LeftGrip, FTransform& RightGrip) const
+{
+	LeftGrip = FTransform::Identity;
+	RightGrip = FTransform::Identity;
+	if (!IsValid(PackageMesh) || !PackageMesh->GetStaticMesh() || !IsValid(LeftHandGrip) || !IsValid(RightHandGrip))
+	{
+		return false;
+	}
+	LeftGrip = LeftHandGrip->GetComponentTransform();
+	RightGrip = RightHandGrip->GetComponentTransform();
+	if (bAutoHandGripsFromBounds)
+	{
+		FVector Min, Max;
+		PackageMesh->GetLocalBounds(Min, Max);
+		const FVector Center = (Min + Max) * 0.5;
+		const FTransform& MeshWorld = PackageMesh->GetComponentTransform();
+		// TransformVector includes scale: grip spacing follows scaled boxes too.
+		LeftGrip.AddToTranslation(MeshWorld.TransformVector(FVector(Center.X, Min.Y, Center.Z)));
+		RightGrip.AddToTranslation(MeshWorld.TransformVector(FVector(Center.X, Max.Y, Center.Z)));
+	}
+	// IK targets describe a pose, not a scale to apply to the character's hands.
+	LeftGrip.SetScale3D(FVector::OneVector);
+	RightGrip.SetScale3D(FVector::OneVector);
+	return true;
+}
+
 void ADeliveryPackage::BeginPlay()
 {
 	Super::BeginPlay();
 	ApplyPackageDefinition();
+
+	// Size: remember the small scale once (a dispatch snapshot may have set it already), then grow to full size.
+	if (HasAuthority() && PackageMesh)
+	{
+		if (BaseMeshScale.IsNearlyZero())
+		{
+			BaseMeshScale = PackageMesh->GetComponentScale();
+		}
+		if (!IsStoredInCargo())
+		{
+			PackageMesh->SetWorldScale3D(GetFullSizeMeshScale());
+		}
+	}
 
 	SetActorTickEnabled(HasAuthority() && !bIsMirrorDecoy && !bIsLost && UsesTimedPackageRule());
 	if (bIsLost)
@@ -257,12 +301,147 @@ bool ADeliveryPackage::TryClaim(AWeirdPackageCharacter* ClaimingCharacter)
 	return true;
 }
 
+void ADeliveryPackage::OnRep_HoldingCharacter()
+{
+	if (!PackageMesh || IsStoredInCargo() || IsSwallowed() || bIsLost)
+	{
+		return;
+	}
+	const bool bHeld = IsValid(HoldingCharacter);
+	PackageMesh->SetEnableGravity(!bHeld);
+	PackageMesh->CanCharacterStepUpOn = bHeld ? ECB_No : ECB_Yes;
+}
+
 void ADeliveryPackage::SetStoredInTruck(ADeliveryTruck* Truck)
 {
 	if (HasAuthority() && StoredInTruck != Truck)
 	{
 		StoredInTruck = Truck;
 		ForceNetUpdate();
+	}
+}
+
+float ADeliveryPackage::GetSizeScaleFactor() const
+{
+	switch (PackageSize)
+	{
+	case EPackageSize::Medium: return FMath::Max(1.0f, MediumSizeScale);
+	case EPackageSize::Large: return FMath::Max(1.0f, LargeSizeScale);
+	default: return 1.0f;
+	}
+}
+
+float ADeliveryPackage::GetThrowScale() const
+{
+	switch (PackageSize)
+	{
+	case EPackageSize::Medium: return FMath::Clamp(MediumThrowScale, 0.0f, 1.0f);
+	case EPackageSize::Large: return FMath::Clamp(LargeThrowScale, 0.0f, 1.0f);
+	default: return 1.0f;
+	}
+}
+
+FVector ADeliveryPackage::GetBaseMeshScale() const
+{
+	if (!BaseMeshScale.IsNearlyZero())
+	{
+		return BaseMeshScale;
+	}
+	return PackageMesh ? PackageMesh->GetComponentScale() / GetSizeScaleFactor() : FVector::OneVector;
+}
+
+FVector ADeliveryPackage::GetFullSizeMeshScale() const
+{
+	return GetBaseMeshScale() * GetSizeScaleFactor();
+}
+
+float ADeliveryPackage::GetEffectiveCarryDistanceOffset() const
+{
+	// A bigger box is held further out by the extra half depth, so its near face stays clear of the camera.
+	float ExtraHalfDepth = 0.0f;
+	if (PackageMesh && PackageMesh->GetStaticMesh())
+	{
+		const FVector Extent = PackageMesh->GetStaticMesh()->GetBounds().BoxExtent * GetBaseMeshScale();
+		ExtraHalfDepth = FMath::Max(Extent.X, Extent.Y) * (GetSizeScaleFactor() - 1.0f);
+	}
+	return CarryDistanceOffset + ExtraHalfDepth;
+}
+
+float ADeliveryPackage::GetEffectiveCarryDownOffset() const
+{
+	const float Lift = PackageSize == EPackageSize::Large ? LargeCarryLift
+		: PackageSize == EPackageSize::Medium ? MediumCarryLift
+		: 0.0f;
+	return CarryDownOffset - Lift;
+}
+
+void ADeliveryPackage::StartCargoInsertAnimation(const FTransform& TargetRelative)
+{
+	if (!HasAuthority() || !GetRootComponent())
+	{
+		return;
+	}
+	bCargoInsertAnimation = true;
+	CargoAnimationStart = GetRootComponent()->GetRelativeTransform();
+	CargoAnimationTarget = TargetRelative;
+	CargoAnimationStartTime = GetWorld()->GetTimeSeconds();
+	GetWorldTimerManager().SetTimer(CargoAnimationTimerHandle, this, &ADeliveryPackage::StepCargoAnimation, 1.0f / 60.0f, true);
+}
+
+void ADeliveryPackage::StartCargoExitAnimation()
+{
+	if (!HasAuthority() || !PackageMesh)
+	{
+		return;
+	}
+	bCargoInsertAnimation = false;
+	if (PackageSize == EPackageSize::Small)
+	{
+		GetWorldTimerManager().ClearTimer(CargoAnimationTimerHandle);
+		PackageMesh->SetWorldScale3D(GetFullSizeMeshScale());
+		return;
+	}
+	CargoAnimationStart.SetScale3D(PackageMesh->GetComponentScale());
+	CargoAnimationTarget.SetScale3D(GetFullSizeMeshScale());
+	CargoAnimationStartTime = GetWorld()->GetTimeSeconds();
+	GetWorldTimerManager().SetTimer(CargoAnimationTimerHandle, this, &ADeliveryPackage::StepCargoAnimation, 1.0f / 60.0f, true);
+}
+
+void ADeliveryPackage::StepCargoAnimation()
+{
+	USceneComponent* Root = GetRootComponent();
+	if (!Root || bIsLost)
+	{
+		GetWorldTimerManager().ClearTimer(CargoAnimationTimerHandle);
+		return;
+	}
+	const float Linear = FMath::Clamp((GetWorld()->GetTimeSeconds() - CargoAnimationStartTime) / FMath::Max(0.05f, CargoAnimationDuration), 0.0f, 1.0f);
+	const float Alpha = FMath::SmoothStep(0.0f, 1.0f, Linear);
+	if (bCargoInsertAnimation)
+	{
+		// Seated: slide along the attach parent's frame while the scale eases down to the small size.
+		FTransform Blended;
+		Blended.Blend(CargoAnimationStart, CargoAnimationTarget, Alpha);
+		Root->SetRelativeTransform(Blended);
+	}
+	else
+	{
+		// Taken out: only the scale; the carrier moves the box.
+		Root->SetWorldScale3D(FMath::Lerp(CargoAnimationStart.GetScale3D(), CargoAnimationTarget.GetScale3D(), Alpha));
+	}
+	ForceNetUpdate();
+	if (Linear >= 1.0f)
+	{
+		GetWorldTimerManager().ClearTimer(CargoAnimationTimerHandle);
+	}
+}
+
+void ADeliveryPackage::OnRep_PackageSize()
+{
+	// The server's mesh scale replicates as well; this only covers the first frames before it arrives.
+	if (PackageMesh && !IsStoredInCargo() && !BaseMeshScale.IsNearlyZero())
+	{
+		PackageMesh->SetWorldScale3D(GetFullSizeMeshScale());
 	}
 }
 
@@ -875,6 +1054,8 @@ void ADeliveryPackage::SpawnMirrorDecoy()
 	DecoyPackage->bRequiredForRound = false;
 	DecoyPackage->DeliveryRatingReward = 0.0f;
 	DecoyPackage->bIsMirrorDecoy = true;
+	DecoyPackage->PackageSize = PackageSize;
+	DecoyPackage->BaseMeshScale = GetBaseMeshScale();
 	UGameplayStatics::FinishSpawningActor(DecoyPackage, DecoyTransform);
 	if (DecoyPackage->PackageMesh && PackageMesh)
 	{
@@ -1223,4 +1404,6 @@ void ADeliveryPackage::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& Out
 	DOREPLIFETIME(ADeliveryPackage, HoldingCharacter);
 	DOREPLIFETIME(ADeliveryPackage, bIsLoadedForDispatch);
 	DOREPLIFETIME(ADeliveryPackage, StoredInTruck);
+	DOREPLIFETIME(ADeliveryPackage, PackageSize);
+	DOREPLIFETIME(ADeliveryPackage, BaseMeshScale);
 }

@@ -8,6 +8,7 @@
 #include "DeliveryPackage.generated.h"
 
 class UPrimitiveComponent;
+class USceneComponent;
 class URadialForceComponent;
 class UStaticMeshComponent;
 class UPackageDefinition;
@@ -53,6 +54,86 @@ public:
 
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Package")
 	TObjectPtr<UStaticMeshComponent> PackageMesh;
+
+	/** With automatic grips enabled these transforms are mesh-local offsets from each side of the mesh bounds. */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Package|Carry")
+	TObjectPtr<USceneComponent> LeftHandGrip;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Package|Carry")
+	TObjectPtr<USceneComponent> RightHandGrip;
+
+	/** Uses local -Y/+Y bounds for left/right. Disable to use the grip components as absolute mesh-local markers. */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Package|Carry")
+	bool bAutoHandGripsFromBounds = true;
+
+	/** Added to the character's normal hold distance (cm). Author in the package BP, not per-instance at runtime. */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Package|Carry", meta = (ClampMin = "-50.0", ClampMax = "150.0"))
+	float CarryDistanceOffset = 0.0f;
+
+	/** Added to the character's normal downward carry offset (cm). */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Package|Carry", meta = (ClampMin = "-50.0", ClampMax = "100.0"))
+	float CarryDownOffset = 0.0f;
+
+	/** Box size (small, medium, large). Set before FinishSpawning on the server, or per instance in the editor. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, ReplicatedUsing = OnRep_PackageSize, Category = "Package|Size")
+	EPackageSize PackageSize = EPackageSize::Small;
+
+	/** Mesh world scale at small size. Captured on the server at BeginPlay unless a dispatch snapshot already set it. */
+	UPROPERTY(Replicated, VisibleInstanceOnly, BlueprintReadOnly, Category = "Package|Size")
+	FVector BaseMeshScale = FVector::ZeroVector;
+
+	/** Uniform scale of a medium / large box relative to the small one. */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Package|Size", meta = (ClampMin = "1.0"))
+	float MediumSizeScale = 1.4f;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Package|Size", meta = (ClampMin = "1.0"))
+	float LargeSizeScale = 1.9f;
+
+	/** A carried medium / large box rides this much higher (cm), so the large one covers the middle of the view. */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Package|Size", meta = (ClampMin = "0.0"))
+	float MediumCarryLift = 10.0f;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Package|Size", meta = (ClampMin = "0.0"))
+	float LargeCarryLift = 38.0f;
+
+	/** Throw speed multiplier for a medium / large box (bigger boxes fly shorter). */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Package|Size", meta = (ClampMin = "0.0", ClampMax = "1.0"))
+	float MediumThrowScale = 0.7f;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Package|Size", meta = (ClampMin = "0.0", ClampMax = "1.0"))
+	float LargeThrowScale = 0.45f;
+
+	/** Seconds for the slide into a truck shelf slot (bigger boxes shrink meanwhile) and for growing back when taken out. */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Package|Size", meta = (ClampMin = "0.05"))
+	float CargoAnimationDuration = 0.3f;
+
+	UFUNCTION(BlueprintPure, Category = "Package|Size")
+	float GetSizeScaleFactor() const;
+
+	/** Multiplier on the player's throw speed for this box's size. */
+	UFUNCTION(BlueprintPure, Category = "Package|Size")
+	float GetThrowScale() const;
+
+	/** Small-size mesh scale; a seated package is shown at this scale. */
+	UFUNCTION(BlueprintPure, Category = "Package|Size")
+	FVector GetBaseMeshScale() const;
+
+	UFUNCTION(BlueprintPure, Category = "Package|Size")
+	FVector GetFullSizeMeshScale() const;
+
+	/** CarryDistanceOffset/CarryDownOffset plus what this box's size needs (clear of the camera, raised into view). */
+	float GetEffectiveCarryDistanceOffset() const;
+	float GetEffectiveCarryDownOffset() const;
+
+	/** Server: slide (and shrink) to TargetRelative, relative to the attach parent the package was just attached to. */
+	void StartCargoInsertAnimation(const FTransform& TargetRelative);
+
+	/** Server: grow back from the seated scale to full size after leaving a cargo slot. */
+	void StartCargoExitAnimation();
+
+	/** Current, visible package pose; hand IK must follow this instead of an unreplicated target anchor. */
+	UFUNCTION(BlueprintPure, Category = "Package|Carry")
+	bool GetHandGripWorldTransforms(FTransform& LeftGrip, FTransform& RightGrip) const;
 
 	/** Optional reusable data asset that configures this package's hidden rule. Replicated: restored packages set it at runtime. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Replicated, Category = "Package|Definition")
@@ -188,8 +269,12 @@ public:
 	bool bToyAwakened = false;
 
 	/** The one player currently allowed to move this package. Set only by the server. */
-	UPROPERTY(Replicated, VisibleAnywhere, BlueprintReadOnly, Category = "Package|Interaction")
+	UPROPERTY(ReplicatedUsing = OnRep_HoldingCharacter, VisibleAnywhere, BlueprintReadOnly, Category = "Package|Interaction")
 	TObjectPtr<AWeirdPackageCharacter> HoldingCharacter;
+
+	/** Clients mirror the carried physics state (no gravity, no stepping up) so the replicated box does not sag. */
+	UFUNCTION()
+	void OnRep_HoldingCharacter();
 
 	/** True after the package has been physically placed in the truck cargo area during loading. */
 	UPROPERTY(Replicated, VisibleAnywhere, BlueprintReadOnly, Category = "Package|Dispatch")
@@ -391,6 +476,16 @@ protected:
 
 	UFUNCTION()
 	void OnRep_StoredInTruck();
+
+	UFUNCTION()
+	void OnRep_PackageSize();
+
+	void StepCargoAnimation();
+	FTimerHandle CargoAnimationTimerHandle;
+	bool bCargoInsertAnimation = false;
+	float CargoAnimationStartTime = 0.0f;
+	FTransform CargoAnimationStart;
+	FTransform CargoAnimationTarget;
 
 	UFUNCTION()
 	void OnRep_Wetness();

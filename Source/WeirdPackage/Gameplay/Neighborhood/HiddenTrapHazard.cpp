@@ -2,6 +2,7 @@
 
 #include "HiddenTrapHazard.h"
 
+#include "Components/BoxComponent.h"
 #include "Components/SceneComponent.h"
 #include "Components/StaticMeshComponent.h"
 #include "Engine/StaticMesh.h"
@@ -23,6 +24,11 @@ namespace
 	constexpr float HiddenTrapDoorClearance = 220.0f;
 	constexpr float HiddenTrapFenceClearance = 60.0f;
 	constexpr float HiddenTrapPathHalfWidth = 110.0f;
+	/** Aim box around a held trap: wider and lower than the victim's capsule, so its top and sides are what you hit. */
+	const FVector HiddenTrapAimExtent(60.0f, 60.0f, 50.0f);
+	/** Progress bar above the trapped player's head. */
+	constexpr float HiddenTrapBarHeight = 215.0f;
+	const FVector HiddenTrapBarSize(80.0f, 6.0f, 9.0f);
 }
 
 AHiddenTrapHazard::AHiddenTrapHazard()
@@ -51,6 +57,21 @@ void AHiddenTrapHazard::BeginPlay()
 	if (HasAuthority())
 	{
 		PlaceTraps();
+		const FTransform Frame = GetActorTransform();
+		for (int32 TrapIndex = 0; TrapIndex < Traps.Num(); ++TrapIndex)
+		{
+			FActorSpawnParameters Params;
+			Params.Owner = this;
+			Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+			Params.bDeferConstruction = true;
+			const FTransform HandleTransform(Frame.GetRotation(), Frame.TransformPosition(Traps[TrapIndex].YardLocation));
+			if (AHiddenTrapHandle* Handle = GetWorld()->SpawnActor<AHiddenTrapHandle>(AHiddenTrapHandle::StaticClass(), HandleTransform, Params))
+			{
+				Handle->Hazard = this;
+				Handle->TrapIndex = TrapIndex;
+				Handle->FinishSpawning(HandleTransform);
+			}
+		}
 	}
 	RebuildVisuals();
 }
@@ -69,6 +90,17 @@ void AHiddenTrapHazard::EndPlay(const EEndPlayReason::Type EndPlayReason)
 		}
 	}
 	RootedCharacters.Reset();
+	if (HasAuthority())
+	{
+		for (AHiddenTrapHandle* Handle : Handles)
+		{
+			if (IsValid(Handle))
+			{
+				Handle->Destroy();
+			}
+		}
+	}
+	Handles.Reset();
 	Super::EndPlay(EndPlayReason);
 }
 
@@ -206,71 +238,62 @@ void AHiddenTrapHazard::ApplyVictimMovement()
 	RootedCharacters = MoveTemp(Held);
 }
 
-bool AHiddenTrapHazard::CanInteract_Implementation(AWeirdPackageCharacter* InteractingCharacter) const
+bool AHiddenTrapHazard::CanWorkOnTrap(int32 TrapIndex, const AWeirdPackageCharacter* Character) const
 {
-	if (!IsValid(InteractingCharacter))
+	if (!IsValid(Character) || !Traps.IsValidIndex(TrapIndex) || Traps[TrapIndex].State != 1)
 	{
 		return false;
 	}
-	if (FindTrapFor(InteractingCharacter) != INDEX_NONE)
+	const FHiddenTrap& Trap = Traps[TrapIndex];
+	if (Trap.Victim == Character)
 	{
 		return true;
 	}
-	const FTransform Frame = GetActorTransform();
-	return Traps.ContainsByPredicate([this, &Frame, InteractingCharacter](const FHiddenTrap& Trap)
-	{
-		return Trap.State == 1
-			&& FVector::Dist2D(Frame.TransformPosition(Trap.YardLocation), InteractingCharacter->GetActorLocation()) <= HelpDistance;
-	});
+	// A teammate stuck in a trap of their own cannot help anyone.
+	return FindTrapFor(Character) == INDEX_NONE
+		&& FVector::Dist2D(GetActorTransform().TransformPosition(Trap.YardLocation), Character->GetActorLocation()) <= HelpDistance;
 }
 
-FText AHiddenTrapHazard::GetInteractionPrompt_Implementation(AWeirdPackageCharacter* InteractingCharacter) const
+FText AHiddenTrapHazard::GetTrapPrompt(int32 TrapIndex, const AWeirdPackageCharacter* Character) const
 {
-	const int32 OwnTrap = FindTrapFor(InteractingCharacter);
-	if (OwnTrap != INDEX_NONE)
+	if (!Traps.IsValidIndex(TrapIndex))
 	{
-		return FText::Format(NSLOCTEXT("HiddenTrap", "PromptStruggle", "덫에서 빠져나오기 ({0}%)"),
-			FText::AsNumber(FMath::RoundToInt(Traps[OwnTrap].Progress * 100.0f)));
+		return FText::GetEmpty();
 	}
-	return NSLOCTEXT("HiddenTrap", "PromptPry", "덫 벌려서 풀어주기");
+	const FText Percent = FText::AsNumber(FMath::RoundToInt(Traps[TrapIndex].Progress * 100.0f));
+	if (Traps[TrapIndex].Victim == Character)
+	{
+		return FText::Format(NSLOCTEXT("HiddenTrap", "PromptStruggle", "덫에서 빠져나오기 [E 연타] {0}%"), Percent);
+	}
+	return FText::Format(NSLOCTEXT("HiddenTrap", "PromptPry", "덫 벌려서 풀어주기 [E] {0}%"), Percent);
 }
 
-void AHiddenTrapHazard::Interact_Implementation(AWeirdPackageCharacter* InteractingCharacter)
+void AHiddenTrapHazard::WorkOnTrap(int32 TrapIndex, AWeirdPackageCharacter* Character)
 {
-	if (!HasAuthority() || !IsValid(InteractingCharacter))
-	{
-		return;
-	}
-	// The trapped player works on their own trap; anyone else helps the nearest trapped teammate.
-	int32 TrapIndex = FindTrapFor(InteractingCharacter);
-	const bool bSelf = TrapIndex != INDEX_NONE;
-	if (!bSelf)
-	{
-		const FTransform Frame = GetActorTransform();
-		float BestDistance = HelpDistance;
-		for (int32 Index = 0; Index < Traps.Num(); ++Index)
-		{
-			const float Distance = FVector::Dist2D(Frame.TransformPosition(Traps[Index].YardLocation), InteractingCharacter->GetActorLocation());
-			if (Traps[Index].State == 1 && Distance <= BestDistance)
-			{
-				BestDistance = Distance;
-				TrapIndex = Index;
-			}
-		}
-	}
-	if (TrapIndex == INDEX_NONE)
+	if (!HasAuthority() || !CanWorkOnTrap(TrapIndex, Character))
 	{
 		return;
 	}
 	FHiddenTrap& Trap = Traps[TrapIndex];
+	const bool bSelf = Trap.Victim == Character;
 	Trap.Progress += 1.0f / static_cast<float>(bSelf ? SelfEscapePresses : FMath::Max(1, HelperPresses));
 	if (Trap.Progress >= 1.0f - KINDA_SMALL_NUMBER)
 	{
 		ReleaseTrap(TrapIndex);
 		return;
 	}
+	UpdateVisuals();
 	MulticastStruggle(TrapIndex, Trap.Progress);
 	ForceNetUpdate();
+}
+
+void AHiddenTrapHazard::RegisterHandle(AHiddenTrapHandle* Handle)
+{
+	if (IsValid(Handle))
+	{
+		Handles.AddUnique(Handle);
+		Handle->Refresh();
+	}
 }
 
 void AHiddenTrapHazard::OnRep_Traps()
@@ -313,10 +336,8 @@ void AHiddenTrapHazard::RebuildVisuals()
 		Part->SetStaticMesh(Mesh);
 		Part->SetMobility(EComponentMobility::Movable);
 		Part->SetCastShadow(false);
-		// Visible to the interaction trace only, so a held trap can be pried; nobody trips over it.
-		Part->SetCollisionEnabled(ECollisionEnabled::QueryOnly);
-		Part->SetCollisionResponseToAllChannels(ECR_Ignore);
-		Part->SetCollisionResponseToChannel(ECC_Visibility, ECR_Block);
+		// Pure visuals: the trap handle takes the interaction trace, and nobody trips over the trap.
+		Part->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 		if (TrapMaterial)
 		{
 			Part->SetMaterial(0, TrapMaterial);
@@ -355,6 +376,13 @@ void AHiddenTrapHazard::UpdateVisuals()
 			Jaw->SetRelativeScale3D(HiddenTrapJawSize / 100.0f);
 		}
 	}
+	for (AHiddenTrapHandle* Handle : Handles)
+	{
+		if (IsValid(Handle))
+		{
+			Handle->Refresh();
+		}
+	}
 }
 
 void AHiddenTrapHazard::MulticastTrapSprung_Implementation(int32 TrapIndex, AWeirdPackageCharacter* Victim)
@@ -385,4 +413,107 @@ void AHiddenTrapHazard::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& Ou
 {
 	Super::GetLifetimeReplicatedProps(OutLifetimeProps);
 	DOREPLIFETIME(AHiddenTrapHazard, Traps);
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Trap handle
+
+AHiddenTrapHandle::AHiddenTrapHandle()
+{
+	PrimaryActorTick.bCanEverTick = false;
+	bReplicates = true;
+	bAlwaysRelevant = true;
+	SetReplicatingMovement(false);
+
+	HandleRoot = CreateDefaultSubobject<USceneComponent>(TEXT("HandleRoot"));
+	SetRootComponent(HandleRoot);
+	// The aim box sits on the ground around the trap.
+	AimBox = CreateDefaultSubobject<UBoxComponent>(TEXT("AimBox"));
+	AimBox->SetupAttachment(HandleRoot);
+	AimBox->SetRelativeLocation(FVector(0.0f, 0.0f, HiddenTrapAimExtent.Z));
+	AimBox->SetBoxExtent(HiddenTrapAimExtent);
+	AimBox->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	AimBox->SetCollisionResponseToAllChannels(ECR_Ignore);
+	AimBox->SetCollisionResponseToChannel(ECC_Visibility, ECR_Block);
+	AimBox->SetCanEverAffectNavigation(false);
+
+	UStaticMesh* Cube = LoadObject<UStaticMesh>(nullptr, TEXT("/Engine/BasicShapes/Cube.Cube"));
+	for (TObjectPtr<UStaticMeshComponent>* Bar : {&BarBack, &BarFill})
+	{
+		*Bar = CreateDefaultSubobject<UStaticMeshComponent>(Bar == &BarBack ? TEXT("BarBack") : TEXT("BarFill"));
+		(*Bar)->SetupAttachment(HandleRoot);
+		(*Bar)->SetStaticMesh(Cube);
+		(*Bar)->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+		(*Bar)->SetCastShadow(false);
+		(*Bar)->SetVisibility(false);
+	}
+}
+
+void AHiddenTrapHandle::BeginPlay()
+{
+	Super::BeginPlay();
+	UMaterialInterface* BaseMaterial = LoadObject<UMaterialInterface>(nullptr, TEXT("/Engine/BasicShapes/BasicShapeMaterial.BasicShapeMaterial"));
+	for (UStaticMeshComponent* Bar : {BarBack.Get(), BarFill.Get()})
+	{
+		if (UMaterialInstanceDynamic* Material = BaseMaterial ? UMaterialInstanceDynamic::Create(BaseMaterial, this) : nullptr)
+		{
+			Material->SetVectorParameterValue(TEXT("Color"), Bar == BarBack ? FLinearColor(0.03f, 0.03f, 0.03f) : FLinearColor(1.0f, 0.55f, 0.05f));
+			Bar->SetMaterial(0, Material);
+		}
+	}
+	OnRep_Hazard();
+}
+
+void AHiddenTrapHandle::OnRep_Hazard()
+{
+	if (IsValid(Hazard))
+	{
+		Hazard->RegisterHandle(this);
+	}
+}
+
+void AHiddenTrapHandle::Refresh()
+{
+	const FHiddenTrap* Trap = IsValid(Hazard) && Hazard->Traps.IsValidIndex(TrapIndex) ? &Hazard->Traps[TrapIndex] : nullptr;
+	const bool bHolding = Trap && Trap->State == 1;
+	AimBox->SetCollisionEnabled(bHolding ? ECollisionEnabled::QueryOnly : ECollisionEnabled::NoCollision);
+	BarBack->SetVisibility(bHolding);
+	BarFill->SetVisibility(bHolding);
+	if (!bHolding)
+	{
+		return;
+	}
+	const float BarZ = HiddenTrapBarHeight;
+	const float Progress = FMath::Clamp(Trap->Progress, 0.0f, 1.0f);
+	BarBack->SetRelativeLocation(FVector(0.0f, 0.0f, BarZ));
+	BarBack->SetRelativeScale3D(HiddenTrapBarSize / 100.0f);
+	// The fill grows from the left end and sits just proud of the backing on both faces.
+	const float FillLength = FMath::Max(0.5f, HiddenTrapBarSize.X * Progress);
+	BarFill->SetRelativeLocation(FVector(-HiddenTrapBarSize.X * 0.5f + FillLength * 0.5f, 0.0f, BarZ));
+	BarFill->SetRelativeScale3D(FVector(FillLength, HiddenTrapBarSize.Y + 1.0f, HiddenTrapBarSize.Z + 1.0f) / 100.0f);
+}
+
+bool AHiddenTrapHandle::CanInteract_Implementation(AWeirdPackageCharacter* InteractingCharacter) const
+{
+	return IsValid(Hazard) && Hazard->CanWorkOnTrap(TrapIndex, InteractingCharacter);
+}
+
+FText AHiddenTrapHandle::GetInteractionPrompt_Implementation(AWeirdPackageCharacter* InteractingCharacter) const
+{
+	return IsValid(Hazard) ? Hazard->GetTrapPrompt(TrapIndex, InteractingCharacter) : FText::GetEmpty();
+}
+
+void AHiddenTrapHandle::Interact_Implementation(AWeirdPackageCharacter* InteractingCharacter)
+{
+	if (HasAuthority() && IsValid(Hazard))
+	{
+		Hazard->WorkOnTrap(TrapIndex, InteractingCharacter);
+	}
+}
+
+void AHiddenTrapHandle::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const
+{
+	Super::GetLifetimeReplicatedProps(OutLifetimeProps);
+	DOREPLIFETIME(AHiddenTrapHandle, Hazard);
+	DOREPLIFETIME(AHiddenTrapHandle, TrapIndex);
 }

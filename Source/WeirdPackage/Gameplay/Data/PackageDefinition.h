@@ -32,6 +32,18 @@ enum class EPackageMaterial : uint8
 };
 
 /**
+ * Box size, independent of rule and material. Set per order (more medium and large boxes in later rounds).
+ * Bigger boxes are scaled up copies: heavier, harder to see past, and shrink to fit a truck shelf slot.
+ */
+UENUM(BlueprintType)
+enum class EPackageSize : uint8
+{
+	Small UMETA(DisplayName = "Small"),
+	Medium UMETA(DisplayName = "Medium"),
+	Large UMETA(DisplayName = "Large"),
+};
+
+/**
  * Reusable data for a package type. Individual package actors still own their
  * delivery address; this asset describes what the package is and how it reacts.
  */

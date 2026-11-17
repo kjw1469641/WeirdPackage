@@ -49,8 +49,17 @@ struct FVillaModulePlacement
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Villa|Generated")
 	FName ModuleId;
 
+	/** Whole floor (0 = ground). A half floor counts as the floor below it, so its doors carry that floor's numbers. */
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Villa|Generated")
 	int32 FloorIndex = 0;
+
+	/** Height in half floors (0 ground, 1 the half floor above it, 2 the first floor up, ...). */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Villa|Generated")
+	int32 LevelIndex = 0;
+
+	/** On a half floor (odd LevelIndex). */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Villa|Generated")
+	bool bHalfFloor = false;
 
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Villa|Generated")
 	FName DeliveryAddressId;
@@ -74,6 +83,10 @@ struct FVillaModulePlacement
 	/** Exit sockets that are connected to child modules. Every other exit stays blocked by its owning module. */
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Villa|Generated")
 	TArray<int32> OpenExitConnectorIndices;
+
+	/** Open exits that lead into another module's exit instead of a child (loops). Also listed in OpenExitConnectorIndices. */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Villa|Generated")
+	TArray<int32> LoopExitConnectorIndices;
 
 	/** True for the guaranteed route grown before optional branches. */
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Villa|Generated")
@@ -166,6 +179,96 @@ public:
 	/** Test aid: modules kept for later rounds (long corridor, half floor) may appear from round 1. Keep off. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Villa|Hazards")
 	bool bDebugUnlockRoundGatedModules = false;
+
+	/**
+	 * Half floors: a stair module that rises half a floor (BP_VillaModule_SplitLevel, from round 5) leads to a whole
+	 * floor of corridors in between, whose doors carry the numbers of the floor below. Chance that a floor change on
+	 * the main path goes through a half floor when that module is available.
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Villa|Half Floor", meta = (ClampMin = "0.0", ClampMax = "1.0"))
+	float HalfFloorChance = 0.5f;
+
+	/** The main path stays at least this many modules on a half floor before it climbs on, so the half floor is big. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Villa|Half Floor", meta = (ClampMin = "1"))
+	int32 MinHalfFloorMainModules = 4;
+
+	/**
+	 * Loops: two unused exits of different modules that happen to meet face to face are opened into each other with
+	 * this chance, so a corridor sometimes leads back round to one already walked.
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Villa|Generation", meta = (ClampMin = "0.0", ClampMax = "1.0"))
+	float LoopConnectionChance = 0.75f;
+
+	/**
+	 * Loop bridges: after the tree is grown, up to this many pairs of unused exits on the same level are joined by a
+	 * short chain of plain corridors and corners. Works because every module's sockets sit on the 600 cm lattice.
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Villa|Generation", meta = (ClampMin = "0"))
+	int32 MaxLoopsPerVilla = 3;
+
+	/** Longest chain of modules a loop bridge may use. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Villa|Generation", meta = (ClampMin = "1", ClampMax = "6"))
+	int32 MaxLoopBridgeModules = 6;
+
+	/** Two exits are only joined when the walk between their modules through the tree is at least this many modules, so a loop is a real detour. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Villa|Generation", meta = (ClampMin = "2"))
+	int32 MinLoopTreeDistance = 5;
+
+	/**
+	 * Every floor named on a warehouse label gets at least (its orders + this many) unit door slots: branches grow
+	 * from short floors first. Without enough doors an order would end up behind another floor's door.
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Villa|Generation", meta = (ClampMin = "0"))
+	int32 LabelFloorSpareDoors = 2;
+
+	/** Branches may add up to this many modules beyond the round's module count to give short floors their doors. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Villa|Generation", meta = (ClampMin = "0"))
+	int32 LabelFloorExtraModules = 8;
+
+	/** Link bans: a stair never follows a stair directly, an anomaly never follows an anomaly. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Villa|Generation")
+	bool bDisallowStairAfterStair = true;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Villa|Generation")
+	bool bDisallowAnomalyAfterAnomaly = true;
+
+	/** Depth (modules from the entrance) at which modules' DeepWeightScale and the deep anomaly scale fully apply. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Villa|Generation", meta = (ClampMin = "1"))
+	int32 DepthWeightFullDepth = 12;
+
+	/** The main path's anomaly chance (22%) is scaled from the first value near the entrance to the second deep inside. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Villa|Generation", meta = (ClampMin = "0.0"))
+	FVector2D AnomalyChanceDepthScale = FVector2D(0.4f, 1.6f);
+
+	/**
+	 * Main-path backtracking (as DunGen): when the route is stuck, the last main-path module is taken out and the
+	 * one before it tries its other exits. Up to this many in a row, and BacktrackTotalLimit per attempt.
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Villa|Generation", meta = (ClampMin = "0"))
+	int32 BacktrackConsecutiveLimit = 5;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Villa|Generation", meta = (ClampMin = "0"))
+	int32 BacktrackTotalLimit = 20;
+
+	/** Test aid: each listed module is placed once, at the first depth it allows (main path first, then branches). Keep empty. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Villa|Generation|Debug")
+	TArray<TSubclassOf<AVillaModule>> DebugForcedModules;
+
+	/** No hazards in corridors closer to the entrance than this (modules), so the way in stays calm. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Villa|Hazards", meta = (ClampMin = "1"))
+	int32 HazardSafeDepth = 3;
+
+	/** Two hazards of the same kind keep at least this far apart (cm). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Villa|Hazards", meta = (ClampMin = "0.0"))
+	float MinSameHazardSpacing = 1500.0f;
+
+	/** Deeper corridors are this many times likelier to get a hazard than the shallowest ones. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Villa|Hazards", meta = (ClampMin = "1.0"))
+	float DeepHazardPreference = 3.0f;
+
+	/** Corridors in the deepest third get this much more hazard level (max 3). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Villa|Hazards", meta = (ClampMin = "0", ClampMax = "2"))
+	int32 DeepHazardLevelBonus = 1;
 
 	/** Floor trap hole length (cm): jumpable with a running jump, not with a walking one. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Villa|Hazards")

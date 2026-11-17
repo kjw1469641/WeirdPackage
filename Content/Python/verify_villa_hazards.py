@@ -50,6 +50,7 @@ def main():
         split_modules = 0
         long_modules = 0
         half_floor_numbers = set()
+        half_floor_modules = 0
         for seed in range(1, SEEDS + 1):
             if not generator.generate_villa_layout(seed):
                 log("  {} seed {}: generation failed".format(label, seed))
@@ -60,14 +61,17 @@ def main():
                 long_modules += 1 if "ExtraLong" in name else 0
                 if "SplitLevel" in name:
                     split_modules += 1
+                if placement.get_editor_property("half_floor"):
+                    # Half floor: a whole floor of corridors whose doors carry the numbers of the floor below.
+                    half_floor_modules += 1
                     floor = placement.get_editor_property("floor_index") + 1
                     for door in placement.get_editor_property("doors"):
                         unit = door.get_editor_property("unit_number")
-                        if unit and unit // 100 not in (floor, floor + 1):
+                        if unit and unit // 100 != floor:
                             errors += 1
-                            log("  {} seed {}: half-floor door {} is not floor {} or {}".format(label, seed, unit, floor, floor + 1))
+                            log("  {} seed {}: half-floor door {} is not floor {}".format(label, seed, unit, floor))
                         if unit:
-                            half_floor_numbers.add(unit // 100 - floor)
+                            half_floor_numbers.add(unit)
             sets = [a for a in actor_subsystem.get_all_level_actors() if isinstance(a, unreal.VillaCorridorHazards)]
             for hazard_set in sets:
                 index = hazard_set.get_editor_property("placement_index")
@@ -116,8 +120,8 @@ def main():
                     log("  {} seed {} module {}: {}".format(label, seed, index, "; ".join(problems)))
         log("{}: wanted {} x {} seeds, placed {} (max {} in one corridor) {}".format(
             label, hazards, SEEDS, placed_total, stacked_max, by_type))
-        log("  {}: extra-long corridors {}, split levels {}, half-floor doors use floor offsets {}".format(
-            label, long_modules, split_modules, sorted(half_floor_numbers)))
+        log("  {}: extra-long corridors {}, half flights {}, half-floor modules {}, half-floor doors {}".format(
+            label, long_modules, split_modules, half_floor_modules, sorted(half_floor_numbers)))
     generator.clear_generated_actors()
     actor_subsystem.destroy_actor(generator)
     log("DONE errors={}".format(errors))

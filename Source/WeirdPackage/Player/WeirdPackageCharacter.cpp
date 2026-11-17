@@ -3,8 +3,10 @@
 #include "WeirdPackageCharacter.h"
 
 #include "Camera/CameraComponent.h"
+#include "Components/CapsuleComponent.h"
 #include "Components/PrimitiveComponent.h"
 #include "Components/SceneComponent.h"
+#include "Components/SkeletalMeshComponent.h"
 #include "Components/SpotLightComponent.h"
 #include "Components/WidgetComponent.h"
 #include "EnhancedInputComponent.h"
@@ -33,7 +35,7 @@ AWeirdPackageCharacter::AWeirdPackageCharacter()
 	HealthComponent->OnDowned.AddDynamic(this, &AWeirdPackageCharacter::HandlePlayerDowned);
 	PackagePhysicsHandle = CreateDefaultSubobject<UPhysicsHandleComponent>(TEXT("PackagePhysicsHandle"));
 	// Retained only so pre-existing Blueprint assets referencing this component remain valid.
-	// Actual carrying uses the kinematic PackageCarryAnchor target below, not a spring constraint.
+	// Actual carrying is DriveHeldPackage (bounded force toward PackageCarryAnchor), not this handle.
 	PackagePhysicsHandle->LinearStiffness = 12000.0f;
 	PackagePhysicsHandle->LinearDamping = 3000.0f;
 	PackagePhysicsHandle->AngularStiffness = 8000.0f;
@@ -100,6 +102,88 @@ void AWeirdPackageCharacter::Tick(float DeltaSeconds)
 		UpdateHeldPackageTarget(DeltaSeconds);
 		UpdateHeldPackageInspection();
 	}
+
+	if (HasAuthority() && HasHeldPackage())
+	{
+		DriveHeldPackage(DeltaSeconds);
+	}
+}
+
+void AWeirdPackageCharacter::DriveHeldPackage(float DeltaSeconds)
+{
+	UPrimitiveComponent* HeldComponent = NetworkHeldComponent;
+	if (!IsValid(HeldComponent) || !bHasHeldTarget || !HeldComponent->IsSimulatingPhysics() || DeltaSeconds <= 0.0f)
+	{
+		return;
+	}
+
+	HeldPackageHoldTime += DeltaSeconds;
+
+	// Snagged: the box stayed behind (door frame, shelf edge) while the carrier walked on, so it slips out of the hands.
+	// Being pushed back toward the body by a wall never counts, because only distance beyond the hold point does.
+	if (HeldPackageBreakDistance > 0.0f && HeldPackageHoldTime > 0.5f)
+	{
+		const float MaxReach = FVector::Dist(GetPawnViewLocation(), HeldTargetLocation) + HeldPackageBreakDistance;
+		if (FVector::Dist(GetPawnViewLocation(), HeldComponent->GetComponentLocation()) > MaxReach)
+		{
+			ReleaseHeldPackage();
+			return;
+		}
+	}
+
+	// Linear drive: aim for a velocity that closes the gap (plus the carrier's own motion), then reach it with a
+	// bounded force. Walls and the truck stop the box; it cannot push harder than HeldPackageMaxForce.
+	const float Mass = FMath::Max(HeldComponent->GetMass(), 0.1f);
+	const float FollowRate = FMath::Min(HeldPackageFollowRate, 1.0f / DeltaSeconds);
+	const FVector Velocity = HeldComponent->GetPhysicsLinearVelocity();
+	const FVector DesiredVelocity = ((HeldTargetLocation - HeldComponent->GetComponentLocation()) * FollowRate + GetVelocity())
+		.GetClampedToMaxSize(HeldPackageMaxSpeed);
+	const float MaxAcceleration = FMath::Min(HeldPackageMaxAcceleration, HeldPackageMaxForce / Mass);
+	HeldComponent->AddImpulse((DesiredVelocity - Velocity).GetClampedToMaxSize(MaxAcceleration * DeltaSeconds), NAME_None, true);
+
+	// Angular drive back to the carry rotation (level, facing the view), also bounded so contacts can tilt it.
+	FQuat Delta = HeldTargetRotation.Quaternion() * HeldComponent->GetComponentQuat().Inverse();
+	Delta.EnforceShortestArcWith(FQuat::Identity);
+	FVector Axis;
+	float Angle;
+	Delta.ToAxisAndAngle(Axis, Angle);
+	const float RotationRate = FMath::Min(HeldPackageRotationRate, 1.0f / DeltaSeconds);
+	const FVector DesiredAngularVelocity = (Axis * Angle * RotationRate).GetClampedToMaxSize(4.0f * UE_PI);
+	const FVector AngularVelocity = HeldComponent->GetPhysicsAngularVelocityInRadians();
+	HeldComponent->AddAngularImpulseInRadians(
+		(DesiredAngularVelocity - AngularVelocity).GetClampedToMaxSize(HeldPackageMaxAngularAcceleration * DeltaSeconds), NAME_None, true);
+
+	if (AActor* HeldActor = HeldComponent->GetOwner())
+	{
+		HeldActor->ForceNetUpdate();
+	}
+}
+
+FVector AWeirdPackageCharacter::KeepHoldPointClearOfBody(const FVector& TargetLocation) const
+{
+	const UCapsuleComponent* Capsule = GetCapsuleComponent();
+	if (!Capsule || !IsValid(NetworkHeldComponent))
+	{
+		return TargetLocation;
+	}
+
+	// Box size in its own frame: it is carried level and facing the view, so X is its depth toward the body.
+	const FVector Extent = NetworkHeldComponent->CalcBounds(FTransform(FQuat::Identity, FVector::ZeroVector, NetworkHeldComponent->GetComponentScale())).BoxExtent;
+	const FVector Base = GetActorLocation();
+	if (FMath::Abs(TargetLocation.Z - Base.Z) >= Capsule->GetScaledCapsuleHalfHeight() + Extent.Z)
+	{
+		return TargetLocation;
+	}
+
+	const float MinDistance = Capsule->GetScaledCapsuleRadius() + FMath::Max(Extent.X, Extent.Y) + HeldPackageBodyClearance;
+	FVector Horizontal = TargetLocation - Base;
+	Horizontal.Z = 0.0f;
+	if (Horizontal.SizeSquared() >= FMath::Square(MinDistance))
+	{
+		return TargetLocation;
+	}
+	const FVector Direction = Horizontal.GetSafeNormal2D(UE_SMALL_NUMBER, GetActorForwardVector().GetSafeNormal2D());
+	return FVector(Base.X, Base.Y, TargetLocation.Z) + Direction * MinDistance;
 }
 
 bool AWeirdPackageCharacter::HasFocusedPackage() const
@@ -326,6 +410,10 @@ void AWeirdPackageCharacter::TeleportWithHeldPackage(const FTransform& Destinati
 			false,
 			nullptr,
 			ETeleportType::TeleportPhysics);
+		// The anchor moved with the capsule; keep the drive aiming there until the next hold point arrives.
+		HeldTargetLocation = PackageCarryAnchor->GetComponentLocation();
+		HeldTargetRotation = PackageCarryAnchor->GetComponentRotation();
+		bHasHeldTarget = true;
 		if (AActor* HeldOwner = NetworkHeldComponent->GetOwner())
 		{
 			HeldOwner->ForceNetUpdate();
@@ -658,6 +746,32 @@ void AWeirdPackageCharacter::UpdateHeldPackageInspection()
 	}
 }
 
+bool AWeirdPackageCharacter::GetHeldPackageHandIKTargets(FTransform& LeftHandTarget, FTransform& RightHandTarget) const
+{
+	LeftHandTarget = FTransform::Identity;
+	RightHandTarget = FTransform::Identity;
+	const ADeliveryPackage* Package = IsValid(NetworkHeldComponent) ? Cast<ADeliveryPackage>(NetworkHeldComponent->GetOwner()) : nullptr;
+	if (!IsValid(Package) || !GetMesh() || (HealthComponent && HealthComponent->bIsDowned)
+		|| !Package->GetHandGripWorldTransforms(LeftHandTarget, RightHandTarget))
+	{
+		return false;
+	}
+	const FTransform& MeshWorld = GetMesh()->GetComponentTransform();
+	LeftHandTarget = LeftHandTarget.GetRelativeTransform(MeshWorld);
+	RightHandTarget = RightHandTarget.GetRelativeTransform(MeshWorld);
+	LeftHandTarget.SetScale3D(FVector::OneVector);
+	RightHandTarget.SetScale3D(FVector::OneVector);
+	return true;
+}
+
+void AWeirdPackageCharacter::GetEffectiveCarryOffsets(float& HoldDistance, float& DownOffset) const
+{
+	const ADeliveryPackage* Package = IsValid(NetworkHeldComponent) ? Cast<ADeliveryPackage>(NetworkHeldComponent->GetOwner()) : nullptr;
+	// Bigger boxes are held further out and higher (ADeliveryPackage size offsets), so a large one blocks the view.
+	HoldDistance = FMath::Max(1.0f, PackageHoldDistance + (IsValid(Package) ? FMath::Clamp(Package->GetEffectiveCarryDistanceOffset(), -50.0f, 250.0f) : 0.0f));
+	DownOffset = FMath::Max(0.0f, PackageCarryDownOffset + (IsValid(Package) ? FMath::Clamp(Package->GetEffectiveCarryDownOffset(), -100.0f, 100.0f) : 0.0f));
+}
+
 void AWeirdPackageCharacter::UpdateHeldPackageTarget(float DeltaSeconds)
 {
 	if (!HasHeldPackage())
@@ -675,9 +789,11 @@ void AWeirdPackageCharacter::UpdateHeldPackageTarget(float DeltaSeconds)
 	FVector ViewLocation;
 	FRotator ViewRotation;
 	PlayerController->GetPlayerViewPoint(ViewLocation, ViewRotation);
+	float HoldDistance, DownOffset;
+	GetEffectiveCarryOffsets(HoldDistance, DownOffset);
 	const FVector TargetLocation = ViewLocation
-		+ (ViewRotation.Vector() * PackageHoldDistance)
-		- (FVector::UpVector * PackageCarryDownOffset);
+		+ (ViewRotation.Vector() * HoldDistance)
+		- (FVector::UpVector * DownOffset);
 	// Boxes remain level so looking down naturally reveals their top shipping label.
 	const FRotator CarryRotation(0.0f, ViewRotation.Yaw, 0.0f);
 
@@ -703,16 +819,33 @@ void AWeirdPackageCharacter::SetHeldPackageTarget(const FVector& TargetLocation,
 		PackageCarryAnchor->SetWorldLocationAndRotation(TargetLocation, TargetRotation);
 	}
 
-	// A carried package is kinematic: it follows the carry anchor exactly instead of being
-	// pulled toward it by a Physics Handle spring. This removes idle sag and jitter.
-	if (HasAuthority() && HasHeldPackage())
+	// The carried box stays a physics body; DriveHeldPackage pulls it toward this point every tick.
+	if (!HasAuthority() || !HasHeldPackage())
 	{
-		NetworkHeldComponent->SetWorldLocationAndRotation(TargetLocation, TargetRotation, false, nullptr, ETeleportType::TeleportPhysics);
-		if (AActor* HeldActor = NetworkHeldComponent->GetOwner())
+		return;
+	}
+
+	UPrimitiveComponent* HeldComponent = NetworkHeldComponent;
+	const FVector ClearTarget = KeepHoldPointClearOfBody(TargetLocation);
+	if (!bHasHeldTarget)
+	{
+		// Picking up lifts the box straight into the hands, as long as nothing is in the way there.
+		const FVector Extent = HeldComponent->CalcBounds(FTransform(FQuat::Identity, FVector::ZeroVector, HeldComponent->GetComponentScale())).BoxExtent;
+		FCollisionQueryParams QueryParams(SCENE_QUERY_STAT(HeldPackagePickup), false, this);
+		QueryParams.AddIgnoredActor(HeldComponent->GetOwner());
+		const bool bBlocked = GetWorld()->OverlapBlockingTestByChannel(ClearTarget, TargetRotation.Quaternion(),
+			HeldComponent->GetCollisionObjectType(), FCollisionShape::MakeBox(Extent * 0.98f), QueryParams,
+			FCollisionResponseParams(HeldComponent->GetCollisionResponseToChannels()));
+		if (!bBlocked)
 		{
-			HeldActor->ForceNetUpdate();
+			HeldComponent->SetWorldLocationAndRotation(ClearTarget, TargetRotation, false, nullptr, ETeleportType::TeleportPhysics);
+			HeldComponent->SetPhysicsLinearVelocity(GetVelocity());
+			HeldComponent->SetPhysicsAngularVelocityInRadians(FVector::ZeroVector);
 		}
 	}
+	HeldTargetLocation = ClearTarget;
+	HeldTargetRotation = TargetRotation;
+	bHasHeldTarget = true;
 }
 
 bool AWeirdPackageCharacter::CanServerGrabPackage(const ADeliveryPackage* Package) const
@@ -745,6 +878,8 @@ void AWeirdPackageCharacter::ReleaseHeldPackage()
 
 	NetworkHeldComponent = nullptr;
 	HoldTargetUpdateAccumulator = 0.0f;
+	bHasHeldTarget = false;
+	HeldPackageHoldTime = 0.0f;
 }
 
 void AWeirdPackageCharacter::ServerRequestGrabPackage_Implementation(ADeliveryPackage* Package)
@@ -762,6 +897,8 @@ void AWeirdPackageCharacter::ServerRequestGrabPackage_Implementation(ADeliveryPa
 
 	UPrimitiveComponent* PackageComponent = Package->PackageMesh;
 	NetworkHeldComponent = PackageComponent;
+	bHasHeldTarget = false;
+	HeldPackageHoldTime = 0.0f;
 	ApplyHeldPhysicsState(PackageComponent);
 }
 
@@ -778,7 +915,11 @@ void AWeirdPackageCharacter::ServerUpdateHeldPackageTarget_Implementation(FVecto
 	}
 
 	// Reject targets that are not plausibly in front of this player's camera.
-	if (FVector::DistSquared(TargetLocation, GetPawnViewLocation()) > FMath::Square(PackageHoldDistance + 75.0f))
+	float HoldDistance, DownOffset;
+	GetEffectiveCarryOffsets(HoldDistance, DownOffset);
+	const float MaxTargetDistance = FMath::Max(PackageHoldDistance + 75.0f, HoldDistance + DownOffset + 30.0f);
+	if (TargetLocation.ContainsNaN() || TargetRotation.ContainsNaN()
+		|| FVector::DistSquared(TargetLocation, GetPawnViewLocation()) > FMath::Square(MaxTargetDistance))
 	{
 		return;
 	}
@@ -888,7 +1029,10 @@ void AWeirdPackageCharacter::ThrowHeldPackage(const FVector& ThrowDirection)
 	ReleaseHeldPackage();
 	if (IsValid(ThrownComponent))
 	{
-		ThrownComponent->AddImpulse(ThrowDirection.GetSafeNormal() * PackageThrowImpulse, NAME_None, true);
+		/** Bigger boxes fly shorter. */
+		const ADeliveryPackage* ThrownPackage = Cast<ADeliveryPackage>(ThrownComponent->GetOwner());
+		const float ThrowScale = ThrownPackage ? ThrownPackage->GetThrowScale() : 1.0f;
+		ThrownComponent->AddImpulse(ThrowDirection.GetSafeNormal() * PackageThrowImpulse * ThrowScale, NAME_None, true);
 	}
 }
 
@@ -899,14 +1043,15 @@ void AWeirdPackageCharacter::ApplyHeldPhysicsState(UPrimitiveComponent* HeldComp
 		return;
 	}
 
-	// While carried, the package is a kinematic object positioned directly at CarryAnchor.
-	// It must not simulate physics or collide with its carrier during that state.
+	// A carried package stays a physics body (DriveHeldPackage pulls it to the hold point): walls stop it, it pushes
+	// loose boxes, and it blocks pawns, its carrier included, so it is never inside a body. Gravity is off because the
+	// hands carry its weight, and nobody can step up onto it.
 	bHeldComponentWasSimulatingPhysics = HeldComponent->IsSimulatingPhysics();
 	bHeldComponentHadGravity = HeldComponent->IsGravityEnabled();
-	HeldComponentPawnCollisionResponse = HeldComponent->GetCollisionResponseToChannel(ECC_Pawn);
-	HeldComponent->SetSimulatePhysics(false);
+	HeldComponentStepUpOn = HeldComponent->CanCharacterStepUpOn;
+	HeldComponent->SetSimulatePhysics(true);
 	HeldComponent->SetEnableGravity(false);
-	HeldComponent->SetCollisionResponseToChannel(ECC_Pawn, ECR_Ignore);
+	HeldComponent->CanCharacterStepUpOn = ECB_No;
 }
 
 void AWeirdPackageCharacter::RestoreHeldPhysicsState(UPrimitiveComponent* HeldComponent)
@@ -916,13 +1061,11 @@ void AWeirdPackageCharacter::RestoreHeldPhysicsState(UPrimitiveComponent* HeldCo
 		return;
 	}
 
-	HeldComponent->SetPhysicsLinearVelocity(FVector::ZeroVector, false);
-	HeldComponent->SetPhysicsAngularVelocityInDegrees(FVector::ZeroVector, false);
+	// The box keeps the momentum it had in the hands.
 	HeldComponent->SetSimulatePhysics(bHeldComponentWasSimulatingPhysics);
 	HeldComponent->SetEnableGravity(bHeldComponentHadGravity);
-	HeldComponent->SetCollisionResponseToChannel(ECC_Pawn, HeldComponentPawnCollisionResponse);
+	HeldComponent->CanCharacterStepUpOn = HeldComponentStepUpOn;
 }
-
 void AWeirdPackageCharacter::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const
 {
 	Super::GetLifetimeReplicatedProps(OutLifetimeProps);

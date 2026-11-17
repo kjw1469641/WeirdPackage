@@ -7,7 +7,9 @@
 #include "WeirdPackage/Gameplay/Interaction/Interactable.h"
 #include "HiddenTrapHazard.generated.h"
 
+class AHiddenTrapHazard;
 class AWeirdPackageCharacter;
+class UBoxComponent;
 class UMaterialInstanceDynamic;
 class USceneComponent;
 class UStaticMeshComponent;
@@ -38,9 +40,10 @@ struct FHiddenTrap
  * Yard hazard: a few leg traps hidden in the front lawn. Stepping on one hurts, drops the carried package and holds
  * the player in place. The player can struggle free alone by pressing interact many times; a teammate prying the
  * trap open needs far fewer presses. A sprung trap stays shut. Higher levels hide more traps, deeper in the grass.
+ * Each trap gets a small replicated handle actor (AHiddenTrapHandle) that players aim at to struggle or pry.
  */
 UCLASS(Blueprintable)
-class WEIRDPACKAGE_API AHiddenTrapHazard : public AYardHazard, public IInteractable
+class WEIRDPACKAGE_API AHiddenTrapHazard : public AYardHazard
 {
 	GENERATED_BODY()
 
@@ -49,10 +52,13 @@ public:
 	virtual void Tick(float DeltaSeconds) override;
 	virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;
 
-	virtual bool CanInteract_Implementation(AWeirdPackageCharacter* InteractingCharacter) const override;
-	virtual FText GetInteractionPrompt_Implementation(AWeirdPackageCharacter* InteractingCharacter) const override;
-	virtual void Interact_Implementation(AWeirdPackageCharacter* InteractingCharacter) override;
-	virtual bool CanInteractWhileCarrying_Implementation(AWeirdPackageCharacter* InteractingCharacter) const override { return true; }
+	/** Handle side of the interaction: the victim struggles, a teammate close by pries the trap open. */
+	bool CanWorkOnTrap(int32 TrapIndex, const AWeirdPackageCharacter* Character) const;
+	FText GetTrapPrompt(int32 TrapIndex, const AWeirdPackageCharacter* Character) const;
+	/** Server only. */
+	void WorkOnTrap(int32 TrapIndex, AWeirdPackageCharacter* Character);
+	/** Every machine: handles announce themselves so they follow the trap state. */
+	void RegisterHandle(AHiddenTrapHandle* Handle);
 
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Yard Hazard")
 	TObjectPtr<USceneComponent> HazardRoot;
@@ -157,6 +163,57 @@ private:
 	UPROPERTY(Transient)
 	TArray<TObjectPtr<UStaticMeshComponent>> TrapJawsRight;
 
+	/** Interaction handles, one per trap (spawned by the server, registered on every machine). */
+	UPROPERTY(Transient)
+	TArray<TObjectPtr<AHiddenTrapHandle>> Handles;
+
 	/** Players this machine currently holds in place. */
 	TSet<TWeakObjectPtr<AWeirdPackageCharacter>> RootedCharacters;
+};
+
+/**
+ * The part of a hidden trap that players interact with. It sits on the trap itself, so the interaction distance and
+ * the prompt (with the escape progress) are measured at the trap instead of at the yard centre, and it shows a
+ * progress bar above the trapped player that everybody can see. Collision exists only while it holds someone.
+ */
+UCLASS(NotBlueprintable)
+class WEIRDPACKAGE_API AHiddenTrapHandle : public AActor, public IInteractable
+{
+	GENERATED_BODY()
+
+public:
+	AHiddenTrapHandle();
+	virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;
+
+	virtual bool CanInteract_Implementation(AWeirdPackageCharacter* InteractingCharacter) const override;
+	virtual FText GetInteractionPrompt_Implementation(AWeirdPackageCharacter* InteractingCharacter) const override;
+	virtual void Interact_Implementation(AWeirdPackageCharacter* InteractingCharacter) override;
+	virtual bool CanInteractWhileCarrying_Implementation(AWeirdPackageCharacter* InteractingCharacter) const override { return true; }
+
+	/** Follows the trap: collision while it holds someone, progress bar fill. */
+	void Refresh();
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Hidden Trap")
+	TObjectPtr<USceneComponent> HandleRoot;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Hidden Trap")
+	TObjectPtr<UBoxComponent> AimBox;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Hidden Trap")
+	TObjectPtr<UStaticMeshComponent> BarBack;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Hidden Trap")
+	TObjectPtr<UStaticMeshComponent> BarFill;
+
+	UPROPERTY(ReplicatedUsing = OnRep_Hazard)
+	TObjectPtr<AHiddenTrapHazard> Hazard;
+
+	UPROPERTY(Replicated)
+	int32 TrapIndex = INDEX_NONE;
+
+protected:
+	virtual void BeginPlay() override;
+
+	UFUNCTION()
+	void OnRep_Hazard();
 };

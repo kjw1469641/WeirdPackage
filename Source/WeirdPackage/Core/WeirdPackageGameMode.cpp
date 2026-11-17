@@ -337,6 +337,7 @@ void AWeirdPackageGameMode::SpawnConfiguredRoundPackages()
 	BuildOrdersForCurrentRound(OrdersToSpawn);
 	AssignRandomRecipientNames(OrdersToSpawn);
 	AssignRandomPackageClasses(OrdersToSpawn);
+	AssignPackageSizes(OrdersToSpawn);
 	for (const FDeliveryOrderDefinition& Order : OrdersToSpawn)
 	{
 		SpawnOrder(Order, SpawnPoints);
@@ -374,7 +375,101 @@ void AWeirdPackageGameMode::SpawnOrder(const FDeliveryOrderDefinition& Order, co
 	Package->DisplayAddress = ResolveDisplayAddress(Order.DeliveryAddressId, Order.DisplayAddress);
 	Package->bRequiredForRound = Order.bRequiredForRound;
 	Package->DeliveryRatingReward = Order.DeliveryRatingReward;
+	Package->PackageSize = Order.PackageSize;
 	UGameplayStatics::FinishSpawningActor(Package, SpawnTransform);
+	MoveSpawnedPackageClear(Package);
+}
+
+void AWeirdPackageGameMode::MoveSpawnedPackageClear(ADeliveryPackage* Package) const
+{
+	UWorld* World = GetWorld();
+	UPrimitiveComponent* Mesh = Package ? Package->PackageMesh.Get() : nullptr;
+	if (!World || !Mesh)
+	{
+		return;
+	}
+	Mesh->UpdateBounds();
+	const FVector Origin = Mesh->Bounds.Origin;
+	const FVector Extent = Mesh->Bounds.BoxExtent;
+	const FCollisionShape Shape = FCollisionShape::MakeBox(Extent * 0.95f);
+	FCollisionObjectQueryParams Blockers;
+	Blockers.AddObjectTypesToQuery(ECC_WorldStatic);
+	Blockers.AddObjectTypesToQuery(ECC_WorldDynamic);
+	Blockers.AddObjectTypesToQuery(ECC_PhysicsBody);
+	Blockers.AddObjectTypesToQuery(ECC_Vehicle);
+	Blockers.AddObjectTypesToQuery(ECC_Pawn);
+	const FCollisionQueryParams QueryParams(SCENE_QUERY_STAT(PackageSpawnClear), false, Package);
+	auto IsFree = [&](const FVector& Centre)
+	{
+		return !World->OverlapAnyTestByObjectType(Centre, FQuat::Identity, Blockers, Shape, QueryParams);
+	};
+	if (IsFree(Origin))
+	{
+		return;
+	}
+
+	// Floor height under a point (static geometry only), or false when there is none close below.
+	FCollisionObjectQueryParams FloorTypes;
+	FloorTypes.AddObjectTypesToQuery(ECC_WorldStatic);
+	auto FindFloor = [&](const FVector& Centre, float& OutFloorZ)
+	{
+		FHitResult Hit;
+		if (!World->LineTraceSingleByObjectType(Hit, Centre + FVector(0.0f, 0.0f, Extent.Z + 20.0f),
+			Centre - FVector(0.0f, 0.0f, Extent.Z + 200.0f), FloorTypes, QueryParams))
+		{
+			return false;
+		}
+		OutFloorZ = Hit.ImpactPoint.Z;
+		return true;
+	};
+	float SpawnFloorZ = Origin.Z - Extent.Z;
+	FindFloor(Origin, SpawnFloorZ);
+
+	// Spawn spot first (resting on the floor), then rings around it. A spot must be on the same floor, not on a shelf.
+	const float Step = FMath::Max(Extent.X, Extent.Y) * 2.0f + 15.0f;
+	for (int32 Ring = 0; Ring <= 3; ++Ring)
+	{
+		const int32 Directions = Ring == 0 ? 1 : 8;
+		for (int32 Direction = 0; Direction < Directions; ++Direction)
+		{
+			const FVector Offset = Ring == 0 ? FVector::ZeroVector
+				: FRotator(0.0f, Direction * 45.0f, 0.0f).Vector() * (Step * Ring);
+			FVector Centre = Origin + Offset;
+			float FloorZ = SpawnFloorZ;
+			if (Ring > 0 && (!FindFloor(Centre, FloorZ) || FMath::Abs(FloorZ - SpawnFloorZ) > 30.0f))
+			{
+				continue;
+			}
+			Centre.Z = FloorZ + Extent.Z + 2.0f;
+			if (IsFree(Centre))
+			{
+				Package->SetActorLocation(Package->GetActorLocation() + (Centre - Origin), false, nullptr, ETeleportType::TeleportPhysics);
+				return;
+			}
+		}
+	}
+	UE_LOG(LogTemp, Warning, TEXT("Package %s: no free spot near its spawn point."), *GetNameSafe(Package));
+}
+
+void AWeirdPackageGameMode::AssignPackageSizes(TArray<FDeliveryOrderDefinition>& Orders) const
+{
+	UWeirdPackageGameInstance* PackageGameInstance = GetGameInstance<UWeirdPackageGameInstance>();
+	FDeliveryContractBand Band;
+	if (!RoundDefinition || !PackageGameInstance
+		|| !RoundDefinition->ResolveContractBand(PackageGameInstance->GetDeliveryRoundNumber(), Band))
+	{
+		return;
+	}
+	FRandomStream SizeStream(static_cast<int32>(HashCombine(static_cast<uint32>(PackageGameInstance->GetOrCreateRoundWorldSeed()), 0x53495A45u)));
+	const float LargeShare = FMath::Clamp(Band.LargePackageShare, 0.0f, 1.0f);
+	const float MediumShare = FMath::Clamp(Band.MediumPackageShare, 0.0f, 1.0f - LargeShare);
+	for (FDeliveryOrderDefinition& Order : Orders)
+	{
+		const float Roll = SizeStream.FRand();
+		Order.PackageSize = Roll < LargeShare ? EPackageSize::Large
+			: Roll < LargeShare + MediumShare ? EPackageSize::Medium
+			: EPackageSize::Small;
+	}
 }
 
 void AWeirdPackageGameMode::PrepareRoundDisplayAddresses()
@@ -763,13 +858,20 @@ bool AWeirdPackageGameMode::SpawnPendingDispatchPackages()
 		Package->bRequiredForRound = Snapshot.bRequiredForRound;
 		Package->DeliveryRatingReward = Snapshot.DeliveryRatingReward;
 		Package->bIsLoadedForDispatch = true;
+		Package->PackageSize = Snapshot.PackageSize;
+		Package->BaseMeshScale = Snapshot.PackageMeshWorldScale;
 		UGameplayStatics::FinishSpawningActor(Package, SpawnTransform);
+
+		// Seated straight away, without the slide-in animation; a package left loose gets its full size.
+		if (Truck && Truck->StorePackageInCargoSlot(Package, Snapshot.CargoSlotIndex, false))
+		{
+			continue;
+		}
 		if (Package->PackageMesh)
 		{
-			Package->PackageMesh->SetWorldScale3D(Snapshot.PackageMeshWorldScale);
+			Package->PackageMesh->SetWorldScale3D(Package->GetFullSizeMeshScale());
 		}
-
-		if (Truck && !Truck->StorePackageInCargoSlot(Package, Snapshot.CargoSlotIndex))
+		if (Truck)
 		{
 			UE_LOG(LogTemp, Warning, TEXT("Delivery dispatch restore: cargo slot %d unavailable for %s; left loose in the truck."),
 				Snapshot.CargoSlotIndex, *Package->GetName());

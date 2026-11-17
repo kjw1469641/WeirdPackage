@@ -82,9 +82,101 @@
 - `verify_neighborhood_roads.py`(읽기 전용, 시드 1~40): 오류 0(링크 대칭, 광장에서 전부 도달, 필지가 도로 위에 없음). 평균 도로 7.6칸, 골목 0.8, 교차로 0.95, 막다른 길 2.1, 필지 13.4. 골목 있는 시드 21/40.
 - 참고: 큰 길이 꺾여서 광장 뒤(-X) 쪽으로 가는 경우가 있음(시드 7). 광장 바로 옆 칸도 필지 후보. 문제 되면 ③-3에서 걸러냄.
 
+### PIE 피드백 3차 (빌드, **PIE 미확인**, 커밋 안 함, 2026-11-17)
+- 진우 PIE 3차: 택배 크기·디버그 라운드·덫 도와주기 OK. 정전 복도는 조명 개편 때. 반복 방지는 지금까진 문제 없음(횟수 더 필요). 탄산 대형 충격은 나중에.
+- **들고 있는 상자가 트럭을 밀어냄** (원인: 매 프레임 순간이동하는 운동학 물체라 무한 질량으로 밀었음). 중간에 QueryOnly + 수동 밀기를 거쳤다가, 진우 결정으로 **물리 들기**로 바꿈:
+  - 들고 있는 상자는 계속 물리 시뮬레이션. 서버 `DriveHeldPackage`가 매 틱 힘으로 hold 지점까지 끌어당긴다. 속도 목표는 거리×`HeldPackageFollowRate`(15)+캐릭터 속도이고, 가속 한도는 `HeldPackageMaxAcceleration` 6000과 `HeldPackageMaxForce`/질량(150000=1500N) 중 작은 값이다. 회전도 같은 방식이다(`HeldPackageRotationRate`, `HeldPackageMaxAngularAcceleration`).
+  - 벽에 막히고, 바닥 상자를 물리로 밀고, 폰(들고 있는 사람 포함)과 서로 막는다. 겹치지 않는 별개 객체다.
+  - 들고 있는 동안 중력은 끄고 `CanCharacterStepUpOn`=No다. 클라이언트도 `ADeliveryPackage::OnRep_HoldingCharacter`로 똑같이 맞춘다.
+  - 처음 들 때 hold 지점이 비어 있으면 바로 옮기고, 막혀 있으면 힘으로 끌어온다.
+  - `KeepHoldPointClearOfBody`: hold 지점이 캡슐 안에 들어가지 않게 한다. 기준은 반경 + 상자 깊이 + `HeldPackageBodyClearance`.
+  - 걸림: 눈에서 상자까지의 거리가 hold 지점 거리 + `HeldPackageBreakDistance`(100)보다 멀어지면 손에서 놓친다. 든 지 0.5초 안에는 적용하지 않는다.
+  - 놓으면 손에 있던 운동량을 유지한다.
+  - 진우 결정: 들고 있을 때 부딪힌 것도 충격(탄산 압력, 파손)으로 센다. `OnPackageHit`이 시뮬레이션 중이면 그대로 처리한다.
+  - 트럭 바퀴 서스펜션 트레이스가 PhysicsBody를 무시한다(`ADeliveryTruck::BeginPlay`, `SetWheelTraceResponseToChannel`). 상자가 바퀴 밑에 들어가도 트럭이 들리지 않는다. 바퀴는 상자를 타고 넘지 않고 차체 충돌만 남는다.
+  - 나중에 캐릭터 손을 붙일 때는 손 IK가 상자의 실제 위치를 잡는다(`GetHeldPackageHandIKTargets`).
+  - PIE 결과(진우): 괜찮지만 조금 이상하다. **캐릭터와 애니메이션이 들어와서 손에 달 때 같이 다시 조정한다** (보류).
+- **창고 스폰 겹침**: 큰 상자는 BeginPlay에서 메시 피벗 기준으로 커져서 이웃 상자·바닥과 겹침. → `AWeirdPackageGameMode::MoveSpawnedPackageClear`: 스폰 직후 겹치면 바닥에 내려놓고, 그래도 겹치면 주변 8방향 3바퀴(상자 폭+15 간격)에서 같은 바닥 높이의 빈 자리로 옮김. 못 찾으면 로그 경고.
+- **빌라 한 층에 20x·40x 호가 같이 나옴**: 로그 "Villa: no free door on floor N". 메인 경로가 중간 층을 계단 몇 개로 지나가서 그 층에 문이 없으면 라벨 층 대신 아무 층 문에 붙였음. → 생성기:
+  - 곁가지를 키울 때 라벨에 나온 층마다 (주문 수 + `LabelFloorSpareDoors` 2)만큼 문 칸이 찰 때까지 그 층 소켓에서 먼저 키움(계단 제외). 모듈 수는 `LabelFloorExtraModules`(8)까지 넘길 수 있음. 남는 소켓 정리 때도 모자란 층 소켓은 안 버림.
+  - `AssignDeliveryAddresses`: 엄격 패스(`bRequireDecoyMajority`)에선 라벨 층에 문이 없으면 그 시도를 실패시키고 다른 레이아웃을 시도. 마지막 패스만 다른 층 허용(경고 로그).
+  - 라벨이 없는 에디터 검증·단독 빌라 실행은 결과가 전과 같음(랜덤 소비 동일).
+
+### 택배 크기 소·중·대 (빌드·DA 완료, **PIE 미확인**, 커밋 안 함, 2026-11-16)
+- 진우 결정:
+  - 큰 상자도 트럭 선반 한 칸에 들어간다. 넣을 때 작은 상자는 그냥 미끄러져 들어가고, 큰 상자는 작아지면서 들어간다. 꺼내면 커지면서 나온다.
+  - 혼자 든다. 시야는 가리되 느려지지 않는다.
+  - 소·중·대 3단계.
+  - Codex는 DeliveryPackage·Character 작업을 끝냈다(수정 허락).
+- `EPackageSize`(PackageDefinition.h). 규칙·재질과 따로 **주문마다** 정한다(큰 탄산, 큰 유리 등 가능).
+- `ADeliveryPackage`:
+  - `PackageSize`(복제), `BaseMeshScale`(소형 스케일, 복제).
+  - 크기 배율: 중형 1.4, 대형 1.9. 질량은 부피에 따라 저절로 커진다. 던지기 속도는 `GetThrowScale`(중형 `MediumThrowScale` 0.7, 대형 `LargeThrowScale` 0.45)을 곱한다 (진우: 클수록 덜 날아가게).
+  - BeginPlay(서버)에서 기본 스케일을 기억하고 전체 크기로 키운다.
+  - 들기: `GetEffectiveCarryDistanceOffset`은 커진 반 깊이만큼 더 앞에 든다. `GetEffectiveCarryDownOffset`은 중형 10, 대형 38cm 더 높이 든다(대형은 시야 가운데를 가림). Character의 `GetEffectiveCarryOffsets`가 이 함수들을 쓴다.
+  - 애니메이션(서버, 0.3초, 타이머): `StartCargoInsertAnimation`(선반 기준으로 위치 이동 + 스케일 축소), `StartCargoExitAnimation`(스케일만 복원). 클라이언트는 부착·컴포넌트 스케일 복제로 본다.
+- `ADeliveryTruck`:
+  - `StorePackageInCargoSlot(..., bAnimate=true)`: 들고 있던 자리에서 붙인 뒤 미끄러져 들어간다.
+  - `RemovePackageFromCargo`: 꺼내면 커진다.
+  - `GetCargoSlotMeshTransform`(받는 인자가 Package로 바뀜): 슬롯 미리보기와 자리를 항상 소형 스케일로 잡는다.
+  - 스냅샷에 `PackageSize`, 기본 스케일 저장. 빌라 복원은 애니메이션 없이 바로 꽂고, 슬롯이 없으면 전체 크기로 둔다.
+- 주문: `AWeirdPackageGameMode::AssignPackageSizes`(라운드 월드 시드). `FDeliveryContractBand::MediumPackageShare/LargePackageShare`. 크기는 보상 평점에 영향이 없다 (진우 결정, 배율 프로퍼티는 제거).
+- DA(`configure_package_sizes.py`, 값은 `configure_round_definition.PACKAGE_SIZE_SHARES`): R1-2 0/0, R3-4 20%/0, R5-6 30%/10%, R7-8 35%/20%, R9-10 35%/30%, R11+ 30%/40% (중형/대형). 백업 `E:\unreal\.wp-claude\scratch\backup_package_sizes_20261116\`.
+- PIE 확인할 것:
+  - 대형 들기 시야(카메라에 박히지 않는지, 너무 가리는지)
+  - 넣기·빼기 애니메이션(멀티 클라이언트 포함)
+  - 창고 스폰 지점에서 큰 상자끼리 겹치지 않는지
+  - 배송 구역·택배함에 대형이 들어가는지
+  - 대형 질량 때문에 탄산 충격 판정이 달라지는지
+- 테스트: TestMap에 놓인 택배의 `PackageSize`를 Large로 바꾸거나, `DebugStartRound` 5 이상.
+
+### 맵 분석 1번 묶음 (빌드·에셋·검증 완료, **PIE 미확인**, 커밋 안 함, 2026-11-16)
+- 정리 문서: `Docs/Claude/MapAnalysis_적용후보.md`. 진우: 1번 묶음에서 "곁가지 끝 정리"만 빼고 진행. 2번(설계 판단)은 "좋긴 하다", 아직 미정.
+- 연결 금지(`AVillaLayoutGenerator::bDisallowStairAfterStair`, `bDisallowAnomalyAfterAnomaly`): `TryPlaceModule`이 부모 기준으로 후보를 거른다. 메인 경로가 계단을 강제해야 할 만큼 슬롯이 빠듯하면(`bForceStair`) 계단 연속을 허용한다(층 도달이 우선).
+- 빌라당 개수(`AVillaModule::MaxPerVilla`, 0=무제한): StairGrand 1.
+- 깊이 가중치(`AVillaModule::ShallowWeightScale/DeepWeightScale`, 생성기 `DepthWeightFullDepth` 12): CorridorExtraLong·CrossJunction 0.5→1.5. 이상 모듈 확률 22%에 `AnomalyChanceDepthScale`(0.4→1.6)을 곱한다(메인·곁가지 둘 다).
+- 메인 경로 되돌리기(`BacktrackConsecutiveLimit` 5, `BacktrackTotalLimit` 20): 출구가 다 막히면 마지막 메인 모듈을 빼고 부모가 남은 출구를 시도한다.
+- 디버그 모듈 강제(`DebugForcedModules`, 비워 둘 것): 최소 깊이를 만족하는 첫 자리에 한 번 넣는다(메인 → 곁가지). 라운드 잠금 무시. 못 넣으면 로그 경고.
+- 빌라 방해 배치(`PlaceCorridorHazards`):
+  - 입구에서 `HazardSafeDepth`(3) 모듈 안쪽 복도에는 안 놓는다.
+  - 같은 종류끼리 `MinSameHazardSpacing`(1500cm) 이상 띄운다.
+  - 깊은 복도일수록 `DeepHazardPreference`(3배)까지 먼저 고른다(가중 셔플).
+  - 가장 깊은 1/3 복도는 방해 세기 +`DeepHazardLevelBonus`(1, 최대 3). 복도마다 세기가 다르다(`Configure`에 복도 레벨).
+- 방해 종류 반복 방지(R.E.P.O. 적 반복 패널티): `UWeirdPackageGameInstance::RecordRoundHazards`/`GetHazardRepeatScale`. 지난 라운드 등장 2점, 전전 라운드 1점, 가중치 × max(0.1, 1 − 0.3×점수 − 0.1×이번 판 중복). 마당(`NeighborhoodGenerator::PlaceHazards`)과 빌라 둘 다, 그룹 "Yard"/"Villa". 같은 라운드를 다시 생성하면 기록을 덮어쓴다. `ResetRun`에서 초기화.
+- 에셋: `Content/Python/configure_villa_module_rules.py`(SUCCESS).
+- 검증: `verify_villa_determinism.py`(새로 만듦, 같은 시드 두 번 생성 비교) 60개 불일치 0. door_capacity 실패 0, 계획 실패 4→0. hazards 오류 0, 방해 전부 배치.
+- 커맨드릿 검증은 GameInstance 기록이 없어서 반복 방지가 실제로 동작하는지는 PIE로 여러 라운드를 돌려 봐야 한다.
+
+### 빌라 메인 경로 실패 줄이기 + 600 격자 + 루프 (빌드·에셋·검증 완료, **PIE 미확인**, 커밋 안 함, 2026-11-16)
+- 참고 자료: `E:\SteamLibrary\steamapps\common\REPO\_MapAnalysis\` (리썰 컴퍼니 DunGen / R.E.P.O. 생성 분석, 먼저 `README_코드용_읽는법.md`). 우리 생성기는 DunGen 방식(소켓 + 상자 겹침 검사, 메인 경로 → 곁가지)과 같은 구조.
+- 원인: 메인 경로가 계단(최소 깊이 2)이나 이상 모듈(최소 깊이 2)을 뽑았는데 못 놓으면 그 시도 전체를 버렸다. 깊이 1에서 자주 일어나서 12번 재시도가 다 실패하고 라운드 크기 대신 기본 크기·다른 시드로 넘어가는 일이 생겼다.
+- 수정(`BuildLayoutPlan`): 계단·이상 모듈이 안 들어가면 일반 모듈로 대신 잇고, 그래도 안 되면 같은 모듈의 다른 출구를 시도한 뒤에 실패한다.
+- 결과: verify_villa_door_capacity 계획 실패 47 → 6, verify_villa_hazards 85 → 69(남은 건 대부분 테스트용 기본 정의의 가짜 문 수 부족). 두 검증 모두 오류 0.
+- 같은 모듈 연속 금지: `TryPlaceModule`이 부모와 같은 클래스를 맨 뒤로 미룬다(다른 후보가 다 실패할 때만 사용).
+- 루프: `BuildLayoutPlan` 끝에서 서로 다른 모듈의 빈 출구가 같은 자리에서 마주 보고 크기·타입이 같으면 `LoopConnectionChance`(0.75) 확률로 둘 다 연다. `FVillaModulePlacement::LoopExitConnectorIndices`에 기록, `ValidateLayout`은 이 출구를 자식 없이 열린 것으로 보지 않는다. 생성 로그에 `Loops=N`.
+  - 이것만으로는 거의 안 생겼다(360개 중 1개). 진우가 **격자 치수 방식**을 골랐다.
+- **600 격자 (`Content/Python/configure_villa_grid_modules.py`, 에셋 수정, PIE 미확인)**: 600 너비 소켓은 칸 변 가운데, 1200 너비 소켓은 두 칸 사이 선에 오게 모든 모듈 소켓을 맞췄다. 수정 전 에셋 백업: `E:\unreal\.wp-claude\scratch\backup_villa_modules_20261116\`.
+  - 길이: CorridorShort 700→600, CorridorLong 1100→1200, WideHall 800→1200, AnomalyLong 1600→1800, StairGrand 1500→1800, StairHalfTurn 1100→1200, Transition 둘 500→600.
+  - 1200 너비 방에 600 입구로 들어가는 모듈은 입구를 한쪽으로(Entry Y -300): T/Y/Cross 교차로(2x2칸 방, 옆 출구는 X 900), Transition600To1200, StairHalfTurn(원래 그랬음). Transition1200To600 출구 Y -300, AnomalySplit 출구 X 300/900.
+  - 문 위치: Short 300, Long 300/900, WideHall 300/900, AnomalyLong 600/1200.
+- **루프 다리 (`BuildLayoutPlan`)**: 같은 높이의 빈 출구 두 개를 평평한 복도·코너 1~`MaxLoopBridgeModules`(6)개로 잇는 깊이 우선 탐색(짧은 다리부터). 트리 경로로 `MinLoopTreeDistance`(5) 이상 떨어진 쌍만, 빌라당 `MaxLoopsPerVilla`(3)개까지. 다리 모듈은 곁가지(bMainPath false)로 들어가고 문·방해도 받을 수 있다. 그 뒤 정확히 맞닿은 출구 연결(위)이 이어서 돈다.
+  - 결과: 문 개수 검증 280개 중 149개 빌라에 루프(총 210개), 실패 0, 문 수용량 그대로. 방해 검증 80개 중 45개, 오류 0.
+  - `verify_villa_generation.py`(초기 커밋 스크립트)는 배달 6개를 기대해서 원래부터 실패한다(지금 9개). 이번 변경과 무관.
+- 검증(두 변경 후): door_capacity 실패 0, hazards 오류 0.
+- 아직 안 한 것: 메인 경로 한 칸 되돌리기(백트래킹), 곁가지 끝 복도 잘라내기.
+
 ### 디버그 시작 라운드 (빌드 완료, **PIE 미확인**, 커밋 안 함, 2026-11-16)
 - `AWeirdPackageGameMode::DebugStartRound`(BP_DeliveryGameMode 클래스 기본값, Delivery|Debug). 2 이상이면 세션 첫 맵에서 그 라운드로 시작(`UWeirdPackageGameInstance::ApplyDebugStartRound`, 한 판에 한 번, 화면에 "DEBUG: round N start"). 실패 후 다시 시작해도 그 라운드부터. **평소엔 0.**
 - InitGame에서 주문·주소 준비 전에 적용되므로 주문 수, 동네·빌라 크기, 방해, R5 잠금 모듈이 전부 그 라운드 기준. L_Villa 등 다른 맵을 바로 켜도 같은 GameMode면 적용.
+
+### PIE 피드백 반영 2차 (빌드·에셋·검증 오류 0, **PIE 미확인**, 커밋 안 함, 2026-11-16)
+- 진우 PIE 2차: 나머지는 OK. 정전 복도는 손전등을 켜도 거의 안 보임(노출 -4가 너무 셈), 긴 복도+정전이면 일부만 어두움, 반층 설계 변경, 덫 진행도 안 보임·도와주기 안 됨.
+- **덫**: 원인은 상호작용 거리를 방해 액터 위치(마당 중심)에서 재서 서버가 거부했고, 프롬프트도 마당 중심 위에 떴음. 덫마다 복제되는 `AHiddenTrapHandle`(덫 위치, 걸렸을 때만 조준 박스 충돌)을 서버가 스폰. 프롬프트에 진행도 %, 머리 위 진행 막대(주황). 덫에 걸린 사람은 남을 못 도움. 방해 액터는 더 이상 IInteractable이 아님.
+- **정전**: 정전 모듈에 빛이 닿는 이웃 천장등만 그림자를 켜서 벽에서 막히게 함(긴 복도 양 끝이 밝던 원인). 노출 보정 -4 → -1.5. 조명 구조 개편은 여전히 다듬기 때.
+- **반층 = 층 하나**(진우 설계): 높이를 반 층 단위(`LevelIndex`, 짝수 = 정층, 홀수 = 반층)로 셈. `BP_VillaModule_SplitLevel`을 반 층(210)만 오르는 계단 한 줄(600cm, 문 없음)로 바꿈 → 그 위에 복도들이 이어져 반층 전체가 생김. 반층 문 번호 = 아래층(1.5층이면 1xx) → "10x호"면 1층과 1.5층을 다 뒤져야 함.
+  - 메인 경로: 층을 올라갈 때 `HalfFloorChance`(0.5) 확률로 반 계단 → 반층에서 최소 `MinHalfFloorMainModules`(4) 모듈 머문 뒤 반 계단으로 다음 층. 반층에서는 정계단 금지(층 사이에 또 걸리므로). 가지는 정층에서 반 계단으로 막다른 반층을 만들 수 있음.
+  - 추락: 바로 아래 높이(반층 포함)에 착지, 1.5층에서 떨어지면 1층.
+  - 실행 완료: `configure_villa_long_and_split_modules.py` SUCCESS, `verify_villa_hazards` errors 0(반층 문은 전부 아래층 번호), `verify_villa_door_capacity` failures 0. 20시드당 반 계단 26~34개, 반층 모듈 54~104개(반 계단 하나당 평균 2~3모듈, 가지 쪽 막다른 반층은 짧음).
 
 ### PIE 피드백 반영 1차 (빌드·검증 오류 0, **PIE 미확인**, 커밋 안 함, 2026-11-16)
 - 진우 PIE 결과: 라운드 난이도·평점 게임 오버·택배함 OK. 아래는 문제 보고에 대한 수정.

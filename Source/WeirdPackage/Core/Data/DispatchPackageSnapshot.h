@@ -3,6 +3,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "WeirdPackage/Gameplay/Data/PackageDefinition.h"
 #include "DispatchPackageSnapshot.generated.h"
 
 class ADeliveryPackage;
@@ -28,9 +29,15 @@ struct FDispatchPackageSnapshot
 	UPROPERTY()
 	int32 CargoSlotIndex = INDEX_NONE;
 
-	/** Actual world scale of the physics mesh. Kept separately from actor scale because Blueprint root defaults may multiply spawn scale. */
+	/**
+	 * World scale of the physics mesh at small size (ADeliveryPackage::BaseMeshScale). Kept separately from actor scale
+	 * because Blueprint root defaults may multiply spawn scale. A seated package is shown at this scale.
+	 */
 	UPROPERTY()
 	FVector PackageMeshWorldScale = FVector::OneVector;
+
+	UPROPERTY()
+	EPackageSize PackageSize = EPackageSize::Small;
 
 	UPROPERTY()
 	FName DeliveryAddressId;
