@@ -69,7 +69,7 @@ public:
 	virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;
 
 	/** Server, before FinishSpawning. */
-	void Configure(AVillaLayoutGenerator* InGenerator, int32 InPlacementIndex, int32 InFloorIndex, int32 InHazardLevel,
+	void Configure(AVillaLayoutGenerator* InGenerator, int32 InPlacementIndex, int32 InLevelIndex, int32 InHazardLevel,
 		const TArray<FVillaHazardEntry>& InEntries);
 
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Villa Hazard")
@@ -82,8 +82,9 @@ public:
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Replicated, Category = "Villa Hazard")
 	int32 PlacementIndex = INDEX_NONE;
 
+	/** Height of the corridor in half floors (FVillaModulePlacement::LevelIndex). */
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Replicated, Category = "Villa Hazard")
-	int32 FloorIndex = 0;
+	int32 LevelIndex = 0;
 
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Replicated, Category = "Villa Hazard")
 	int32 HazardLevel = 1;
@@ -118,7 +119,7 @@ public:
 
 	/** Blackout: exposure bias inside the dead corridor so eye adaptation cannot brighten it back up. */
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Villa Hazard|Blackout")
-	float BlackoutExposureBias = -4.0f;
+	float BlackoutExposureBias = -1.5f;
 
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Villa Hazard|Slippery Floor|Level")
 	FYardHazardLevelValue SlipDamageByLevel = FYardHazardLevelValue(5.0f, 8.0f, 10.0f);

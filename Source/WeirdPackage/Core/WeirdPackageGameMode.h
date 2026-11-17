@@ -110,8 +110,13 @@ protected:
 	FText ResolveDisplayAddress(FName AddressId, const FText& FallbackAddress) const;
 	void AssignRandomRecipientNames(TArray<FDeliveryOrderDefinition>& Orders) const;
 	void AssignRandomPackageClasses(TArray<FDeliveryOrderDefinition>& Orders) const;
+
+	/** Rolls each order's box size from the round's contract band (seeded by the round world seed). */
+	void AssignPackageSizes(TArray<FDeliveryOrderDefinition>& Orders) const;
 	void BuildOrdersForCurrentRound(TArray<FDeliveryOrderDefinition>& OutOrders) const;
 	void SpawnOrder(const FDeliveryOrderDefinition& Order, const TMap<FName, ADeliveryPackageSpawnPoint*>& SpawnPoints);
+	/** A spawned box that overlaps something (a bigger box grows around its pivot) is set on the floor nearby where it fits. */
+	void MoveSpawnedPackageClear(ADeliveryPackage* Package) const;
 	bool SpawnPendingDispatchPackages();
 	ADeliveryTruckArrivalAnchor* FindDeliveryTruckArrivalAnchor() const;
 	ADeliveryTruck* FindOrSpawnDeliveryTruck(const ADeliveryTruckArrivalAnchor* ArrivalAnchor);

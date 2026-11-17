@@ -26,6 +26,37 @@ void UWeirdPackageGameInstance::ResetRun()
 	DeliveryRoundNumber = 1;
 	RoundWorldSeed = 0;
 	bDebugStartRoundApplied = false;
+	HazardKindsByRound.Reset();
+}
+
+void UWeirdPackageGameInstance::RecordRoundHazards(FName Group, const TArray<FName>& Kinds)
+{
+	HazardKindsByRound.FindOrAdd(DeliveryRoundNumber).Add(Group, Kinds);
+	// Only the last two rounds count.
+	for (auto It = HazardKindsByRound.CreateIterator(); It; ++It)
+	{
+		if (It.Key() < DeliveryRoundNumber - 2)
+		{
+			It.RemoveCurrent();
+		}
+	}
+}
+
+float UWeirdPackageGameInstance::GetHazardRepeatScale(FName Group, FName Kind, int32 PickedThisRound) const
+{
+	// R.E.P.O.: max(1, rarity - 30 x recent - 10 x picked this level), recent +2 per appearance, -1 per level.
+	// Here as a multiplier on the band weight: last round counts 2, the round before 1.
+	int32 Recent = 0;
+	for (int32 Back = 1; Back <= 2; ++Back)
+	{
+		const TMap<FName, TArray<FName>>* Round = HazardKindsByRound.Find(DeliveryRoundNumber - Back);
+		const TArray<FName>* Kinds = Round ? Round->Find(Group) : nullptr;
+		if (Kinds && Kinds->Contains(Kind))
+		{
+			Recent += 3 - Back;
+		}
+	}
+	return FMath::Max(0.1f, 1.0f - 0.3f * Recent - 0.1f * PickedThisRound);
 }
 
 bool UWeirdPackageGameInstance::ApplyDebugStartRound(int32 StartRound)

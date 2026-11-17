@@ -5,6 +5,7 @@
 #include "CoreMinimal.h"
 #include "Engine/DataAsset.h"
 #include "DeliveryWorldBand.h"
+#include "WeirdPackage/Gameplay/Data/PackageDefinition.h"
 #include "DeliveryRoundDefinition.generated.h"
 
 class ADeliveryPackage;
@@ -76,6 +77,13 @@ struct FDeliveryContractBand
 	 */
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Contract Band", meta = (ClampMin = "1", ClampMax = "4"))
 	int32 MaximumPackagesPerAddress = 1;
+
+	/** Chance per order of a medium / large box (R.E.P.O.: later rounds bring fewer small and more big valuables). The rest are small. */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Contract Band", meta = (ClampMin = "0.0", ClampMax = "1.0"))
+	float MediumPackageShare = 0.0f;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Contract Band", meta = (ClampMin = "0.0", ClampMax = "1.0"))
+	float LargePackageShare = 0.0f;
 };
 
 /** One package order that may be selected for a delivery round. */
@@ -115,6 +123,10 @@ struct FDeliveryOrderDefinition
 	/** Rating awarded when this specific package reaches its destination. */
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Order")
 	float DeliveryRatingReward = 0.5f;
+
+	/** Box size; rolled per round from the contract band's shares. */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Order")
+	EPackageSize PackageSize = EPackageSize::Small;
 };
 
 /** Configurable pool of mandatory and optional orders for one delivery round. */

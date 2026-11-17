@@ -33,6 +33,15 @@ public:
 	bool ApplyDebugStartRound(int32 StartRound);
 
 	/**
+	 * Hazard variety (R.E.P.O.'s enemy repeat penalty): each generator records the hazard kinds it placed this round
+	 * under its own group ("Yard", "Villa"). Rerunning a round overwrites its record.
+	 */
+	void RecordRoundHazards(FName Group, const TArray<FName>& Kinds);
+
+	/** Weight multiplier for a hazard kind: lower when it appeared in the last two rounds (and per copy already picked). */
+	float GetHazardRepeatScale(FName Group, FName Kind, int32 PickedThisRound) const;
+
+	/**
 	 * One seed per delivery round, created on first use and kept across warehouse-to-delivery travel.
 	 * The neighbourhood and villa generators derive their streams from it. A new round gets a new seed.
 	 */
@@ -82,6 +91,9 @@ private:
 
 	UPROPERTY(Transient)
 	bool bDebugStartRoundApplied = false;
+
+	/** Round number -> group -> hazard kinds placed in that round. Server only; cleared with the run. */
+	TMap<int32, TMap<FName, TArray<FName>>> HazardKindsByRound;
 
 	/** Zero until the round's generators ask for it. */
 	UPROPERTY(Transient)

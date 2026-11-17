@@ -149,7 +149,8 @@ public:
 	int32 FindFreeCargoSlotInView(const FVector& ViewLocation, const FVector& ViewDirection, float MaxDistance, const AActor* Viewer, const AActor* HeldActor) const;
 
 	/** Server-only. Seats the package in the slot: physics off, attached to the shelf, rules paused. */
-	bool StorePackageInCargoSlot(ADeliveryPackage* Package, int32 SlotIndex);
+	/** bAnimate: slide in (bigger boxes shrink to the slot) instead of snapping, e.g. not when restoring after travel. */
+	bool StorePackageInCargoSlot(ADeliveryPackage* Package, int32 SlotIndex, bool bAnimate = true);
 
 	/** Server-only. Frees the package's slot and restores physics. Returns false if it was not stored here. */
 	bool RemovePackageFromCargo(ADeliveryPackage* Package);
@@ -369,7 +370,8 @@ private:
 	UStaticMeshComponent* GetCargoShelfForSlot(int32 SlotIndex) const;
 	FTransform GetCargoSlotLocalTransform(int32 SlotIndex) const;
 	/** Places a package-mesh component so its bounds centre sits on the slot centre. */
-	FTransform GetCargoSlotMeshTransform(int32 SlotIndex, const UStaticMeshComponent* PackageMesh) const;
+	/** Where the package mesh sits in a slot, at its seated (small) scale. */
+	FTransform GetCargoSlotMeshTransform(int32 SlotIndex, const ADeliveryPackage* Package) const;
 
 	/** Server-only. While loading, marks the package loaded/unloaded for dispatch and the order manifest. */
 	void SetPackageLoadedForDispatch(ADeliveryPackage* Package, bool bLoaded) const;

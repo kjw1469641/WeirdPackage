@@ -3,9 +3,9 @@ Adds two villa modules and puts them in DA_VillaGeneration_Default's pools, gate
 
   BP_VillaModule_CorridorExtraLong: 2400 cm straight corridor. Doors sit near the ends (300 and 2100 on
     both walls) so the middle leaves room for stacked corridor hazards, including a collapsed floor.
-  BP_VillaModule_SplitLevel: a floor transition that stops halfway. Half a floor up, a flat 1000 cm corridor with
-    four unit doors whose numbers belong to the floor below or above ("1.5 floor": 1xx and 2xx side by side),
-    then the other half up.
+  BP_VillaModule_SplitLevel: one flight of stairs that rises half a floor (210 cm). The generator builds a whole
+    half floor of corridors at its top ("1.5 floor"), whose doors carry the numbers of the floor below, and another
+    half flight leads on to the next floor (2026-11-16; it used to be a single landing corridor with doors).
 
 Both join the pools from round 5 (UVillaGenerationDefinition::RoundGatedModules). Verifies before saving.
 Run with the commandlet after building (needs EVillaStairStyle::SplitLevel and FVillaDoorSlot::bHalfFloor).
@@ -22,9 +22,9 @@ SPLIT = "BP_VillaModule_SplitLevel"
 SPECS = {
     LONG: dict(kind="CORRIDOR", style="RAMP", length=2400.0, width=600.0, rise=0.0, steps=14, weight=0.35, min_depth=2,
                doors=((300.0, 0.0, False), (2100.0, 0.0, False))),
-    # Flights are 25% of the length each (500 cm); the landing runs 500-1500 at half the 420 cm rise.
-    SPLIT: dict(kind="STAIR", style="SPLIT_LEVEL", length=2000.0, width=600.0, rise=420.0, steps=16, weight=0.3, min_depth=2,
-                doors=((750.0, 210.0, True), (1250.0, 210.0, True))),
+    # Half a floor (FloorHeight 420 / 2) over 600 cm, like the straight stair's slope. No doors.
+    SPLIT: dict(kind="STAIR", style="STRAIGHT_STEPS", length=600.0, width=600.0, rise=210.0, steps=8, weight=0.3, min_depth=2,
+                doors=()),
 }
 
 
@@ -96,7 +96,7 @@ def configure_module(name, spec, material, parent_class):
     module.set_editor_property("ceiling_light_intensity", 600.0)
     module.set_editor_property("blockout_material", material)
     module.set_editor_property("closes_exit", False)
-    module.set_editor_property("can_host_delivery", True)
+    module.set_editor_property("can_host_delivery", bool(spec["doors"]))
     module.set_editor_property("delivery_marker_location", unreal.Vector(spec["length"] * 0.5, spec["width"] * 0.35, 75.0))
     wall_y = spec["width"] * 0.5 - module.get_editor_property("surface_thickness")
     slots = []
@@ -110,7 +110,7 @@ def configure_module(name, spec, material, parent_class):
 
     saved = unreal.get_default_object(unreal.EditorAssetLibrary.load_blueprint_class(path))
     saved_slots = list(saved.get_editor_property("door_slots"))
-    if len(saved_slots) != len(slots) or abs(saved.get_editor_property("module_length") - spec["length"]) > 0.1:
+    if len(saved_slots) != len(slots) or abs(saved.get_editor_property("module_length") - spec["length"]) > 0.1             or abs(saved.get_editor_property("vertical_rise") - spec["rise"]) > 0.1:
         raise RuntimeError("{} did not save as expected".format(name))
     if any(s.get_editor_property("half_floor") != half for s, (_, _, half) in zip(saved_slots[::2], spec["doors"])):
         raise RuntimeError("{} half-floor flags did not save".format(name))

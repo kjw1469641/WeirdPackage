@@ -157,8 +157,10 @@ bool AVillaLayoutGenerator::GenerateVillaLayout(int32 RequestedSeed)
 	int32 StraightStairCount = 0;
 	int32 HalfTurnStairCount = 0;
 	int32 GrandStairCount = 0;
+	int32 LoopExitCount = 0;
 	for (const FVillaModulePlacement& Placement : GeneratedLayout)
 	{
+		LoopExitCount += Placement.LoopExitConnectorIndices.Num();
 		const AVillaModule* ModuleCDO = Placement.ModuleClass ? Placement.ModuleClass->GetDefaultObject<AVillaModule>() : nullptr;
 		if (ModuleCDO && ModuleCDO->GetExitConnectorRelativeTransforms().Num() > 1)
 		{
@@ -182,7 +184,7 @@ bool AVillaLayoutGenerator::GenerateVillaLayout(int32 RequestedSeed)
 	UE_LOG(
 		LogTemp,
 		Display,
-		TEXT("Villa generation succeeded: Seed=%d Modules=%d Branches=%d Anomalies=%d Floors=%d MaxDepth=%d Stairs(Ramp=%d Straight=%d HalfTurn=%d Grand=%d) DeliveryZones=%d"),
+		TEXT("Villa generation succeeded: Seed=%d Modules=%d Branches=%d Anomalies=%d Floors=%d MaxDepth=%d Stairs(Ramp=%d Straight=%d HalfTurn=%d Grand=%d) Loops=%d DeliveryZones=%d"),
 		GenerationSeed,
 		GeneratedLayout.Num(),
 		BranchModuleCount,
@@ -193,6 +195,7 @@ bool AVillaLayoutGenerator::GenerateVillaLayout(int32 RequestedSeed)
 		StraightStairCount,
 		HalfTurnStairCount,
 		GrandStairCount,
+		LoopExitCount / 2,
 		SpawnedDropoffZones.Num());
 	BP_OnVillaLayoutGenerated(GenerationSeed, GeneratedLayout.Num());
 	return true;
@@ -326,7 +329,36 @@ bool AVillaLayoutGenerator::BuildLayoutPlan(FRandomStream& RandomStream, FString
 	TArray<FPlacedVillaBounds> OccupiedBounds;
 	TArray<FOpenVillaConnector> OpenConnectors;
 
-	auto ChooseWeightedClass = [&RandomStream](const TArray<TSubclassOf<AVillaModule>>& Pool, int32 Depth)
+	// Heights are counted in half floors: even levels are whole floors, odd ones half floors.
+	const float HalfFloorHeight = FMath::Max(ActiveDefinition->FloorHeight, 2.0f) * 0.5f;
+	auto LevelAt = [HalfFloorHeight](float Z) { return FMath::RoundToInt(Z / HalfFloorHeight); };
+	auto LevelRise = [HalfFloorHeight](const AVillaModule* ModuleCDO)
+	{
+		return ModuleCDO ? FMath::RoundToInt(ModuleCDO->VerticalRise / HalfFloorHeight) : 0;
+	};
+	const int32 TopLevel = (TargetFloorCount - 1) * 2;
+	TArray<TSubclassOf<AVillaModule>> FullStairPool;
+	TArray<TSubclassOf<AVillaModule>> HalfStairPool;
+	for (const TSubclassOf<AVillaModule>& StairClass : ActiveDefinition->StairModules)
+	{
+		const AVillaModule* StairCDO = StairClass ? StairClass->GetDefaultObject<AVillaModule>() : nullptr;
+		if (StairCDO)
+		{
+			(LevelRise(StairCDO) % 2 != 0 ? HalfStairPool : FullStairPool).Add(StairClass);
+		}
+	}
+
+	// 0 at the entrance, 1 at DepthWeightFullDepth and deeper.
+	auto DepthAlpha = [this](int32 Depth)
+	{
+		return FMath::Clamp(static_cast<float>(Depth) / static_cast<float>(FMath::Max(1, DepthWeightFullDepth)), 0.0f, 1.0f);
+	};
+	auto ModuleWeight = [&DepthAlpha](const AVillaModule* ModuleCDO, int32 Depth)
+	{
+		return FMath::Max(0.01f, ModuleCDO->SelectionWeight
+			* FMath::Lerp(ModuleCDO->ShallowWeightScale, ModuleCDO->DeepWeightScale, DepthAlpha(Depth)));
+	};
+	auto ChooseWeightedClass = [&RandomStream, &ModuleWeight](const TArray<TSubclassOf<AVillaModule>>& Pool, int32 Depth)
 		-> TSubclassOf<AVillaModule>
 	{
 		float TotalWeight = 0.0f;
@@ -337,7 +369,7 @@ bool AVillaLayoutGenerator::BuildLayoutPlan(FRandomStream& RandomStream, FString
 			if (ModuleCDO && Depth >= ModuleCDO->MinimumDepth && Depth <= ModuleCDO->MaximumDepth)
 			{
 				EligibleClasses.Add(ModuleClass);
-				TotalWeight += FMath::Max(0.01f, ModuleCDO->SelectionWeight);
+				TotalWeight += ModuleWeight(ModuleCDO, Depth);
 			}
 		}
 		if (EligibleClasses.IsEmpty())
@@ -348,14 +380,37 @@ bool AVillaLayoutGenerator::BuildLayoutPlan(FRandomStream& RandomStream, FString
 		float Pick = RandomStream.FRandRange(0.0f, TotalWeight);
 		for (const TSubclassOf<AVillaModule>& ModuleClass : EligibleClasses)
 		{
-			const AVillaModule* ModuleCDO = ModuleClass->GetDefaultObject<AVillaModule>();
-			Pick -= FMath::Max(0.01f, ModuleCDO->SelectionWeight);
+			Pick -= ModuleWeight(ModuleClass->GetDefaultObject<AVillaModule>(), Depth);
 			if (Pick <= 0.0f)
 			{
 				return ModuleClass;
 			}
 		}
 		return EligibleClasses.Last();
+	};
+	// Link bans and per-villa caps: classes that may not go behind this parent, or have hit their limit.
+	// A climb that has run out of slots may chain stairs: reaching every floor matters more than the ban.
+	bool bStairChainAllowed = false;
+	auto IsClassAllowedHere = [this, &bStairChainAllowed](const AVillaModule* CandidateCDO, const AVillaModule* ParentCDO)
+	{
+		if (CandidateCDO->MaxPerVilla > 0)
+		{
+			int32 Used = 0;
+			for (const FVillaModulePlacement& Existing : GeneratedLayout)
+			{
+				Used += Existing.ModuleClass == CandidateCDO->GetClass() ? 1 : 0;
+			}
+			if (Used >= CandidateCDO->MaxPerVilla)
+			{
+				return false;
+			}
+		}
+		if (!ParentCDO)
+		{
+			return true;
+		}
+		return !(bDisallowStairAfterStair && !bStairChainAllowed && ParentCDO->ModuleKind == EVillaModuleKind::Stair && CandidateCDO->ModuleKind == EVillaModuleKind::Stair)
+			&& !(bDisallowAnomalyAfterAnomaly && ParentCDO->bIsAnomalyModule && CandidateCDO->bIsAnomalyModule);
 	};
 
 	auto TryPlaceModule = [&](const TArray<TSubclassOf<AVillaModule>>& Pool, const FOpenVillaConnector& Connector,
@@ -365,9 +420,27 @@ bool AVillaLayoutGenerator::BuildLayoutPlan(FRandomStream& RandomStream, FString
 		const int32 AttemptCount = FMath::Min(
 			FMath::Max(1, ActiveDefinition->MaxPlacementAttemptsPerModule),
 			FMath::Max(1, RemainingClasses.Num()));
+		// The same module twice in a row reads as one long copy-paste; the parent's class is tried only
+		// after every other class in the pool has failed here.
+		const TSubclassOf<AVillaModule> ParentClass = GeneratedLayout.IsValidIndex(Connector.ParentPlacementIndex)
+			? GeneratedLayout[Connector.ParentPlacementIndex].ModuleClass
+			: nullptr;
+		const AVillaModule* ParentCDO = ParentClass ? ParentClass->GetDefaultObject<AVillaModule>() : nullptr;
+		RemainingClasses.RemoveAll([&IsClassAllowedHere, ParentCDO](const TSubclassOf<AVillaModule>& ModuleClass)
+		{
+			const AVillaModule* ModuleCDO = ModuleClass ? ModuleClass->GetDefaultObject<AVillaModule>() : nullptr;
+			return !ModuleCDO || !IsClassAllowedHere(ModuleCDO, ParentCDO);
+		});
+		bool bHoldingBackParentClass = ParentClass && RemainingClasses.Num() > 1 && RemainingClasses.Remove(ParentClass) > 0;
 		for (int32 AttemptIndex = 0; AttemptIndex < AttemptCount; ++AttemptIndex)
 		{
-			const TSubclassOf<AVillaModule> CandidateClass = ChooseWeightedClass(RemainingClasses, Connector.Depth);
+			TSubclassOf<AVillaModule> CandidateClass = ChooseWeightedClass(RemainingClasses, Connector.Depth);
+			if (!CandidateClass && bHoldingBackParentClass)
+			{
+				bHoldingBackParentClass = false;
+				RemainingClasses.Add(ParentClass);
+				CandidateClass = ChooseWeightedClass(RemainingClasses, Connector.Depth);
+			}
 			if (!CandidateClass)
 			{
 				return false;
@@ -387,6 +460,13 @@ bool AVillaLayoutGenerator::BuildLayoutPlan(FRandomStream& RandomStream, FString
 			// on its lower flight and therefore has a lateral socket offset.
 			const FTransform CandidateTransform = CandidateCDO->GetEntryConnectorRelativeTransform().Inverse()
 				* Connector.RelativeTransform;
+			// From a half floor only another half flight leads on; a whole flight would end between floors again.
+			const int32 CandidateLevel = FMath::Max(0, LevelAt(CandidateTransform.GetLocation().Z));
+			const int32 CandidateRise = LevelRise(CandidateCDO);
+			if (CandidateLevel % 2 != 0 && CandidateRise != 0 && CandidateRise % 2 == 0)
+			{
+				continue;
+			}
 			if (CandidateTransform.GetLocation().Size2D() > ActiveDefinition->MaxGenerationRadius)
 			{
 				continue;
@@ -430,8 +510,9 @@ bool AVillaLayoutGenerator::BuildLayoutPlan(FRandomStream& RandomStream, FString
 			Placement.ParentExitConnectorIndex = Connector.ParentExitConnectorIndex;
 			Placement.Depth = Connector.Depth;
 			Placement.bMainPath = bMainPath;
-			const float FloorHeight = FMath::Max(ActiveDefinition->FloorHeight, 1.0f);
-			Placement.FloorIndex = FMath::Max(0, FMath::RoundToInt(CandidateTransform.GetLocation().Z / FloorHeight));
+			Placement.LevelIndex = CandidateLevel;
+			Placement.FloorIndex = CandidateLevel / 2;
+			Placement.bHalfFloor = CandidateLevel % 2 != 0;
 			Placement.ModuleId = FName(*FString::Printf(TEXT("Depth_%02d_Module_%03d"), Connector.Depth, GeneratedLayout.Num()));
 			Placement.bAnomaly = CandidateCDO->bIsAnomalyModule;
 			FPlacedVillaBounds& NewBounds = OccupiedBounds.AddDefaulted_GetRef();
@@ -477,7 +558,9 @@ bool AVillaLayoutGenerator::BuildLayoutPlan(FRandomStream& RandomStream, FString
 	}
 
 	int32 PlacedAnomalyCount = GeneratedLayout[RootPlacementIndex].bAnomaly ? 1 : 0;
-	int32 HighestReachedFloor = 0;
+	int32 HighestReachedLevel = 0;
+	int32 MainPathLevel = 0;
+	int32 MainModulesOnLevel = 1;
 
 	// Build the guaranteed route first. Extra exits from junctions stay in the
 	// open list and become optional branches only after this route succeeds.
@@ -486,6 +569,33 @@ bool AVillaLayoutGenerator::BuildLayoutPlan(FRandomStream& RandomStream, FString
 		ActiveDefinition->MaxMainPathModules, MinMainPathModules, TargetModuleCount);
 	const int32 TargetMainPathModules = RandomStream.RandRange(MinMainPathModules, MaxMainPathModules);
 	int32 CurrentMainPlacementIndex = RootPlacementIndex;
+	FString MainPathFailure;
+	int32 ConsecutiveBacktracks = 0;
+	int32 TotalBacktracks = 0;
+	// Test aid: modules that must appear once; a forced placement undone by backtracking goes back on the list.
+	TArray<TSubclassOf<AVillaModule>> PendingForcedModules = DebugForcedModules;
+	PendingForcedModules.RemoveAll([](const TSubclassOf<AVillaModule>& ModuleClass) { return !ModuleClass; });
+	TMap<int32, TSubclassOf<AVillaModule>> ForcedPlacements;
+	auto TryPlaceForced = [&](const FOpenVillaConnector& Connector, bool bMainPath, int32& OutPlacementIndex)
+	{
+		for (int32 ForcedIndex = 0; ForcedIndex < PendingForcedModules.Num(); ++ForcedIndex)
+		{
+			const TSubclassOf<AVillaModule> ForcedClass = PendingForcedModules[ForcedIndex];
+			const AVillaModule* ForcedCDO = ForcedClass->GetDefaultObject<AVillaModule>();
+			if (Connector.Depth >= ForcedCDO->MinimumDepth
+				&& TryPlaceModule(TArray<TSubclassOf<AVillaModule>>{ForcedClass}, Connector, bMainPath, OutPlacementIndex))
+			{
+				ForcedPlacements.Add(OutPlacementIndex, ForcedClass);
+				PendingForcedModules.RemoveAt(ForcedIndex);
+				return true;
+			}
+		}
+		return false;
+	};
+	auto AnomalyChanceAt = [this, &DepthAlpha](int32 Depth)
+	{
+		return 0.22f * FMath::Lerp(AnomalyChanceDepthScale.X, AnomalyChanceDepthScale.Y, DepthAlpha(Depth));
+	};
 	while (GeneratedLayout.Num() < TargetMainPathModules)
 	{
 		TArray<int32> MainConnectorCandidates;
@@ -498,8 +608,42 @@ bool AVillaLayoutGenerator::BuildLayoutPlan(FRandomStream& RandomStream, FString
 		}
 		if (MainConnectorCandidates.IsEmpty())
 		{
-			OutFailureReason = TEXT("The guaranteed main path reached a module with no usable exit.");
-			return false;
+			// Backtrack (DunGen): take the stuck module out; its parent then tries its remaining exits.
+			if (CurrentMainPlacementIndex == RootPlacementIndex
+				|| CurrentMainPlacementIndex != GeneratedLayout.Num() - 1
+				|| ConsecutiveBacktracks >= BacktrackConsecutiveLimit
+				|| TotalBacktracks >= BacktrackTotalLimit)
+			{
+				OutFailureReason = MainPathFailure.IsEmpty()
+					? TEXT("The guaranteed main path reached a module with no usable exit.")
+					: MainPathFailure;
+				return false;
+			}
+			const int32 RemovedIndex = CurrentMainPlacementIndex;
+			const FVillaModulePlacement Removed = GeneratedLayout[RemovedIndex];
+			OpenConnectors.RemoveAll([RemovedIndex](const FOpenVillaConnector& Open) { return Open.ParentPlacementIndex == RemovedIndex; });
+			OccupiedBounds.RemoveAll([RemovedIndex](const FPlacedVillaBounds& Bounds) { return Bounds.PlacementIndex == RemovedIndex; });
+			GeneratedLayout[Removed.ParentModuleIndex].OpenExitConnectorIndices.Remove(Removed.ParentExitConnectorIndex);
+			if (const TSubclassOf<AVillaModule>* ForcedClass = ForcedPlacements.Find(RemovedIndex))
+			{
+				PendingForcedModules.Add(*ForcedClass);
+				ForcedPlacements.Remove(RemovedIndex);
+			}
+			PlacedAnomalyCount -= Removed.bAnomaly ? 1 : 0;
+			GeneratedLayout.RemoveAt(RemovedIndex);
+			CurrentMainPlacementIndex = Removed.ParentModuleIndex;
+			HighestReachedLevel = 0;
+			MainPathLevel = 0;
+			MainModulesOnLevel = 0;
+			for (const FVillaModulePlacement& MainPlacement : GeneratedLayout)
+			{
+				HighestReachedLevel = FMath::Max(HighestReachedLevel, MainPlacement.LevelIndex);
+				MainModulesOnLevel = MainPlacement.LevelIndex == MainPathLevel ? MainModulesOnLevel + 1 : 1;
+				MainPathLevel = MainPlacement.LevelIndex;
+			}
+			++ConsecutiveBacktracks;
+			++TotalBacktracks;
+			continue;
 		}
 		const int32 SelectedListIndex = RandomStream.RandRange(0, MainConnectorCandidates.Num() - 1);
 		const int32 ConnectorIndex = MainConnectorCandidates[SelectedListIndex];
@@ -513,48 +657,150 @@ bool AVillaLayoutGenerator::BuildLayoutPlan(FRandomStream& RandomStream, FString
 
 		const int32 RemainingSlots = TargetMainPathModules - GeneratedLayout.Num();
 		const int32 RemainingAnomalies = TargetAnomalyCount - PlacedAnomalyCount;
-		const int32 RemainingFloorTransitions = FMath::Max(0, TargetFloorCount - 1 - HighestReachedFloor);
-		const int32 ConnectorFloor = FMath::Max(0, FMath::RoundToInt(
-			Connector.RelativeTransform.GetLocation().Z / FMath::Max(ActiveDefinition->FloorHeight, 1.0f)));
-		const bool bForceStair = RemainingFloorTransitions > 0 && RemainingSlots <= RemainingFloorTransitions * 3;
-		const bool bChooseStair = RemainingFloorTransitions > 0
-			&& ConnectorFloor < TargetFloorCount - 1
-			&& !ActiveDefinition->StairModules.IsEmpty()
-			&& (bForceStair || RandomStream.FRand() < 0.28f);
+		const int32 ConnectorLevel = FMath::Max(0, LevelAt(Connector.RelativeTransform.GetLocation().Z));
+		const bool bOnHalfFloor = ConnectorLevel % 2 != 0;
+		const int32 RemainingLevels = FMath::Max(0, TopLevel - ConnectorLevel);
+		// Slots the climb still needs: a few corridors before leaving a half floor, then about three per floor.
+		const int32 HalfFloorStay = bOnHalfFloor ? FMath::Max(0, MinHalfFloorMainModules - MainModulesOnLevel) + 1 : 0;
+		const int32 NeededSlots = HalfFloorStay + (RemainingLevels / 2) * 3;
+		const bool bForceStair = RemainingLevels > 0 && RemainingSlots <= NeededSlots;
+		bool bChooseStair = false;
+		const TArray<TSubclassOf<AVillaModule>>* StairPool = nullptr;
+		const TArray<TSubclassOf<AVillaModule>>* FallbackStairPool = nullptr;
+		if (bOnHalfFloor)
+		{
+			// Half floors on the main path always lie between two whole floors, so a half flight leads on up.
+			StairPool = &HalfStairPool;
+			bChooseStair = RemainingLevels > 0 && !HalfStairPool.IsEmpty()
+				&& (bForceStair || (MainModulesOnLevel >= MinHalfFloorMainModules && RandomStream.FRand() < 0.35f));
+		}
+		else
+		{
+			const bool bViaHalfFloor = !HalfStairPool.IsEmpty() && RandomStream.FRand() < HalfFloorChance;
+			StairPool = bViaHalfFloor || FullStairPool.IsEmpty() ? &HalfStairPool : &FullStairPool;
+			FallbackStairPool = StairPool == &HalfStairPool ? &FullStairPool : &HalfStairPool;
+			bChooseStair = RemainingLevels > 0 && !StairPool->IsEmpty()
+				&& (bForceStair || RandomStream.FRand() < 0.28f);
+		}
 		const bool bForceAnomaly = RemainingAnomalies > 0 && RemainingSlots <= RemainingAnomalies;
 		const bool bChooseAnomaly = !bChooseStair && RemainingAnomalies > 0
-			&& (bForceAnomaly || RandomStream.FRand() < 0.22f);
+			&& (bForceAnomaly || RandomStream.FRand() < AnomalyChanceAt(Connector.Depth));
 		const TArray<TSubclassOf<AVillaModule>>& SelectedPool = bChooseStair
-			? ActiveDefinition->StairModules
+			? *StairPool
 			: (bChooseAnomaly ? ActiveDefinition->AnomalyModules : ExpansionPool);
 		int32 NewPlacementIndex = INDEX_NONE;
-		if (!TryPlaceModule(SelectedPool, Connector, true, NewPlacementIndex))
+		bStairChainAllowed = bForceStair;
+		// A stair or anomaly that does not fit here (too shallow, no room) does not end the attempt:
+		// a plain module carries the route on, and the stair or anomaly comes later.
+		const bool bPlaced = TryPlaceForced(Connector, true, NewPlacementIndex)
+			|| TryPlaceModule(SelectedPool, Connector, true, NewPlacementIndex)
+			|| (bChooseStair && FallbackStairPool && !FallbackStairPool->IsEmpty()
+				&& TryPlaceModule(*FallbackStairPool, Connector, true, NewPlacementIndex))
+			|| ((bChooseStair || bChooseAnomaly) && TryPlaceModule(ExpansionPool, Connector, true, NewPlacementIndex));
+		bStairChainAllowed = false;
+		if (!bPlaced)
 		{
-			OutFailureReason = FString::Printf(
+			// That exit stays a wall; the loop tries the module's other exits before giving up.
+			MainPathFailure = FString::Printf(
 				TEXT("Could not continue the guaranteed main path at depth %d."), Connector.Depth);
-			return false;
+			continue;
 		}
 		CurrentMainPlacementIndex = NewPlacementIndex;
+		ConsecutiveBacktracks = 0;
 		if (GeneratedLayout[NewPlacementIndex].bAnomaly)
 		{
 			++PlacedAnomalyCount;
 		}
-		HighestReachedFloor = FMath::Max(HighestReachedFloor, GeneratedLayout[NewPlacementIndex].FloorIndex);
-
+		const int32 NewLevel = GeneratedLayout[NewPlacementIndex].LevelIndex;
+		HighestReachedLevel = FMath::Max(HighestReachedLevel, NewLevel);
+		MainModulesOnLevel = NewLevel == MainPathLevel ? MainModulesOnLevel + 1 : 1;
+		MainPathLevel = NewLevel;
 	}
 
-	if (HighestReachedFloor < TargetFloorCount - 1)
+	if (HighestReachedLevel < TopLevel)
 	{
 		OutFailureReason = FString::Printf(
-			TEXT("The guaranteed main path reached only %d/%d floors."), HighestReachedFloor + 1, TargetFloorCount);
+			TEXT("The guaranteed main path reached only %d/%d floors."), HighestReachedLevel / 2 + 1, TargetFloorCount);
 		return false;
 	}
 
+	// Door demand: every floor named on a warehouse label needs unit doors of its own (plus a few spare), or the
+	// order ends up on another floor's door. Branches grow from short floors first. A villa played on its own has
+	// no labels, so nothing changes there.
+	TMap<int32, int32> DoorDeficitByFloor;
+	if (const UWeirdPackageGameInstance* LabelGameInstance = GetGameInstance<UWeirdPackageGameInstance>())
+	{
+		for (const FGeneratedVillaAddress& Address : ActiveDefinition->DeliveryAddresses)
+		{
+			int32 UnitNumber = 0;
+			if (LabelGameInstance->FindRoundDisplayUnitNumber(Address.AddressId, UnitNumber) && UnitNumber / 100 >= 1)
+			{
+				DoorDeficitByFloor.FindOrAdd(UnitNumber / 100) += 1;
+			}
+		}
+		for (TPair<int32, int32>& Deficit : DoorDeficitByFloor)
+		{
+			Deficit.Value += FMath::Max(0, LabelFloorSpareDoors);
+		}
+	}
+	auto CountPlacementDoors = [this, &DoorDeficitByFloor](int32 PlacementIndex)
+	{
+		const FVillaModulePlacement& Placement = GeneratedLayout[PlacementIndex];
+		const AVillaModule* ModuleCDO = Placement.ModuleClass ? Placement.ModuleClass->GetDefaultObject<AVillaModule>() : nullptr;
+		if (int32* Deficit = ModuleCDO ? DoorDeficitByFloor.Find(Placement.FloorIndex + 1) : nullptr)
+		{
+			*Deficit -= ModuleCDO->DoorSlots.Num();
+		}
+	};
+	for (int32 PlacementIndex = 0; PlacementIndex < GeneratedLayout.Num(); ++PlacementIndex)
+	{
+		CountPlacementDoors(PlacementIndex);
+	}
+	auto IsShortFloorConnector = [&DoorDeficitByFloor, &LevelAt](const FOpenVillaConnector& Connector)
+	{
+		const int32* Deficit = DoorDeficitByFloor.Find(FMath::Max(0, LevelAt(Connector.RelativeTransform.GetLocation().Z)) / 2 + 1);
+		return Deficit && *Deficit > 0;
+	};
+	auto HasDoorDeficit = [&DoorDeficitByFloor]()
+	{
+		for (const TPair<int32, int32>& Deficit : DoorDeficitByFloor)
+		{
+			if (Deficit.Value > 0)
+			{
+				return true;
+			}
+		}
+		return false;
+	};
+	// On a short floor a branch stays on that floor (no stairs), so its doors count there.
+	TArray<TSubclassOf<AVillaModule>> FlatExpansionPool = ExpansionPool.FilterByPredicate([](const TSubclassOf<AVillaModule>& ModuleClass)
+	{
+		const AVillaModule* ModuleCDO = ModuleClass ? ModuleClass->GetDefaultObject<AVillaModule>() : nullptr;
+		return ModuleCDO && ModuleCDO->ModuleKind != EVillaModuleKind::Stair;
+	});
+	const int32 MaxDoorBranchModuleCount = TargetModuleCount + FMath::Max(0, LabelFloorExtraModules);
+
 	// Grow optional branches from the spare main-path sockets. Branch failures
 	// are harmless: the owning module simply keeps that socket blocked.
-	while (GeneratedLayout.Num() < TargetModuleCount && !OpenConnectors.IsEmpty())
+	while (!OpenConnectors.IsEmpty()
+		&& (GeneratedLayout.Num() < TargetModuleCount || (HasDoorDeficit() && GeneratedLayout.Num() < MaxDoorBranchModuleCount)))
 	{
-		const int32 ConnectorIndex = RandomStream.RandRange(0, OpenConnectors.Num() - 1);
+		TArray<int32> ShortFloorConnectors;
+		for (int32 OpenIndex = 0; OpenIndex < OpenConnectors.Num(); ++OpenIndex)
+		{
+			if (IsShortFloorConnector(OpenConnectors[OpenIndex]))
+			{
+				ShortFloorConnectors.Add(OpenIndex);
+			}
+		}
+		if (ShortFloorConnectors.IsEmpty() && GeneratedLayout.Num() >= TargetModuleCount)
+		{
+			break;
+		}
+		const bool bForShortFloor = !ShortFloorConnectors.IsEmpty();
+		const int32 ConnectorIndex = bForShortFloor
+			? ShortFloorConnectors[RandomStream.RandRange(0, ShortFloorConnectors.Num() - 1)]
+			: RandomStream.RandRange(0, OpenConnectors.Num() - 1);
 		const FOpenVillaConnector Connector = OpenConnectors[ConnectorIndex];
 		OpenConnectors.RemoveAtSwap(ConnectorIndex);
 		if (Connector.Depth > ActiveDefinition->MaxGraphDepth
@@ -567,12 +813,13 @@ bool AVillaLayoutGenerator::BuildLayoutPlan(FRandomStream& RandomStream, FString
 		const int32 RemainingAnomalies = TargetAnomalyCount - PlacedAnomalyCount;
 		const bool bForceAnomaly = RemainingAnomalies > 0 && RemainingSlots <= RemainingAnomalies;
 		const bool bChooseAnomaly = RemainingAnomalies > 0
-			&& (bForceAnomaly || RandomStream.FRand() < 0.22f);
+			&& (bForceAnomaly || RandomStream.FRand() < AnomalyChanceAt(Connector.Depth));
 		const TArray<TSubclassOf<AVillaModule>>& SelectedPool = bChooseAnomaly
 			? ActiveDefinition->AnomalyModules
-			: ExpansionPool;
+			: (bForShortFloor && !FlatExpansionPool.IsEmpty() ? FlatExpansionPool : ExpansionPool);
 		int32 NewPlacementIndex = INDEX_NONE;
-		if (!TryPlaceModule(SelectedPool, Connector, false, NewPlacementIndex))
+		if (!TryPlaceForced(Connector, false, NewPlacementIndex)
+			&& !TryPlaceModule(SelectedPool, Connector, false, NewPlacementIndex))
 		{
 			continue;
 		}
@@ -580,23 +827,323 @@ bool AVillaLayoutGenerator::BuildLayoutPlan(FRandomStream& RandomStream, FString
 		{
 			++PlacedAnomalyCount;
 		}
+		CountPlacementDoors(NewPlacementIndex);
 
+		// Excess open sockets are dropped at random, but never the ones a short floor still grows from.
 		while (OpenConnectors.Num() > ActiveDefinition->MaxOpenConnectorCount)
 		{
-			const int32 ExcessIndex = RandomStream.RandRange(0, OpenConnectors.Num() - 1);
-			OpenConnectors.RemoveAtSwap(ExcessIndex);
+			TArray<int32> Droppable;
+			for (int32 OpenIndex = 0; OpenIndex < OpenConnectors.Num(); ++OpenIndex)
+			{
+				if (!IsShortFloorConnector(OpenConnectors[OpenIndex]))
+				{
+					Droppable.Add(OpenIndex);
+				}
+			}
+			if (Droppable.IsEmpty())
+			{
+				break;
+			}
+			OpenConnectors.RemoveAtSwap(Droppable[RandomStream.RandRange(0, Droppable.Num() - 1)]);
 		}
+	}
+
+	for (const TSubclassOf<AVillaModule>& Missing : PendingForcedModules)
+	{
+		UE_LOG(LogTemp, Warning, TEXT("Villa: forced module %s found no place in this attempt."), *GetNameSafe(Missing));
 	}
 
 	if (GeneratedLayout.Num() < MinModuleCount
 		|| PlacedAnomalyCount < TargetAnomalyCount
-		|| HighestReachedFloor < TargetFloorCount - 1)
+		|| HighestReachedLevel < TopLevel)
 	{
 		OutFailureReason = FString::Printf(
 			TEXT("The tree stopped early (modules %d/%d, anomalies %d/%d, floors %d/%d)."),
 			GeneratedLayout.Num(), MinModuleCount, PlacedAnomalyCount, TargetAnomalyCount,
-			HighestReachedFloor + 1, TargetFloorCount);
+			HighestReachedLevel / 2 + 1, TargetFloorCount);
 		return false;
+	}
+
+	// Loops. The tree never meets itself, so unused exits are joined afterwards. Every socket sits on the 600 cm
+	// lattice, which lets a short chain of corridors and corners land exactly on another free exit.
+	struct FFreeVillaExit
+	{
+		int32 PlacementIndex = INDEX_NONE;
+		int32 ExitIndex = INDEX_NONE;
+		FTransform Socket;
+		FVector Location = FVector::ZeroVector;
+		FVector Forward = FVector::ForwardVector;
+		FVillaModuleConnector Definition;
+	};
+	auto CollectFreeExits = [this]()
+	{
+		TArray<FFreeVillaExit> Result;
+		for (int32 PlacementIndex = 0; PlacementIndex < GeneratedLayout.Num(); ++PlacementIndex)
+		{
+			const FVillaModulePlacement& Placement = GeneratedLayout[PlacementIndex];
+			const AVillaModule* ModuleCDO = Placement.ModuleClass ? Placement.ModuleClass->GetDefaultObject<AVillaModule>() : nullptr;
+			if (!ModuleCDO || ModuleCDO->bTerminalModule)
+			{
+				continue;
+			}
+			const TArray<FVillaModuleConnector> Exits = ModuleCDO->GetExitConnectorDefinitions();
+			for (int32 ExitIndex = 0; ExitIndex < Exits.Num(); ++ExitIndex)
+			{
+				if (Placement.OpenExitConnectorIndices.Contains(ExitIndex))
+				{
+					continue;
+				}
+				FFreeVillaExit& FreeExit = Result.AddDefaulted_GetRef();
+				FreeExit.PlacementIndex = PlacementIndex;
+				FreeExit.ExitIndex = ExitIndex;
+				FreeExit.Socket = FTransform(Exits[ExitIndex].RelativeRotation, Exits[ExitIndex].RelativeLocation) * Placement.RelativeTransform;
+				FreeExit.Location = FreeExit.Socket.GetLocation();
+				FreeExit.Forward = FreeExit.Socket.GetRotation().GetForwardVector();
+				FreeExit.Definition = Exits[ExitIndex];
+			}
+		}
+		return Result;
+	};
+	auto SameProfile = [](const FVillaModuleConnector& A, const FVillaModuleConnector& B)
+	{
+		return FMath::IsNearlyEqual(A.OpeningWidth, B.OpeningWidth, 1.0f)
+			&& FMath::IsNearlyEqual(A.OpeningHeight, B.OpeningHeight, 1.0f)
+			&& A.ConnectionType == B.ConnectionType;
+	};
+
+	// 1) Bridges: a depth-first search over plain flat corridors and corners from one free exit to another.
+	TArray<TSubclassOf<AVillaModule>> BridgePool;
+	float MaxBridgeReach = 0.0f;
+	for (const TSubclassOf<AVillaModule>& ModuleClass : ExpansionPool)
+	{
+		const AVillaModule* ModuleCDO = ModuleClass ? ModuleClass->GetDefaultObject<AVillaModule>() : nullptr;
+		if (ModuleCDO && !ModuleCDO->bTerminalModule && !ModuleCDO->bIsAnomalyModule && FMath::IsNearlyZero(ModuleCDO->VerticalRise)
+			&& (ModuleCDO->ModuleKind == EVillaModuleKind::Corridor || ModuleCDO->ModuleKind == EVillaModuleKind::Corner)
+			&& ModuleCDO->GetExitConnectorDefinitions().Num() == 1)
+		{
+			BridgePool.AddUnique(ModuleClass);
+			MaxBridgeReach = FMath::Max(MaxBridgeReach, ModuleCDO->ModuleLength + ModuleCDO->ModuleWidth);
+		}
+	}
+	auto TreeDistance = [this](int32 First, int32 Second)
+	{
+		TMap<int32, int32> FirstAncestors;
+		int32 Steps = 0;
+		for (int32 Index = First; Index != INDEX_NONE; Index = GeneratedLayout[Index].ParentModuleIndex)
+		{
+			FirstAncestors.Add(Index, Steps++);
+		}
+		Steps = 0;
+		for (int32 Index = Second; Index != INDEX_NONE; Index = GeneratedLayout[Index].ParentModuleIndex, ++Steps)
+		{
+			if (const int32* FirstSteps = FirstAncestors.Find(Index))
+			{
+				return *FirstSteps + Steps;
+			}
+		}
+		return MAX_int32;
+	};
+	auto OverlapsPlaced = [&OccupiedBounds](const TArray<FBox>& Boxes)
+	{
+		for (const FPlacedVillaBounds& Existing : OccupiedBounds)
+		{
+			for (const FBox& Box : Boxes)
+			{
+				for (const FBox& ExistingBox : Existing.Boxes)
+				{
+					if (Box.Intersect(ExistingBox))
+					{
+						return true;
+					}
+				}
+			}
+		}
+		return false;
+	};
+	struct FBridgeStep
+	{
+		TSubclassOf<AVillaModule> ModuleClass;
+		FTransform Transform;
+		TArray<FBox> Boxes;
+	};
+	TArray<FBridgeStep> Chain;
+	const FFreeVillaExit* BridgeTarget = nullptr;
+	TFunction<bool(const FTransform&, const FVillaModuleConnector&, int32)> SearchBridge;
+	SearchBridge = [&](const FTransform& Socket, const FVillaModuleConnector& SocketDefinition, int32 StepsLeft) -> bool
+	{
+		if (StepsLeft <= 0 || FVector::Dist2D(Socket.GetLocation(), BridgeTarget->Location) > StepsLeft * MaxBridgeReach)
+		{
+			return false;
+		}
+		TArray<TSubclassOf<AVillaModule>> Order = BridgePool;
+		for (int32 Index = Order.Num() - 1; Index > 0; --Index)
+		{
+			Order.Swap(Index, RandomStream.RandRange(0, Index));
+		}
+		for (const TSubclassOf<AVillaModule>& ModuleClass : Order)
+		{
+			const AVillaModule* ModuleCDO = ModuleClass->GetDefaultObject<AVillaModule>();
+			if (!SameProfile(SocketDefinition, ModuleCDO->GetEntryConnectorDefinition()))
+			{
+				continue;
+			}
+			const FTransform Transform = ModuleCDO->GetEntryConnectorRelativeTransform().Inverse() * Socket;
+			if (Transform.GetLocation().Size2D() > ActiveDefinition->MaxGenerationRadius)
+			{
+				continue;
+			}
+			TArray<FBox> Boxes = ModuleCDO->GetPlacementBoundsList(Transform, ActiveDefinition->PlacementBoundsInset);
+			bool bBlocked = OverlapsPlaced(Boxes);
+			for (int32 StepIndex = 0; !bBlocked && StepIndex < Chain.Num(); ++StepIndex)
+			{
+				for (const FBox& Box : Boxes)
+				{
+					for (const FBox& ChainBox : Chain[StepIndex].Boxes)
+					{
+						bBlocked |= Box.Intersect(ChainBox);
+					}
+				}
+			}
+			if (bBlocked)
+			{
+				continue;
+			}
+			const FVillaModuleConnector Exit = ModuleCDO->GetExitConnectorDefinitions()[0];
+			const FTransform ExitSocket = FTransform(Exit.RelativeRotation, Exit.RelativeLocation) * Transform;
+			Chain.Add({ModuleClass, Transform, MoveTemp(Boxes)});
+			if (ExitSocket.GetLocation().Equals(BridgeTarget->Location, 1.0f)
+				&& FVector::DotProduct(ExitSocket.GetRotation().GetForwardVector(), BridgeTarget->Forward) < -0.999f
+				&& SameProfile(Exit, BridgeTarget->Definition))
+			{
+				return true;
+			}
+			if (SearchBridge(ExitSocket, Exit, StepsLeft - 1))
+			{
+				return true;
+			}
+			Chain.Pop();
+		}
+		return false;
+	};
+
+	int32 BridgeLoops = 0;
+	if (MaxLoopsPerVilla > 0 && !BridgePool.IsEmpty())
+	{
+		const TArray<FFreeVillaExit> BridgeExits = CollectFreeExits();
+		TArray<FIntPoint> Pairs;
+		for (int32 FirstIndex = 0; FirstIndex < BridgeExits.Num(); ++FirstIndex)
+		{
+			for (int32 SecondIndex = FirstIndex + 1; SecondIndex < BridgeExits.Num(); ++SecondIndex)
+			{
+				const FFreeVillaExit& First = BridgeExits[FirstIndex];
+				const FFreeVillaExit& Second = BridgeExits[SecondIndex];
+				if (FMath::IsNearlyEqual(First.Location.Z, Second.Location.Z, 1.0f)
+					&& FVector::Dist2D(First.Location, Second.Location) <= MaxLoopBridgeModules * MaxBridgeReach
+					&& TreeDistance(First.PlacementIndex, Second.PlacementIndex) >= MinLoopTreeDistance)
+				{
+					Pairs.Add(FIntPoint(FirstIndex, SecondIndex));
+				}
+			}
+		}
+		for (int32 Index = Pairs.Num() - 1; Index > 0; --Index)
+		{
+			Pairs.Swap(Index, RandomStream.RandRange(0, Index));
+		}
+		TSet<int32> UsedExits;
+		for (const FIntPoint& Pair : Pairs)
+		{
+			if (BridgeLoops >= MaxLoopsPerVilla)
+			{
+				break;
+			}
+			if (UsedExits.Contains(Pair.X) || UsedExits.Contains(Pair.Y))
+			{
+				continue;
+			}
+			// Try the shortest bridge first, from either end.
+			const FFreeVillaExit* From = nullptr;
+			for (int32 Steps = 1; !From && Steps <= MaxLoopBridgeModules; ++Steps)
+			{
+				for (const FIntPoint Ends : {Pair, FIntPoint(Pair.Y, Pair.X)})
+				{
+					Chain.Reset();
+					BridgeTarget = &BridgeExits[Ends.Y];
+					if (SearchBridge(BridgeExits[Ends.X].Socket, BridgeExits[Ends.X].Definition, Steps))
+					{
+						From = &BridgeExits[Ends.X];
+						break;
+					}
+				}
+			}
+			if (!From)
+			{
+				continue;
+			}
+
+			int32 ParentIndex = From->PlacementIndex;
+			int32 ParentExitIndex = From->ExitIndex;
+			for (FBridgeStep& Step : Chain)
+			{
+				const int32 ParentDepth = GeneratedLayout[ParentIndex].Depth;
+				GeneratedLayout[ParentIndex].OpenExitConnectorIndices.AddUnique(ParentExitIndex);
+				FVillaModulePlacement& Placement = GeneratedLayout.AddDefaulted_GetRef();
+				const int32 NewIndex = GeneratedLayout.Num() - 1;
+				const int32 Level = FMath::Max(0, LevelAt(Step.Transform.GetLocation().Z));
+				Placement.ModuleClass = Step.ModuleClass;
+				Placement.RelativeTransform = Step.Transform;
+				Placement.ParentModuleIndex = ParentIndex;
+				Placement.ParentExitConnectorIndex = ParentExitIndex;
+				Placement.Depth = ParentDepth + 1;
+				Placement.bMainPath = false;
+				Placement.LevelIndex = Level;
+				Placement.FloorIndex = Level / 2;
+				Placement.bHalfFloor = Level % 2 != 0;
+				Placement.ModuleId = FName(*FString::Printf(TEXT("Depth_%02d_Module_%03d"), Placement.Depth, GeneratedLayout.Num()));
+				Placement.bAnomaly = false;
+				FPlacedVillaBounds& NewBounds = OccupiedBounds.AddDefaulted_GetRef();
+				NewBounds.PlacementIndex = NewIndex;
+				NewBounds.Boxes = MoveTemp(Step.Boxes);
+				ParentIndex = NewIndex;
+				ParentExitIndex = 0;
+			}
+			const FFreeVillaExit& To = BridgeExits[From == &BridgeExits[Pair.X] ? Pair.Y : Pair.X];
+			GeneratedLayout[ParentIndex].OpenExitConnectorIndices.AddUnique(0);
+			GeneratedLayout[ParentIndex].LoopExitConnectorIndices.AddUnique(0);
+			GeneratedLayout[To.PlacementIndex].OpenExitConnectorIndices.AddUnique(To.ExitIndex);
+			GeneratedLayout[To.PlacementIndex].LoopExitConnectorIndices.AddUnique(To.ExitIndex);
+			UsedExits.Add(Pair.X);
+			UsedExits.Add(Pair.Y);
+			++BridgeLoops;
+		}
+	}
+
+	// 2) Exits that already meet face to face are opened into each other (DunGen's ConnectOverlappingDoorways).
+	const TArray<FFreeVillaExit> FreeExits = CollectFreeExits();
+	for (int32 FirstIndex = 0; FirstIndex < FreeExits.Num(); ++FirstIndex)
+	{
+		const FFreeVillaExit& First = FreeExits[FirstIndex];
+		for (int32 SecondIndex = FirstIndex + 1; SecondIndex < FreeExits.Num(); ++SecondIndex)
+		{
+			const FFreeVillaExit& Second = FreeExits[SecondIndex];
+			FVillaModulePlacement& FirstPlacement = GeneratedLayout[First.PlacementIndex];
+			FVillaModulePlacement& SecondPlacement = GeneratedLayout[Second.PlacementIndex];
+			if (First.PlacementIndex == Second.PlacementIndex
+				|| FirstPlacement.OpenExitConnectorIndices.Contains(First.ExitIndex)
+				|| SecondPlacement.OpenExitConnectorIndices.Contains(Second.ExitIndex)
+				|| !First.Location.Equals(Second.Location, 1.0f)
+				|| FVector::DotProduct(First.Forward, Second.Forward) > -0.999f
+				|| !FMath::IsNearlyEqual(First.Definition.OpeningWidth, Second.Definition.OpeningWidth, 1.0f)
+				|| !FMath::IsNearlyEqual(First.Definition.OpeningHeight, Second.Definition.OpeningHeight, 1.0f)
+				|| First.Definition.ConnectionType != Second.Definition.ConnectionType
+				|| RandomStream.FRand() >= LoopConnectionChance)
+			{
+				continue;
+			}
+			FirstPlacement.OpenExitConnectorIndices.Add(First.ExitIndex);
+			FirstPlacement.LoopExitConnectorIndices.Add(First.ExitIndex);
+			SecondPlacement.OpenExitConnectorIndices.Add(Second.ExitIndex);
+			SecondPlacement.LoopExitConnectorIndices.Add(Second.ExitIndex);
+		}
 	}
 
 	// No end-cap actors are spawned. Any exit absent from
@@ -732,7 +1279,8 @@ bool AVillaLayoutGenerator::ValidateLayout(FString& OutFailureReason) const
 		for (const int32 OpenExitIndex : GeneratedLayout[PlacementIndex].OpenExitConnectorIndices)
 		{
 			const int64 SocketKey = (static_cast<int64>(PlacementIndex) << 32) | static_cast<uint32>(OpenExitIndex);
-			if (!UsedParentSockets.Contains(SocketKey))
+			if (!UsedParentSockets.Contains(SocketKey)
+				&& !GeneratedLayout[PlacementIndex].LoopExitConnectorIndices.Contains(OpenExitIndex))
 			{
 				OutFailureReason = FString::Printf(
 					TEXT("Placement %d exit %d is marked open without a connected child."),
@@ -903,6 +1451,13 @@ bool AVillaLayoutGenerator::AssignDeliveryAddresses(FRandomStream& RandomStream,
 		}
 		if (bHasRoundLabel && !Door.IsOnFloor(UnitNumber / 100))
 		{
+			// The label names a floor this layout has no free door on: try another layout. Only the last-resort pass
+			// accepts a door on another floor.
+			if (bRequireDecoyMajority)
+			{
+				OutFailureReason = FString::Printf(TEXT("No free door on floor %d for %s."), UnitNumber / 100, *Label.ToString());
+				return false;
+			}
 			UE_LOG(LogTemp, Warning, TEXT("Villa: no free door on floor %d for %s; placed on floor %d."),
 				UnitNumber / 100, *Label.ToString(), Door.Floor);
 		}
@@ -1161,17 +1716,32 @@ void AVillaLayoutGenerator::PlaceCorridorHazards()
 	TArray<EVillaHazardType> Wanted = DebugForcedVillaHazards;
 	const int32 ForcedCount = Wanted.Num();
 	const int32 Count = Stream.RandRange(FMath::Max(0, MinHazards), FMath::Max(MinHazards, MaxHazards));
-	float TotalWeight = 0.0f;
-	for (const FVillaHazardWeight& Weight : Weights)
+	// Variety across rounds: kinds seen in the last two rounds (and kinds already picked here) weigh less.
+	auto KindName = [](EVillaHazardType Type)
 	{
-		TotalWeight += FMath::Max(0.0f, Weight.Weight);
-	}
-	for (int32 Index = 0; Index < Count && TotalWeight > 0.0f; ++Index)
+		return FName(*StaticEnum<EVillaHazardType>()->GetNameStringByValue(static_cast<int64>(Type)));
+	};
+	auto EffectiveWeight = [&](const FVillaHazardWeight& Weight)
 	{
+		const int32 Picked = Wanted.FilterByPredicate([&Weight](EVillaHazardType Type) { return Type == Weight.Hazard; }).Num();
+		return FMath::Max(0.0f, Weight.Weight)
+			* (PackageGameInstance ? PackageGameInstance->GetHazardRepeatScale(TEXT("Villa"), KindName(Weight.Hazard), Picked) : 1.0f);
+	};
+	for (int32 Index = 0; Index < Count; ++Index)
+	{
+		float TotalWeight = 0.0f;
+		for (const FVillaHazardWeight& Weight : Weights)
+		{
+			TotalWeight += EffectiveWeight(Weight);
+		}
+		if (TotalWeight <= 0.0f)
+		{
+			break;
+		}
 		float Roll = Stream.FRandRange(0.0f, TotalWeight);
 		for (const FVillaHazardWeight& Weight : Weights)
 		{
-			Roll -= FMath::Max(0.0f, Weight.Weight);
+			Roll -= EffectiveWeight(Weight);
 			if (Roll <= 0.0f)
 			{
 				Wanted.Add(Weight.Hazard);
@@ -1193,21 +1763,32 @@ void AVillaLayoutGenerator::PlaceCorridorHazards()
 		TArray<FVector2D> DoorBlocks;
 		TArray<FVector2D> Taken;
 		TArray<FVillaHazardEntry> Entries;
+		int32 Level = 1;
+		float DepthAlpha = 0.0f;
 	};
 	constexpr float EndMargin = 120.0f;
 	constexpr float DoorZoneMargin = 110.0f;
 	TArray<FCorridor> Corridors;
+	int32 DeepestDepth = 1;
+	for (const FVillaModulePlacement& Placement : GeneratedLayout)
+	{
+		DeepestDepth = FMath::Max(DeepestDepth, Placement.Depth);
+	}
 	for (int32 Index = 0; Index < GeneratedLayout.Num(); ++Index)
 	{
 		const FVillaModulePlacement& Placement = GeneratedLayout[Index];
 		const AVillaModule* ModuleCDO = Placement.ModuleClass ? Placement.ModuleClass->GetDefaultObject<AVillaModule>() : nullptr;
+		// The way in stays calm: nothing within HazardSafeDepth modules of the entrance.
 		if (!ModuleCDO || ModuleCDO->ModuleKind != EVillaModuleKind::Corridor || !FMath::IsNearlyZero(ModuleCDO->VerticalRise)
-			|| ModuleCDO->bIsAnomalyModule || Placement.bAnomaly || Placement.Depth < 1)
+			|| ModuleCDO->bIsAnomalyModule || Placement.bAnomaly || Placement.Depth < FMath::Max(1, HazardSafeDepth))
 		{
 			continue;
 		}
 		FCorridor& Corridor = Corridors.AddDefaulted_GetRef();
 		Corridor.Index = Index;
+		// Deeper in, hazards are likelier and, in the deepest third, a level stronger.
+		Corridor.DepthAlpha = static_cast<float>(Placement.Depth) / static_cast<float>(DeepestDepth);
+		Corridor.Level = FMath::Clamp(Level + (Corridor.DepthAlpha >= 2.0f / 3.0f ? DeepHazardLevelBonus : 0), 1, 3);
 		Corridor.Length = ModuleCDO->ModuleLength;
 		Corridor.Width = ModuleCDO->ModuleWidth;
 		for (const FVillaDoorAssignment& Door : Placement.Doors)
@@ -1250,17 +1831,30 @@ void AVillaLayoutGenerator::PlaceCorridorHazards()
 		return false;
 	};
 
+	// Where each kind already sits, so two of a kind keep MinSameHazardSpacing apart.
+	TMap<EVillaHazardType, TArray<FVector>> PlacedCentres;
+	auto EntryCentre = [this](const FCorridor& Corridor, const FVillaHazardEntry& Entry)
+	{
+		const FVillaModulePlacement& Placement = GeneratedLayout[Corridor.Index];
+		const float LocalX = Entry.Type == EVillaHazardType::Blackout ? Corridor.Length * 0.5f : Entry.StartX + Entry.Length * 0.5f;
+		return Placement.RelativeTransform.TransformPosition(FVector(LocalX, 0.0f, 0.0f));
+	};
+
 	int32 Placed = 0;
 	auto TryPlace = [&](const EVillaHazardType Type) -> bool
 	{
-		TArray<int32> Order;
+		// Weighted shuffle (key = u^(1/w)): deeper corridors come first more often.
+		TArray<TPair<float, int32>> Keyed;
 		for (int32 Index = 0; Index < Corridors.Num(); ++Index)
 		{
-			Order.Add(Index);
+			const float CorridorWeight = FMath::Lerp(1.0f, FMath::Max(1.0f, DeepHazardPreference), Corridors[Index].DepthAlpha);
+			Keyed.Emplace(FMath::Pow(FMath::Max(Stream.FRand(), KINDA_SMALL_NUMBER), 1.0f / CorridorWeight), Index);
 		}
-		for (int32 Index = Order.Num() - 1; Index > 0; --Index)
+		Keyed.Sort([](const TPair<float, int32>& A, const TPair<float, int32>& B) { return A.Key > B.Key; });
+		TArray<int32> Order;
+		for (const TPair<float, int32>& Pair : Keyed)
 		{
-			Order.Swap(Index, Stream.RandRange(0, Index));
+			Order.Add(Pair.Value);
 		}
 		// When stacking is allowed, half the picks join a corridor that already has hazards (long corridors first),
 		// so three or four really do end up together instead of spreading one per corridor.
@@ -1287,18 +1881,18 @@ void AVillaLayoutGenerator::PlaceCorridorHazards()
 			switch (Type)
 			{
 			case EVillaHazardType::SlipperyFloor:
-				Entry.Length = FMath::Min(200.0f + 100.0f * Level, Corridor.Length - EndMargin * 2.0f);
+				Entry.Length = FMath::Min(200.0f + 100.0f * Corridor.Level, Corridor.Length - EndMargin * 2.0f);
 				bFits = Entry.Length > 100.0f && FindStretch(Corridor, Entry.Length, false, Entry.StartX);
 				break;
 			case EVillaHazardType::FloorTrap:
 				// Jumpable once it has given way, but only with a running jump.
-				Entry.Length = FloorTrapLengthByLevel.Get(Level);
+				Entry.Length = FloorTrapLengthByLevel.Get(Corridor.Level);
 				bFits = FindStretch(Corridor, Entry.Length, true, Entry.StartX);
 				break;
 			case EVillaHazardType::CollapsedFloor:
 				// Wider than any jump; the plank is the only way over.
-				Entry.Length = CollapsedFloorLengthByLevel.Get(Level);
-				Entry.PlankWidth = 40.0f - 6.0f * Level;
+				Entry.Length = CollapsedFloorLengthByLevel.Get(Corridor.Level);
+				Entry.PlankWidth = 40.0f - 6.0f * Corridor.Level;
 				Entry.PlankY = Stream.FRandRange(-1.0f, 1.0f) * FMath::Max(0.0f, Corridor.Width * 0.5f - 80.0f);
 				bFits = FindStretch(Corridor, Entry.Length, true, Entry.StartX);
 				break;
@@ -1309,6 +1903,16 @@ void AVillaLayoutGenerator::PlaceCorridorHazards()
 			{
 				continue;
 			}
+			const FVector Centre = EntryCentre(Corridor, Entry);
+			const TArray<FVector>* SameKind = PlacedCentres.Find(Type);
+			if (SameKind && SameKind->ContainsByPredicate([this, &Centre](const FVector& Other)
+				{
+					return FVector::Dist(Centre, Other) < MinSameHazardSpacing;
+				}))
+			{
+				continue;
+			}
+			PlacedCentres.FindOrAdd(Type).Add(Centre);
 			if (Entry.Type != EVillaHazardType::Blackout)
 			{
 				Corridor.Taken.Add(FVector2D(Entry.StartX - 40.0f, Entry.StartX + Entry.Length + 40.0f));
@@ -1375,12 +1979,24 @@ void AVillaLayoutGenerator::PlaceCorridorHazards()
 		{
 			continue;
 		}
-		Hazards->Configure(this, Corridor.Index, Placement.FloorIndex, Level, Corridor.Entries);
+		Hazards->Configure(this, Corridor.Index, Placement.LevelIndex, Corridor.Level, Corridor.Entries);
 		Hazards->FinishSpawning(WorldTransform);
 		SpawnedCorridorHazards.Add(Hazards);
 	}
 	UE_LOG(LogTemp, Display, TEXT("Villa hazards: %d of %d placed in %d corridors (level %d, up to %d per corridor)."),
 		Placed, Wanted.Num(), SpawnedCorridorHazards.Num(), Level, MaxPerCorridor);
+	if (UWeirdPackageGameInstance* RecordingGameInstance = GetGameInstance<UWeirdPackageGameInstance>())
+	{
+		TArray<FName> PlacedKinds;
+		for (const FCorridor& Corridor : Corridors)
+		{
+			for (const FVillaHazardEntry& Entry : Corridor.Entries)
+			{
+				PlacedKinds.AddUnique(KindName(Entry.Type));
+			}
+		}
+		RecordingGameInstance->RecordRoundHazards(TEXT("Villa"), PlacedKinds);
+	}
 }
 
 void AVillaLayoutGenerator::OnRep_GeneratedLayout()

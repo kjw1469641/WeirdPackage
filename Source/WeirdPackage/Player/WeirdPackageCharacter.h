@@ -76,6 +76,10 @@ public:
 	UFUNCTION(BlueprintPure, Category = "Interaction")
 	bool HasHeldPackage() const;
 
+	/** Game-thread query for an AnimInstance. Outputs are in this character's skeletal-mesh component space. */
+	UFUNCTION(BlueprintPure, Category = "Interaction|Carry Animation")
+	bool GetHeldPackageHandIKTargets(FTransform& LeftHandTarget, FTransform& RightHandTarget) const;
+
 	/** The held package currently under the local player's center-of-view inspection ray. */
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Interaction|Inspection")
 	TObjectPtr<ADeliveryPackage> InspectedPackage;
@@ -127,6 +131,7 @@ protected:
 	void SetInteractionPromptText(const FText& PromptText);
 	void UpdateHeldPackageInspection();
 	void UpdateHeldPackageTarget(float DeltaSeconds);
+	void GetEffectiveCarryOffsets(float& HoldDistance, float& DownOffset) const;
 	void SetHeldPackageTarget(const FVector& TargetLocation, const FRotator& TargetRotation);
 	bool CanServerGrabPackage(const ADeliveryPackage* Package) const;
 	void ReleaseHeldPackage();
@@ -213,6 +218,44 @@ protected:
 	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "Interaction", meta = (ClampMin = "0.0"))
 	float PackageThrowImpulse = 650.0f;
 
+	/**
+	 * A carried box stays a physics body and is driven toward the hold point, so walls stop it and it pushes loose
+	 * boxes. How fast (1/s) the remaining distance to the hold point is closed.
+	 */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "Interaction|Carry", meta = (ClampMin = "0.1"))
+	float HeldPackageFollowRate = 15.0f;
+
+	/** Top speed (cm/s) of a carried box moving toward the hold point. */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "Interaction|Carry", meta = (ClampMin = "1.0"))
+	float HeldPackageMaxSpeed = 1500.0f;
+
+	/** Acceleration limit (cm/s^2) of the carry drive. */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "Interaction|Carry", meta = (ClampMin = "1.0"))
+	float HeldPackageMaxAcceleration = 6000.0f;
+
+	/**
+	 * Force limit (kg*cm/s^2, 100000 = 1000 N) of the carry drive: how hard a player can push with the box.
+	 * Keeps a heavy box from shoving the truck; a heavy box also accelerates more slowly.
+	 */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "Interaction|Carry", meta = (ClampMin = "1.0"))
+	float HeldPackageMaxForce = 150000.0f;
+
+	/** How fast (1/s) a carried box turns back to the carry rotation. */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "Interaction|Carry", meta = (ClampMin = "0.1"))
+	float HeldPackageRotationRate = 12.0f;
+
+	/** Angular acceleration limit (rad/s^2) of the carry drive. */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "Interaction|Carry", meta = (ClampMin = "1.0"))
+	float HeldPackageMaxAngularAcceleration = 80.0f;
+
+	/** The box slips out of the hands once it is this much farther from the eyes than the hold point (snagged). 0 = never. */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "Interaction|Carry", meta = (ClampMin = "0.0"))
+	float HeldPackageBreakDistance = 100.0f;
+
+	/** Gap (cm) kept between the carrier's capsule and the hold point, so looking down never aims the box into the body. */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "Interaction|Carry", meta = (ClampMin = "0.0"))
+	float HeldPackageBodyClearance = 5.0f;
+
 	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "Movement", meta = (ClampMin = "1.0"))
 	float WalkSpeed = 500.0f;
 
@@ -237,8 +280,19 @@ protected:
 	void ApplyFlashlightState();
 	void ApplyHeldPhysicsState(UPrimitiveComponent* HeldComponent);
 	void RestoreHeldPhysicsState(UPrimitiveComponent* HeldComponent);
+	/** Server, every tick while carrying: drives the carried box toward the hold point with bounded force. */
+	void DriveHeldPackage(float DeltaSeconds);
+	/** Pushes a hold point out of the carrier's capsule so the box is never aimed into the body. */
+	FVector KeepHoldPointClearOfBody(const FVector& TargetLocation) const;
 
 	bool bHeldComponentHadGravity = true;
 	bool bHeldComponentWasSimulatingPhysics = true;
-	ECollisionResponse HeldComponentPawnCollisionResponse = ECR_Block;
+	TEnumAsByte<ECanBeCharacterBase> HeldComponentStepUpOn = ECB_Yes;
+
+	/** Server: latest hold point of the carried box. */
+	FVector HeldTargetLocation = FVector::ZeroVector;
+	FRotator HeldTargetRotation = FRotator::ZeroRotator;
+	bool bHasHeldTarget = false;
+	/** Server: seconds since the current box was picked up (no slipping during the pick-up itself). */
+	float HeldPackageHoldTime = 0.0f;
 };

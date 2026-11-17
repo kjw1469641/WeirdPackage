@@ -43,12 +43,12 @@ AVillaCorridorHazards::AVillaCorridorHazards()
 	SetRootComponent(HazardRoot);
 }
 
-void AVillaCorridorHazards::Configure(AVillaLayoutGenerator* InGenerator, int32 InPlacementIndex, int32 InFloorIndex,
+void AVillaCorridorHazards::Configure(AVillaLayoutGenerator* InGenerator, int32 InPlacementIndex, int32 InLevelIndex,
 	int32 InHazardLevel, const TArray<FVillaHazardEntry>& InEntries)
 {
 	Generator = InGenerator;
 	PlacementIndex = InPlacementIndex;
-	FloorIndex = InFloorIndex;
+	LevelIndex = InLevelIndex;
 	HazardLevel = FMath::Clamp(InHazardLevel, 1, 3);
 	Entries = InEntries;
 }
@@ -129,6 +129,27 @@ void AVillaCorridorHazards::ApplyToModule()
 	{
 		Module->CeilingLight->SetIntensity(0.0f);
 		Module->CeilingLight->SetVisibility(false);
+	}
+	// Ceiling lights cast no shadows, so a neighbour's light shines through the walls into the dead corridor (a long
+	// one stayed lit at both ends). Lights whose reach touches this module cast shadows, which the walls then stop.
+	if (bBlackout)
+	{
+		const FBox DeadBox(FVector(0.0f, -Module->ModuleWidth * 0.5f, 0.0f),
+			FVector(Module->ModuleLength, Module->ModuleWidth * 0.5f, Module->ModuleHeight + FMath::Max(0.0f, Module->VerticalRise)));
+		for (int32 Index = 0; Index < Generator->GeneratedLayout.Num(); ++Index)
+		{
+			AVillaModule* Other = Index != PlacementIndex ? Generator->FindSpawnedModule(Index) : nullptr;
+			UPointLightComponent* Light = Other ? Other->CeilingLight.Get() : nullptr;
+			if (!Light || !Light->IsVisible())
+			{
+				continue;
+			}
+			const FVector LightLocal = Module->GetActorTransform().InverseTransformPosition(Light->GetComponentLocation());
+			if (DeadBox.ComputeSquaredDistanceToPoint(LightLocal) < FMath::Square(Light->AttenuationRadius))
+			{
+				Light->SetCastShadows(true);
+			}
+		}
 	}
 	// Neighbouring ceiling lights cast no shadows and reach through the walls, and eye adaptation brightens a dark
 	// room back up. Inside the dead corridor, exposure is pulled down hard (flashlights still show).
@@ -574,18 +595,30 @@ void AVillaCorridorHazards::UpdateFalls()
 
 bool AVillaCorridorHazards::FindLandingPoint(FVector& OutLocation) const
 {
-	if (!IsValid(Generator) || FloorIndex <= 0)
+	if (!IsValid(Generator) || LevelIndex <= 0)
 	{
 		return false;
 	}
-	// Flat modules one floor down, avoiding their own holes.
+	// Flat modules on the nearest level below that has any (a half floor counts), avoiding their own holes.
+	auto IsLandable = [](const FVillaModulePlacement& Placement)
+	{
+		const AVillaModule* ModuleCDO = Placement.ModuleClass ? Placement.ModuleClass->GetDefaultObject<AVillaModule>() : nullptr;
+		return ModuleCDO && FMath::IsNearlyZero(ModuleCDO->VerticalRise) && ModuleCDO->ModuleKind != EVillaModuleKind::Stair
+			&& !Placement.bAnomaly;
+	};
+	int32 LandingLevel = INDEX_NONE;
+	for (const FVillaModulePlacement& Placement : Generator->GeneratedLayout)
+	{
+		if (Placement.LevelIndex < LevelIndex && IsLandable(Placement))
+		{
+			LandingLevel = FMath::Max(LandingLevel, Placement.LevelIndex);
+		}
+	}
 	TArray<int32> Candidates;
 	for (int32 Index = 0; Index < Generator->GeneratedLayout.Num(); ++Index)
 	{
 		const FVillaModulePlacement& Placement = Generator->GeneratedLayout[Index];
-		const AVillaModule* ModuleCDO = Placement.ModuleClass ? Placement.ModuleClass->GetDefaultObject<AVillaModule>() : nullptr;
-		if (Placement.FloorIndex == FloorIndex - 1 && ModuleCDO && FMath::IsNearlyZero(ModuleCDO->VerticalRise)
-			&& ModuleCDO->ModuleKind != EVillaModuleKind::Stair && !Placement.bAnomaly)
+		if (Placement.LevelIndex == LandingLevel && IsLandable(Placement))
 		{
 			Candidates.Add(Index);
 		}
@@ -726,7 +759,7 @@ void AVillaCorridorHazards::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>
 	Super::GetLifetimeReplicatedProps(OutLifetimeProps);
 	DOREPLIFETIME(AVillaCorridorHazards, Generator);
 	DOREPLIFETIME(AVillaCorridorHazards, PlacementIndex);
-	DOREPLIFETIME(AVillaCorridorHazards, FloorIndex);
+	DOREPLIFETIME(AVillaCorridorHazards, LevelIndex);
 	DOREPLIFETIME(AVillaCorridorHazards, HazardLevel);
 	DOREPLIFETIME(AVillaCorridorHazards, Entries);
 	DOREPLIFETIME(AVillaCorridorHazards, StunnedCharacters);

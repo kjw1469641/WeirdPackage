@@ -291,6 +291,18 @@ bool ANeighborhoodGenerator::GenerateNeighborhood(int32 Seed)
 			}
 		}
 	}
+	if (UWeirdPackageGameInstance* RecordingGameInstance = HasAuthority() ? GetGameInstance<UWeirdPackageGameInstance>() : nullptr)
+	{
+		TArray<FName> PlacedKinds;
+		for (const FNeighborhoodHouse& House : Houses)
+		{
+			for (const EYardHazardType Hazard : House.Hazards)
+			{
+				PlacedKinds.AddUnique(FName(*StaticEnum<EYardHazardType>()->GetNameStringByValue(static_cast<int64>(Hazard))));
+			}
+		}
+		RecordingGameInstance->RecordRoundHazards(TEXT("Yard"), PlacedKinds);
+	}
 	RebuildRoadMeshes();
 	RebuildHouseMeshes();
 	SpawnHouseDropoffZones();
@@ -934,6 +946,17 @@ void ANeighborhoodGenerator::PlaceHazards(FRandomStream& RandomStream, int32 Haz
 		HouseOrder.Swap(Index, RandomStream.RandRange(0, Index));
 	}
 
+	// Variety across rounds: kinds seen in the last two rounds (and kinds already picked here) weigh less.
+	const UWeirdPackageGameInstance* PackageGameInstance = GetGameInstance<UWeirdPackageGameInstance>();
+	TMap<EYardHazardType, int32> PickedCounts;
+	auto EffectiveWeight = [&](const FYardHazardWeight& Weight)
+	{
+		const FName Kind(*StaticEnum<EYardHazardType>()->GetNameStringByValue(static_cast<int64>(Weight.Hazard)));
+		return Weight.Weight * (PackageGameInstance
+			? PackageGameInstance->GetHazardRepeatScale(TEXT("Yard"), Kind, PickedCounts.FindRef(Weight.Hazard))
+			: 1.0f);
+	};
+
 	// One hazard per house per pass; later passes stack up to MaxPerHouse, never the same type twice or an incompatible pair.
 	int32 Placed = 0;
 	for (int32 Pass = 0; Pass < MaxPerHouse && Placed < HazardCount; ++Pass)
@@ -948,7 +971,7 @@ void ANeighborhoodGenerator::PlaceHazards(FRandomStream& RandomStream, int32 Haz
 			float TotalWeight = 0.0f;
 			for (const FYardHazardWeight& Weight : Usable)
 			{
-				TotalWeight += CanAdd(House, Weight.Hazard) ? Weight.Weight : 0.0f;
+				TotalWeight += CanAdd(House, Weight.Hazard) ? EffectiveWeight(Weight) : 0.0f;
 			}
 			if (TotalWeight <= 0.0f)
 			{
@@ -961,10 +984,11 @@ void ANeighborhoodGenerator::PlaceHazards(FRandomStream& RandomStream, int32 Haz
 				{
 					continue;
 				}
-				Roll -= Weight.Weight;
+				Roll -= EffectiveWeight(Weight);
 				if (Roll <= 0.0f)
 				{
 					House.Hazards.Add(Weight.Hazard);
+					++PickedCounts.FindOrAdd(Weight.Hazard);
 					++Placed;
 					break;
 				}

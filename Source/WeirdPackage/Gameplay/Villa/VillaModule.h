@@ -244,6 +244,20 @@ public:
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Villa Module|Generation", meta = (ClampMin = "0"))
 	int32 MaximumDepth = 100;
 
+	/** At most this many of this module in one villa (a special room should stay special). 0 = no limit. */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Villa Module|Generation", meta = (ClampMin = "0"))
+	int32 MaxPerVilla = 0;
+
+	/**
+	 * Depth weighting: SelectionWeight is scaled from ShallowWeightScale at the entrance to DeepWeightScale at
+	 * the generator's DepthWeightFullDepth and beyond, so some modules gather deep inside the villa.
+	 */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Villa Module|Generation", meta = (ClampMin = "0.0"))
+	float ShallowWeightScale = 1.0f;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Villa Module|Generation", meta = (ClampMin = "0.0"))
+	float DeepWeightScale = 1.0f;
+
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Villa Module|Generation")
 	bool bIsAnomalyModule = false;
 

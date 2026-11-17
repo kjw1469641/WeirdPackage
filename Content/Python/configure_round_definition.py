@@ -140,6 +140,17 @@ CONTRACT_BANDS = (
     (11, 0, 18, 18, 0.3, 2),
 )
 
+# (medium share, large share) per contract band, same order. Later rounds bring more big boxes (R.E.P.O.).
+# Applied on its own by configure_package_sizes.py.
+PACKAGE_SIZE_SHARES = (
+    (0.0, 0.0),
+    (0.2, 0.0),
+    (0.3, 0.1),
+    (0.35, 0.2),
+    (0.35, 0.3),
+    (0.3, 0.4),
+)
+
 
 def build_contract_bands():
     return [
@@ -150,8 +161,10 @@ def build_contract_bands():
             maximum_orders=high,
             mandatory_share=share,
             maximum_packages_per_address=per_address,
+            medium_package_share=medium,
+            large_package_share=large,
         )
-        for first, last, low, high, share, per_address in CONTRACT_BANDS
+        for (first, last, low, high, share, per_address), (medium, large) in zip(CONTRACT_BANDS, PACKAGE_SIZE_SHARES)
     ]
 
 

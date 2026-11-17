@@ -305,6 +305,12 @@ ADeliveryTruck::ADeliveryTruck(const FObjectInitializer& ObjectInitializer)
 void ADeliveryTruck::BeginPlay()
 {
 	Super::BeginPlay();
+	// Wheels find the ground with traces. Packages (PhysicsBody) are not ground: a box pushed under a wheel used to
+	// lift the whole truck. The chassis still collides with packages physically.
+	if (UChaosWheeledVehicleMovementComponent* VehicleMovement = Cast<UChaosWheeledVehicleMovementComponent>(GetVehicleMovementComponent()))
+	{
+		VehicleMovement->SetWheelTraceResponseToChannel(ECC_PhysicsBody, ECR_Ignore);
+	}
 	ApplyCoastingBrake();
 	CargoAnimProgress = bCargoOpen ? 2.0f : 0.0f;
 	ApplyCargoPose();
@@ -1024,10 +1030,12 @@ FTransform ADeliveryTruck::GetCargoSlotTransform(int32 SlotIndex) const
 	return SlotTransform;
 }
 
-FTransform ADeliveryTruck::GetCargoSlotMeshTransform(int32 SlotIndex, const UStaticMeshComponent* PackageMesh) const
+FTransform ADeliveryTruck::GetCargoSlotMeshTransform(int32 SlotIndex, const ADeliveryPackage* Package) const
 {
 	const FTransform SlotTransform = GetCargoSlotTransform(SlotIndex);
-	const FVector Scale = PackageMesh ? PackageMesh->GetComponentScale() : FVector::OneVector;
+	const UStaticMeshComponent* PackageMesh = Package ? Package->PackageMesh.Get() : nullptr;
+	// Every size is seated at the small scale, so a large box fits one slot like any other.
+	const FVector Scale = Package ? Package->GetBaseMeshScale() : FVector::OneVector;
 	const UStaticMesh* PackageStaticMesh = PackageMesh ? PackageMesh->GetStaticMesh() : nullptr;
 	const FVector PivotToCentre = PackageStaticMesh ? PackageStaticMesh->GetBounds().Origin * Scale : FVector::ZeroVector;
 	return FTransform(
@@ -1100,7 +1108,7 @@ int32 ADeliveryTruck::FindFreeCargoSlotInView(const FVector& ViewLocation, const
 	return BestSlot;
 }
 
-bool ADeliveryTruck::StorePackageInCargoSlot(ADeliveryPackage* Package, int32 SlotIndex)
+bool ADeliveryTruck::StorePackageInCargoSlot(ADeliveryPackage* Package, int32 SlotIndex, bool bAnimate)
 {
 	UStaticMeshComponent* Shelf = GetCargoShelfForSlot(SlotIndex);
 	if (!HasAuthority() || !IsValid(Package) || !Package->PackageMesh || !Shelf
@@ -1114,9 +1122,19 @@ bool ADeliveryTruck::StorePackageInCargoSlot(ADeliveryPackage* Package, int32 Sl
 	// The stored package rides as a kinematic shape and must not push the truck it sits in.
 	PackageMesh->SetCollisionResponseToChannel(ECC_Vehicle, ECR_Ignore);
 
-	const FTransform MeshTransform = GetCargoSlotMeshTransform(SlotIndex, PackageMesh);
-	Package->SetActorLocationAndRotation(MeshTransform.GetLocation(), MeshTransform.GetRotation(), false, nullptr, ETeleportType::TeleportPhysics);
-	Package->AttachToComponent(Shelf, FAttachmentTransformRules(EAttachmentRule::KeepWorld, false));
+	const FTransform MeshTransform = GetCargoSlotMeshTransform(SlotIndex, Package);
+	if (bAnimate)
+	{
+		// Attached where it was held; it then slides (and a bigger box shrinks) into the slot.
+		Package->AttachToComponent(Shelf, FAttachmentTransformRules(EAttachmentRule::KeepWorld, false));
+		Package->StartCargoInsertAnimation(MeshTransform.GetRelativeTransform(Shelf->GetComponentTransform()));
+	}
+	else
+	{
+		PackageMesh->SetWorldScale3D(MeshTransform.GetScale3D());
+		Package->SetActorLocationAndRotation(MeshTransform.GetLocation(), MeshTransform.GetRotation(), false, nullptr, ETeleportType::TeleportPhysics);
+		Package->AttachToComponent(Shelf, FAttachmentTransformRules(EAttachmentRule::KeepWorld, false));
+	}
 
 	CargoSlotPackages[SlotIndex] = Package;
 	Package->SetStoredInTruck(this);
@@ -1143,6 +1161,7 @@ bool ADeliveryTruck::RemovePackageFromCargo(ADeliveryPackage* Package)
 		PackageMesh->SetSimulatePhysics(true);
 	}
 	Package->SetStoredInTruck(nullptr);
+	Package->StartCargoExitAnimation();
 	SetPackageLoadedForDispatch(Package, false);
 	RefreshCargoCounts();
 	Package->ForceNetUpdate();
@@ -1225,7 +1244,8 @@ void ADeliveryTruck::BuildLoadedPackageSnapshots(TArray<FDispatchPackageSnapshot
 		Snapshot.RelativeToTruck = Package->GetActorTransform().GetRelativeTransform(UnscaledTruckTransform);
 		Snapshot.RelativeToTruck.SetScale3D(FVector::OneVector);
 		Snapshot.CargoSlotIndex = SlotIndex;
-		Snapshot.PackageMeshWorldScale = Package->PackageMesh ? Package->PackageMesh->GetComponentScale() : FVector::OneVector;
+		Snapshot.PackageMeshWorldScale = Package->GetBaseMeshScale();
+		Snapshot.PackageSize = Package->PackageSize;
 		Snapshot.DeliveryAddressId = Package->DeliveryAddressId;
 		Snapshot.DeliveryOrderId = Package->DeliveryOrderId;
 		Snapshot.RecipientName = Package->RecipientName;
@@ -1252,7 +1272,7 @@ void ADeliveryTruck::ShowCargoSlotPreview(int32 SlotIndex, const ADeliveryPackag
 			CargoSlotPreview->SetMaterial(MaterialIndex, CargoSlotPreviewMaterial);
 		}
 	}
-	CargoSlotPreview->SetWorldTransform(GetCargoSlotMeshTransform(SlotIndex, Package->PackageMesh));
+	CargoSlotPreview->SetWorldTransform(GetCargoSlotMeshTransform(SlotIndex, Package));
 	CargoSlotPreview->SetVisibility(true);
 }
 
