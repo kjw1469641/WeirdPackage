@@ -29,6 +29,9 @@ class WEIRDPACKAGE_API AWeirdPackageCharacter : public ACharacter
 {
 	GENERATED_BODY()
 
+	/** -WPAutoTest only: drives this character through its server RPCs and reads the carry state. */
+	friend class UWeirdPackageAutoTestSubsystem;
+
 public:
 	AWeirdPackageCharacter();
 
@@ -234,8 +237,8 @@ protected:
 	float HeldPackageMaxAcceleration = 6000.0f;
 
 	/**
-	 * Force limit (kg*cm/s^2, 100000 = 1000 N) of the carry drive: how hard a player can push with the box.
-	 * Keeps a heavy box from shoving the truck; a heavy box also accelerates more slowly.
+	 * Force limit (kg*cm/s^2, 100000 = 1000 N) while the carried box presses against something: how hard a player
+	 * can push with it. Keeps a heavy box from shoving the truck. In free air the box follows at full acceleration.
 	 */
 	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "Interaction|Carry", meta = (ClampMin = "1.0"))
 	float HeldPackageMaxForce = 150000.0f;

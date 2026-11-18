@@ -69,6 +69,13 @@ void UDeliveryJournalEntryWidget::SetManifestEntry(const FDeliveryManifestEntry&
 	}
 	if (TXT_Reward)
 	{
-		TXT_Reward->SetText(FText::Format(NSLOCTEXT("DeliveryJournal", "Reward", "평점 {0:+0.0;-0.0;0.0}"), Entry.RatingReward));
+		// FText has no "+0.0;-0.0" pattern syntax (it logged a parse warning and showed the raw number), so the sign is added here.
+		FNumberFormattingOptions OneDecimal;
+		OneDecimal.MinimumFractionalDigits = 1;
+		OneDecimal.MaximumFractionalDigits = 1;
+		const FText Amount = FText::AsNumber(Entry.RatingReward, &OneDecimal);
+		TXT_Reward->SetText(Entry.RatingReward > 0.0f
+			? FText::Format(NSLOCTEXT("DeliveryJournal", "RewardPositive", "평점 +{0}"), Amount)
+			: FText::Format(NSLOCTEXT("DeliveryJournal", "Reward", "평점 {0}"), Amount));
 	}
 }

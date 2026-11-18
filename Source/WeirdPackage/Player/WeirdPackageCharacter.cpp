@@ -60,6 +60,9 @@ AWeirdPackageCharacter::AWeirdPackageCharacter()
 	bUseControllerRotationYaw = true;
 	GetCharacterMovement()->bOrientRotationToMovement = false;
 	GetCharacterMovement()->MaxWalkSpeed = WalkSpeed;
+	// A walking body pushes physics objects with this force regardless of their mass. The engine default (750000,
+	// i.e. 7500 N) let a player walk the parked truck 1.3 m; 1500 N matches HeldPackageMaxForce.
+	GetCharacterMovement()->PushForceFactor = 150000.0f;
 
 	static ConstructorHelpers::FObjectFinder<UInputMappingContext> MappingContextFinder(TEXT("/Game/EnhancedInput/IMC_Player.IMC_Player"));
 	if (MappingContextFinder.Succeeded())
@@ -131,14 +134,26 @@ void AWeirdPackageCharacter::DriveHeldPackage(float DeltaSeconds)
 		}
 	}
 
-	// Linear drive: aim for a velocity that closes the gap (plus the carrier's own motion), then reach it with a
-	// bounded force. Walls and the truck stop the box; it cannot push harder than HeldPackageMaxForce.
+	// Linear drive: aim for a velocity that closes the gap (plus the carrier's own motion), then reach it. In free
+	// air every box follows equally fast whatever it weighs. Only while it presses against something (wall, truck,
+	// another box) is the push limited to HeldPackageMaxForce, so a heavy box cannot shove the truck or fling boxes.
 	const float Mass = FMath::Max(HeldComponent->GetMass(), 0.1f);
 	const float FollowRate = FMath::Min(HeldPackageFollowRate, 1.0f / DeltaSeconds);
 	const FVector Velocity = HeldComponent->GetPhysicsLinearVelocity();
 	const FVector DesiredVelocity = ((HeldTargetLocation - HeldComponent->GetComponentLocation()) * FollowRate + GetVelocity())
 		.GetClampedToMaxSize(HeldPackageMaxSpeed);
-	const float MaxAcceleration = FMath::Min(HeldPackageMaxAcceleration, HeldPackageMaxForce / Mass);
+	// Touching anything (within a few cm, carrier excluded) counts as pressing. A sweep along the desired velocity
+	// missed contacts the solver keeps slightly apart, and the box then pushed with full acceleration (167 kg x 60 m/s^2).
+	bool bPressing = false;
+	{
+		const FVector Extent = HeldComponent->CalcBounds(FTransform(FQuat::Identity, FVector::ZeroVector, HeldComponent->GetComponentScale())).BoxExtent;
+		FCollisionQueryParams ContactParams(SCENE_QUERY_STAT(HeldPackageContact), false, this);
+		ContactParams.AddIgnoredActor(HeldComponent->GetOwner());
+		bPressing = GetWorld()->OverlapBlockingTestByChannel(HeldComponent->GetComponentLocation(), HeldComponent->GetComponentQuat(),
+			HeldComponent->GetCollisionObjectType(), FCollisionShape::MakeBox(Extent + FVector(4.0f)), ContactParams,
+			FCollisionResponseParams(HeldComponent->GetCollisionResponseToChannels()));
+	}
+	const float MaxAcceleration = bPressing ? FMath::Min(HeldPackageMaxAcceleration, HeldPackageMaxForce / Mass) : HeldPackageMaxAcceleration;
 	HeldComponent->AddImpulse((DesiredVelocity - Velocity).GetClampedToMaxSize(MaxAcceleration * DeltaSeconds), NAME_None, true);
 
 	// Angular drive back to the carry rotation (level, facing the view), also bounded so contacts can tilt it.

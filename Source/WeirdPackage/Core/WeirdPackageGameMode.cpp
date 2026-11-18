@@ -4,6 +4,7 @@
 
 #include "Algo/RandomShuffle.h"
 #include "Engine/Engine.h"
+#include "Engine/OverlapResult.h"
 #include "Engine/World.h"
 #include "GameFramework/PlayerController.h"
 #include "GameFramework/PlayerState.h"
@@ -363,7 +364,8 @@ void AWeirdPackageGameMode::SpawnOrder(const FDeliveryOrderDefinition& Order, co
 		SpawnTransform,
 		nullptr,
 		nullptr,
-		ESpawnActorCollisionHandlingMethod::AdjustIfPossibleButAlwaysSpawn);
+		// MoveSpawnedPackageClear finds a free spot afterwards; the engine's adjustment only logged warnings.
+		ESpawnActorCollisionHandlingMethod::AlwaysSpawn);
 	if (!Package)
 	{
 		return;
@@ -392,30 +394,27 @@ void AWeirdPackageGameMode::MoveSpawnedPackageClear(ADeliveryPackage* Package) c
 	const FVector Origin = Mesh->Bounds.Origin;
 	const FVector Extent = Mesh->Bounds.BoxExtent;
 	const FCollisionShape Shape = FCollisionShape::MakeBox(Extent * 0.95f);
-	FCollisionObjectQueryParams Blockers;
-	Blockers.AddObjectTypesToQuery(ECC_WorldStatic);
-	Blockers.AddObjectTypesToQuery(ECC_WorldDynamic);
-	Blockers.AddObjectTypesToQuery(ECC_PhysicsBody);
-	Blockers.AddObjectTypesToQuery(ECC_Vehicle);
-	Blockers.AddObjectTypesToQuery(ECC_Pawn);
 	const FCollisionQueryParams QueryParams(SCENE_QUERY_STAT(PackageSpawnClear), false, Package);
+	// Only things the box would actually collide with count: an object-type test also hit trigger and environment
+	// volumes, so every spawn point looked occupied.
+	const FCollisionResponseParams ResponseParams(Mesh->GetCollisionResponseToChannels());
+	const ECollisionChannel Channel = Mesh->GetCollisionObjectType();
 	auto IsFree = [&](const FVector& Centre)
 	{
-		return !World->OverlapAnyTestByObjectType(Centre, FQuat::Identity, Blockers, Shape, QueryParams);
+		return !World->OverlapBlockingTestByChannel(Centre, FQuat::Identity, Channel, Shape, QueryParams, ResponseParams);
 	};
 	if (IsFree(Origin))
 	{
 		return;
 	}
 
-	// Floor height under a point (static geometry only), or false when there is none close below.
-	FCollisionObjectQueryParams FloorTypes;
-	FloorTypes.AddObjectTypesToQuery(ECC_WorldStatic);
+	// Floor height under a point (anything the box would rest on), or false when there is none close below.
+	// The warehouse floor is not a WorldStatic object, so an object-type trace never found it.
 	auto FindFloor = [&](const FVector& Centre, float& OutFloorZ)
 	{
 		FHitResult Hit;
-		if (!World->LineTraceSingleByObjectType(Hit, Centre + FVector(0.0f, 0.0f, Extent.Z + 20.0f),
-			Centre - FVector(0.0f, 0.0f, Extent.Z + 200.0f), FloorTypes, QueryParams))
+		if (!World->LineTraceSingleByChannel(Hit, Centre + FVector(0.0f, 0.0f, Extent.Z + 20.0f),
+			Centre - FVector(0.0f, 0.0f, Extent.Z + 200.0f), Channel, QueryParams, ResponseParams))
 		{
 			return false;
 		}
@@ -448,7 +447,18 @@ void AWeirdPackageGameMode::MoveSpawnedPackageClear(ADeliveryPackage* Package) c
 			}
 		}
 	}
-	UE_LOG(LogTemp, Warning, TEXT("Package %s: no free spot near its spawn point."), *GetNameSafe(Package));
+	TArray<FOverlapResult> Blocking;
+	World->OverlapMultiByChannel(Blocking, Origin, FQuat::Identity, Channel, Shape, QueryParams, ResponseParams);
+	FString BlockerNames;
+	for (const FOverlapResult& Overlap : Blocking)
+	{
+		if (Overlap.bBlockingHit)
+		{
+			BlockerNames += FString::Printf(TEXT(" %s.%s"), *GetNameSafe(Overlap.GetActor()), *GetNameSafe(Overlap.GetComponent()));
+		}
+	}
+	UE_LOG(LogTemp, Warning, TEXT("Package %s: no free spot near its spawn point (at %s, extent %s, blocked by:%s)."),
+		*GetNameSafe(Package), *Origin.ToCompactString(), *Extent.ToCompactString(), *BlockerNames);
 }
 
 void AWeirdPackageGameMode::AssignPackageSizes(TArray<FDeliveryOrderDefinition>& Orders) const
