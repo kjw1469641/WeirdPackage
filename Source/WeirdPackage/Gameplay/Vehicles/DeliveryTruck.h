@@ -30,6 +30,9 @@ class WEIRDPACKAGE_API ADeliveryTruck : public AWheeledVehiclePawn, public IInte
 {
 	GENERATED_BODY()
 
+	/** -WPAutoTest only: drives the truck through its server RPCs and reads the parked state. */
+	friend class UWeirdPackageAutoTestSubsystem;
+
 public:
 	ADeliveryTruck(const FObjectInitializer& ObjectInitializer);
 
@@ -291,7 +294,8 @@ protected:
 	float UnsafeExitUpwardVelocity = 180.0f;
 
 	/**
-	 * Light brake while neither throttle nor reverse is held, also used after the driver leaves.
+	 * Light brake that slows an empty truck (after the driver leaves) until it parks. Not used while driven:
+	 * releasing the throttle then coasts (진우, 2026-11-18).
 	 * Written to the movement component's IdleBrakeInput. Calling SetBrakeInput for this would not work:
 	 * with ReverseAsBrake any brake input above zero becomes a full brake while moving forward.
 	 */
@@ -304,6 +308,18 @@ protected:
 
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Delivery Truck|Driver", meta = (ClampMin = "0.05"))
 	float ParkCheckInterval = 0.2f;
+
+	/** Body damping while parked, so pushing players and carried boxes cannot slide the truck. Removed on entering. */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Delivery Truck|Driver", meta = (ClampMin = "0.0"))
+	float ParkedLinearDamping = 80.0f;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Delivery Truck|Driver", meta = (ClampMin = "0.0"))
+	float ParkedAngularDamping = 80.0f;
+
+	void SetParkedDamping(bool bParked);
+	bool bParkedDampingApplied = false;
+	float DrivingLinearDamping = 0.01f;
+	float DrivingAngularDamping = 0.0f;
 
 	/** Cargo opens once the truck has no driver and stays at or below this speed (cm/s)... */
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Delivery Truck|Cargo", meta = (ClampMin = "0.0"))
@@ -377,7 +393,8 @@ private:
 	void SetPackageLoadedForDispatch(ADeliveryPackage* Package, bool bLoaded) const;
 	void RefreshCargoCounts();
 
-	void ApplyCoastingBrake();
+	/** Writes IdleBrakeInput: 0 while driven (releasing W coasts), CoastingBrakeInput while empty. */
+	void ApplyCoastingBrake(bool bOccupied);
 	void TryParkUnoccupied();
 	void UpdateCargoOpenState(float DeltaSeconds);
 	void UpdateCargoAnimation(float DeltaSeconds);

@@ -311,7 +311,13 @@ void ADeliveryTruck::BeginPlay()
 	{
 		VehicleMovement->SetWheelTraceResponseToChannel(ECC_PhysicsBody, ECR_Ignore);
 	}
-	ApplyCoastingBrake();
+	// A truck nobody has driven yet parks like one a driver just left. Before, it was never braked (Chaos skips
+	// inputs without a controller), so a player or a carried box rolled it around. Getting in unparks it.
+	if (HasAuthority() && !GetController())
+	{
+		ApplyUnoccupiedBrake();
+	}
+	ApplyCoastingBrake(GetController() != nullptr);
 	CargoAnimProgress = bCargoOpen ? 2.0f : 0.0f;
 	ApplyCargoPose();
 	if (HasAuthority())
@@ -458,12 +464,15 @@ void ADeliveryTruck::PossessedBy(AController* NewController)
 		VehicleMovement->SetRequiresControllerForInputs(true);
 		VehicleMovement->SetParked(false);
 	}
+	SetParkedDamping(false);
+	ApplyCoastingBrake(true);
 	ClearDrivingInput();
 }
 
 void ADeliveryTruck::PawnClientRestart()
 {
 	Super::PawnClientRestart();
+	ApplyCoastingBrake(true);
 	ClearDrivingInput();
 }
 
@@ -931,6 +940,7 @@ void ADeliveryTruck::ApplyUnoccupiedBrake()
 	// Without a controller Chaos skips input processing entirely, so IdleBrakeInput would never apply.
 	// Only the server runs inputs here; clients keep requiring a controller so they do not send input RPCs.
 	VehicleMovement->SetRequiresControllerForInputs(false);
+	ApplyCoastingBrake(false);
 	GetWorldTimerManager().SetTimer(ParkCheckTimerHandle, this, &ADeliveryTruck::TryParkUnoccupied, ParkCheckInterval, true);
 }
 
@@ -943,14 +953,41 @@ void ADeliveryTruck::TryParkUnoccupied()
 		return;
 	}
 
-	if (FMath::Abs(VehicleMovement->GetForwardSpeed()) <= ParkSpeedThreshold)
+	// Settled on its wheels too: parked damping would otherwise slow a truck that is still dropping onto the ground.
+	if (FMath::Abs(VehicleMovement->GetForwardSpeed()) <= ParkSpeedThreshold && FMath::Abs(GetVelocity().Z) <= 15.0f)
 	{
 		VehicleMovement->SetParked(true);
+		SetParkedDamping(true);
 		GetWorldTimerManager().ClearTimer(ParkCheckTimerHandle);
 	}
 }
 
-void ADeliveryTruck::ApplyCoastingBrake()
+void ADeliveryTruck::SetParkedDamping(bool bParked)
+{
+	// Parked Chaos tyres still slide sideways under a steady push (a player pressing a carried box against the side
+	// crept the truck about 10 cm/s). Heavy damping while parked makes it feel planted; driving uses the asset's own.
+	UPrimitiveComponent* Body = GetMesh();
+	if (!Body || !HasAuthority())
+	{
+		return;
+	}
+	if (bParked && !bParkedDampingApplied)
+	{
+		DrivingLinearDamping = Body->GetLinearDamping();
+		DrivingAngularDamping = Body->GetAngularDamping();
+		Body->SetLinearDamping(FMath::Max(ParkedLinearDamping, DrivingLinearDamping));
+		Body->SetAngularDamping(FMath::Max(ParkedAngularDamping, DrivingAngularDamping));
+		bParkedDampingApplied = true;
+	}
+	else if (!bParked && bParkedDampingApplied)
+	{
+		Body->SetLinearDamping(DrivingLinearDamping);
+		Body->SetAngularDamping(DrivingAngularDamping);
+		bParkedDampingApplied = false;
+	}
+}
+
+void ADeliveryTruck::ApplyCoastingBrake(bool bOccupied)
 {
 	UChaosVehicleMovementComponent* VehicleMovement = GetVehicleMovementComponent();
 	if (!VehicleMovement)
@@ -958,11 +995,13 @@ void ADeliveryTruck::ApplyCoastingBrake()
 		return;
 	}
 
+	// With a driver, releasing the throttle coasts (no brake). Only an empty truck gets the light brake that
+	// stops it before it parks.
 	// IdleBrakeInput is protected with no setter, so write it through reflection.
 	static FFloatProperty* IdleBrakeProperty = FindFProperty<FFloatProperty>(UChaosVehicleMovementComponent::StaticClass(), TEXT("IdleBrakeInput"));
 	if (IdleBrakeProperty)
 	{
-		IdleBrakeProperty->SetPropertyValue_InContainer(VehicleMovement, FMath::Clamp(CoastingBrakeInput, 0.0f, 1.0f));
+		IdleBrakeProperty->SetPropertyValue_InContainer(VehicleMovement, bOccupied ? 0.0f : FMath::Clamp(CoastingBrakeInput, 0.0f, 1.0f));
 	}
 }
 
