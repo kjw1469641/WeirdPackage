@@ -48,8 +48,28 @@ private:
 	bool PlacePackageOnFloor(ADeliveryPackage* Package, const FVector& Location) const;
 	void TeleportCharacter(AWeirdPackageCharacter* Character, const FVector& Location, const FRotator& Rotation) const;
 	void SetStep(int32 NewStep);
+	void LogFirstPersonArms(const TCHAR* Label) const;
+	void Screenshot(const TCHAR* Name) const;
+	void LogFirstPersonHandsInBox(const TCHAR* Label) const;
+	/** Server (rendering, run_autotest.ps1 -RenderServer): the host's view of the client holding the box at each look pitch. */
+	void TickThirdPersonCarryShots(AWeirdPackageCharacter* Client, float DeltaTime);
+	void EndThirdPersonCarryShots();
+	/** Rendering host: films the client's tumble out of the moving truck as rag_exit_### (made into a video afterwards). */
+	void TickRagdollVideo(float DeltaTime);
+	TWeakObjectPtr<class ACameraActor> RagdollVideoCamera;
+	bool bRagdollVideoOn = false;
+	int32 RagdollVideoFrame = 0;
+	float RagdollVideoTimer = 0.0f;
+	float RagdollVideoAfter = 0.0f;
+	/** Server: puts the host's view on a camera looking at the client from YawOffset degrees off its facing. */
+	bool PlaceShotCamera(AWeirdPackageCharacter* Client, float YawOffset);
 
 	bool bActive = false;
+	TWeakObjectPtr<class ACameraActor> ShotCamera;
+	/** Third-person shots taken (bit per look pitch) and how long the client has held the current pitch. */
+	int32 TpShotsTaken = 0;
+	int32 TpPhase = -1;
+	float TpPhaseTime = 0.0f;
 	bool bServer = false;
 	EMapKind MapKind = EMapKind::Unknown;
 	float WorldTime = 0.0f;
@@ -82,11 +102,85 @@ private:
 	float DriveExitTime = -1.0f;
 	float ClientMark = 0.0f;
 	TArray<float> CoastSpeeds;
+	float ThrowStartZ = 0.0f;
+	float ThrowPeakZ = 0.0f;
+	bool bLoggedThrowWindup = false;
+	bool bThrowHitGrab = false;
+	bool bThrowHitThrow = false;
+	bool bThrowHitReport = false;
+	bool bThrowHitRagdollSeen = false;
+	float ThrowHitHealthBefore = 0.0f;
+	FVector ThrowHitStart = FVector::ZeroVector;
+	float ThrowHitRolled = 0.0f;
+	/** Throw direction of the throw-hit test and the exit point / travel / spin of the client's ragdoll out of the moving truck. */
+	FVector ThrowHitDir = FVector::ZeroVector;
+	FVector ExitRagdollStart = FVector::ZeroVector;
+	bool bExitRagdollSeen = false;
+	float ExitRagdollTravel = 0.0f;
+	float ExitRagdollMaxSpin = 0.0f;
+	/** Truck speed at the jump, time limp, and when (s, travel cm) the roll handed over to the plain limp body. */
+	float ExitLaunchSpeed = 0.0f;
+	float ExitRagdollTime = 0.0f;
+	float ExitRollEndTime = -1.0f;
+	float ExitRollEndTravel = -1.0f;
+	bool bIdleShotTaken = false;
+	/** Wall step: deepest / last reach of the held box into its carrier's body front (cm), and the shots of it. */
+	float WallMaxBodyDepth = -1000.0f;
+	float WallEndBodyDepth = -1000.0f;
+	int32 WallInsideFrames = 0;
+	FString WallMaxDepthInfo;
+	bool bWallShotTaken = false;
+	/** Host: the same depth measured on the server's copy of the client's box while it presses into the truck. */
+	float SrvWallMaxBodyDepth = -1000.0f;
+	FString SrvWallMaxDepthInfo;
+	/** Host: where the client was when the three carry shots were done, and how long it has stood still since moving on. */
+	FVector TpWallStart = FVector::ZeroVector;
+	float TpWallStillTime = 0.0f;
+	bool bTpWallShotTaken = false;
+	float ThrowHitLastGap = -1.0f;
+	FVector LastPelvisVel = FVector::ZeroVector;
+	int32 RagdollReversals = 0;
+	float RagdollMaxSpin = 0.0f;
+	bool bCliWasRagdolling = false;
+	int32 CliReversals = 0;
+	float CliMaxSpin = 0.0f;
+	FVector CliLastPelvisVel = FVector::ZeroVector;
+	FVector LastFpHand = FVector::ZeroVector;
+	bool bHaveLastFpHand = false;
+	float FpHandStepMax = 0.0f;
+	float FpHandStepSum = 0.0f;
+	int32 FpHandSteps = 0;
+	FVector LastFpBox = FVector::ZeroVector;
+	float FpBoxStepSum = 0.0f;
+	float FpBoxStepMax = 0.0f;
+	FVector LastFpBoxStep = FVector::ZeroVector;
+	float FpBoxJerkSum = 0.0f;
+	float FpDtMin = 1.0f;
+	float FpDtMax = 0.0f;
+	bool bSrvThrowTracking = false;
+	bool bSrvThrowLogged = false;
+	float SrvThrowStartZ = 0.0f;
+	float SrvThrowPeakZ = 0.0f;
+	FVector LastFpCam = FVector::ZeroVector;
+	FVector LastFpBoxWorld = FVector::ZeroVector;
+	FVector LastFpCamVel = FVector::ZeroVector;
+	FVector LastFpBoxVel = FVector::ZeroVector;
+	float FpCamJerkSum = 0.0f;
+	float FpBoxVelJerkSum = 0.0f;
 
 	// Server tracking.
 	TWeakObjectPtr<ADeliveryPackage> TrackedPackage;
 	TWeakObjectPtr<ADeliveryPackage> TruckTestPackage;
 	bool bTrackedWasHeld = false;
+	bool bLoggedGrips = false;
+	bool bHostJumped = false;
+	bool bLoggedHostJump = false;
+	float HostJumpStartZ = 0.0f;
+	float HostJumpPeakZ = 0.0f;
+	float HostJumpMaxAir = 0.0f;
+	float HostJumpMaxLand = 0.0f;
+	bool bLoggedRagdollEarly = false;
+	bool bLoggedRagdollLate = false;
 	int32 TruckTestStoreCount = 0;
 	int32 TruckTestHoldCount = 0;
 	bool bTruckTestWasStored = false;

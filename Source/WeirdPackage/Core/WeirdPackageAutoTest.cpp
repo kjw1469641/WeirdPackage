@@ -20,7 +20,15 @@
 #include "WeirdPackage/Gameplay/DeliveryPackage.h"
 #include "WeirdPackage/Gameplay/Vehicles/DeliveryTruck.h"
 #include "WeirdPackage/Gameplay/Villa/VillaModule.h"
+#include "WeirdPackage/Player/PlayerHealthComponent.h"
 #include "WeirdPackage/Player/WeirdPackageCharacter.h"
+#include "WeirdPackage/Player/CourierAnimInstance.h"
+#include "Components/SkeletalMeshComponent.h"
+#include "Engine/SkeletalMesh.h"
+#include "PhysicsEngine/PhysicsAsset.h"
+#include "UnrealClient.h"
+#include "Misc/App.h"
+#include "Camera/CameraActor.h"
 
 namespace
 {
@@ -104,6 +112,19 @@ void UWeirdPackageAutoTestSubsystem::Tick(float DeltaTime)
 	WorldTime += DeltaTime;
 	StepTime += DeltaTime;
 	SampleTimer += DeltaTime;
+
+	// Nothing is rendered in these headless processes, so bones would never refresh and hand positions would be stale.
+	for (TActorIterator<AWeirdPackageCharacter> It(GetWorld()); It; ++It)
+	{
+		if (USkeletalMeshComponent* Mesh = It->GetMesh())
+		{
+			Mesh->VisibilityBasedAnimTickOption = EVisibilityBasedAnimTickOption::AlwaysTickPoseAndRefreshBones;
+		}
+		if (USkeletalMeshComponent* Arms = It->FirstPersonArms)
+		{
+			Arms->VisibilityBasedAnimTickOption = EVisibilityBasedAnimTickOption::AlwaysTickPoseAndRefreshBones;
+		}
+	}
 	if (MapKind == EMapKind::Warehouse)
 	{
 		bServer ? TickServerWarehouse(DeltaTime) : TickClientWarehouse(DeltaTime);
@@ -111,6 +132,278 @@ void UWeirdPackageAutoTestSubsystem::Tick(float DeltaTime)
 	else
 	{
 		bServer ? TickServerDelivery(DeltaTime) : TickClientDelivery(DeltaTime);
+	}
+	if (bServer)
+	{
+		TickRagdollVideo(DeltaTime);
+	}
+}
+
+void UWeirdPackageAutoTestSubsystem::TickRagdollVideo(float DeltaTime)
+{
+	// Rendering host only: the client's tumble out of the moving truck, as numbered frames (made into a video afterwards).
+	AWeirdPackageCharacter* Client = GetRemoteCharacter();
+	if (!FApp::CanEverRender() || !Client || !Client->GetMesh() || RagdollVideoFrame >= 200)
+	{
+		return;
+	}
+	APlayerController* HostController = GetWorld()->GetFirstPlayerController();
+	if (!HostController)
+	{
+		return;
+	}
+	const bool bLimp = Client->IsRagdolling();
+	if (!bRagdollVideoOn)
+	{
+		if (!bLimp || RagdollVideoFrame > 0)
+		{
+			return;
+		}
+		// Only the jump out of the moving truck (the box hit earlier in the warehouse is a ragdoll too).
+		const ADeliveryTruck* Truck = FindTruck();
+		if (!Truck || Truck->GetVelocity().Size2D() < 150.0f || FVector::Dist2D(Truck->GetActorLocation(), Client->GetActorLocation()) > 800.0f)
+		{
+			return;
+		}
+		// Start: a camera off to the side of the tumble, which stays put and turns to follow the body.
+		bRagdollVideoOn = true;
+		RagdollVideoAfter = 0.0f;
+		const FVector Pelvis = Client->GetMesh()->GetBoneLocation(TEXT("pelvis"));
+		FVector Along = Client->GetMesh()->GetPhysicsLinearVelocity(TEXT("pelvis"));
+		Along.Z = 0.0f;
+		const FVector Dir = Along.GetSafeNormal(UE_SMALL_NUMBER, Client->GetActorForwardVector());
+		// On the side the body jumped out to, so the truck never stands between the camera and the body.
+		FVector Side = FVector::CrossProduct(FVector::UpVector, Dir);
+		if ((Side | (Pelvis - Truck->GetActorLocation())) < 0.0f)
+		{
+			Side = -Side;
+		}
+		FActorSpawnParameters Params;
+		Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+		RagdollVideoCamera = GetWorld()->SpawnActor<ACameraActor>(
+			Pelvis + Side * 650.0f + Dir * 350.0f + FVector(0.0f, 0.0f, 150.0f), FRotator::ZeroRotator, Params);
+		if (RagdollVideoCamera.IsValid())
+		{
+			HostController->SetViewTarget(RagdollVideoCamera.Get());
+		}
+		Log(FString::Printf(TEXT("SRV ragdoll video start speed=%.0f"), Along.Size()));
+	}
+	if (!RagdollVideoCamera.IsValid())
+	{
+		bRagdollVideoOn = false;
+		return;
+	}
+	const FVector Pelvis = Client->GetMesh()->GetBoneLocation(TEXT("pelvis"));
+	RagdollVideoCamera->SetActorRotation((Pelvis - RagdollVideoCamera->GetActorLocation()).Rotation());
+	RagdollVideoTimer += DeltaTime;
+	if (RagdollVideoTimer >= 0.05f)
+	{
+		RagdollVideoTimer = 0.0f;
+		Screenshot(*FString::Printf(TEXT("rag_exit_%03d"), RagdollVideoFrame++));
+	}
+	// Keep filming a little after it got up.
+	RagdollVideoAfter = bLimp ? 0.0f : RagdollVideoAfter + DeltaTime;
+	if (RagdollVideoAfter > 1.5f || RagdollVideoFrame >= 200)
+	{
+		bRagdollVideoOn = false;
+		RagdollVideoFrame = 200;
+		HostController->SetViewTarget(HostController->GetPawn());
+		RagdollVideoCamera->Destroy();
+		Log(TEXT("SRV ragdoll video end"));
+	}
+}
+
+void UWeirdPackageAutoTestSubsystem::LogFirstPersonArms(const TCHAR* Label) const
+{
+	AWeirdPackageCharacter* Me = GetLocalCharacter();
+	USkeletalMeshComponent* Arms = Me ? Me->FirstPersonArms.Get() : nullptr;
+	if (!Arms)
+	{
+		Log(TEXT("FAIL fp_arms missing"));
+		return;
+	}
+	const UCourierAnimInstance* Anim = Cast<UCourierAnimInstance>(Arms->GetAnimInstance());
+	const FVector HandL = Arms->GetSocketLocation(TEXT("hand_L"));
+	const FVector HandR = Arms->GetSocketLocation(TEXT("hand_R"));
+	float Gap = -1.0f;
+	FTransform GripA, GripB;
+	const ADeliveryPackage* Box = Me->NetworkHeldComponent ? Cast<ADeliveryPackage>(Me->NetworkHeldComponent->GetOwner()) : nullptr;
+	// The first-person arms grip near the box's top edge (expected gap: the palm and surface offsets, ~6-8 cm).
+	if (Box && Me->GetFirstPersonGripWorldTransforms(GripA, GripB))
+	{
+		Gap = FMath::Max(FMath::Min(FVector::Dist(HandL, GripA.GetLocation()), FVector::Dist(HandL, GripB.GetLocation())),
+			FMath::Min(FVector::Dist(HandR, GripA.GetLocation()), FVector::Dist(HandR, GripB.GetLocation())));
+	}
+	const USceneComponent* View = Arms->GetAttachParent();
+	const FVector LocalL = View ? View->GetComponentTransform().InverseTransformPosition(HandL) : FVector::ZeroVector;
+	const FVector LocalR = View ? View->GetComponentTransform().InverseTransformPosition(HandR) : FVector::ZeroVector;
+	// The arm mesh is cut open at the shoulders: they must project outside the screen (1 = on screen, a failure).
+	int32 ShoulderOnScreen = 0;
+	FVector LocalShoulder = FVector::ZeroVector;
+	if (const APlayerController* PC = Me->GetController<APlayerController>())
+	{
+		for (const TCHAR* Bone : { TEXT("upperarm_L"), TEXT("upperarm_R") })
+		{
+			const FVector Shoulder = Arms->GetSocketLocation(Bone);
+			FVector2D Screen;
+			int32 SizeX = 0, SizeY = 0;
+			PC->GetViewportSize(SizeX, SizeY);
+			if (PC->ProjectWorldLocationToScreen(Shoulder, Screen) && Screen.X >= 0 && Screen.Y >= 0 && Screen.X <= SizeX && Screen.Y <= SizeY)
+			{
+				ShoulderOnScreen = 1;
+			}
+			LocalShoulder = View ? View->GetComponentTransform().InverseTransformPosition(Shoulder) : FVector::ZeroVector;
+		}
+	}
+	Log(FString::Printf(TEXT("RESULT fp_arms_%s visible=%d ticking=%d anim=%d ik=%.2f hand_to_grip=%.1f hand_L_cam=%s hand_R_cam=%s shoulder_R_cam=%s shoulder_on_screen=%d parent=%s"),
+		Label, Arms->IsVisible() ? 1 : 0, Arms->IsComponentTickEnabled() ? 1 : 0, Anim ? 1 : 0, Anim ? Anim->HandIKWeight : -1.0f,
+		Gap, *Vec(LocalL), *Vec(LocalR), *Vec(LocalShoulder), ShoulderOnScreen, View ? *View->GetName() : TEXT("none")));
+}
+
+void UWeirdPackageAutoTestSubsystem::LogFirstPersonHandsInBox(const TCHAR* Label) const
+{
+	AWeirdPackageCharacter* Me = GetLocalCharacter();
+	USkeletalMeshComponent* Arms = Me ? Me->FirstPersonArms.Get() : nullptr;
+	const ADeliveryPackage* Box = Me && Me->NetworkHeldComponent ? Cast<ADeliveryPackage>(Me->NetworkHeldComponent->GetOwner()) : nullptr;
+	if (!Arms || !Box || !Box->PackageMesh)
+	{
+		return;
+	}
+	FVector Min, Max;
+	Box->PackageMesh->GetLocalBounds(Min, Max);
+	const FTransform BoxWorld = Box->PackageMesh->GetComponentTransform();
+	const FVector Scale = BoxWorld.GetScale3D().GetAbs();
+	// Depth (cm) of a point inside the box: the smallest distance to a face, 0 when outside.
+	auto Depth = [&](const FVector& World)
+	{
+		const FVector L = BoxWorld.InverseTransformPosition(World);
+		const float DX = FMath::Min(L.X - Min.X, Max.X - L.X) * Scale.X;
+		const float DY = FMath::Min(L.Y - Min.Y, Max.Y - L.Y) * Scale.Y;
+		const float DZ = FMath::Min(L.Z - Min.Z, Max.Z - L.Z) * Scale.Z;
+		return FMath::Max(0.0f, FMath::Min3(DX, DY, DZ));
+	};
+	FString Out;
+	for (const TCHAR* Side : { TEXT("L"), TEXT("R") })
+	{
+		const FVector Elbow = Arms->GetSocketLocation(*FString::Printf(TEXT("forearm_%s"), Side));
+		const FVector Wrist = Arms->GetSocketLocation(*FString::Printf(TEXT("hand_%s"), Side));
+		const FVector Thumb = Arms->GetSocketLocation(*FString::Printf(TEXT("thumb_%s"), Side));
+		const FVector Along = (Wrist - Elbow).GetSafeNormal();
+		const float HandLength = 12.0f * Arms->GetComponentScale().X;
+		float Worst = 0.0f;
+		for (const FVector& P : { Wrist, Wrist + Along * HandLength * 0.5f, Wrist + Along * HandLength, Thumb })
+		{
+			Worst = FMath::Max(Worst, Depth(P));
+		}
+		Out += FString::Printf(TEXT(" %s=%.1f(wrist %.1f, mid %.1f, tip %.1f, thumb %.1f)"), Side, Worst, Depth(Wrist),
+			Depth(Wrist + Along * HandLength * 0.5f), Depth(Wrist + Along * HandLength), Depth(Thumb));
+	}
+	Log(FString::Printf(TEXT("RESULT fp_hand_in_box_%s%s"), Label, *Out));
+}
+
+void UWeirdPackageAutoTestSubsystem::Screenshot(const TCHAR* Name) const
+{
+	// Only when this process renders (run_autotest.ps1 -RenderClient / -RenderServer).
+	if (!FApp::CanEverRender())
+	{
+		return;
+	}
+	FString SizeArg;
+	FParse::Value(FCommandLine::Get(), TEXT("WPCarrySize="), SizeArg);
+	const FString Path = FString::Printf(TEXT("E:/unreal/.wp-claude/scratch/fpshots/%s_%s.png"), Name, SizeArg.IsEmpty() ? TEXT("L") : *SizeArg.Left(1));
+	FScreenshotRequest::RequestScreenshot(Path, false, false);
+	Log(FString::Printf(TEXT("SHOT %s"), *Path));
+}
+
+bool UWeirdPackageAutoTestSubsystem::PlaceShotCamera(AWeirdPackageCharacter* Client, float YawOffset)
+{
+	APlayerController* HostController = GetWorld()->GetFirstPlayerController();
+	if (!HostController || !Client)
+	{
+		return false;
+	}
+	if (!ShotCamera.IsValid())
+	{
+		FActorSpawnParameters Params;
+		Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+		ShotCamera = GetWorld()->SpawnActor<ACameraActor>(Client->GetActorLocation(), FRotator::ZeroRotator, Params);
+	}
+	if (!ShotCamera.IsValid())
+	{
+		return false;
+	}
+	// 300 cm away at YawOffset from the client's facing, 60 cm up, looking at its chest.
+	const FVector Target = Client->GetActorLocation() + FVector(0.0f, 0.0f, 45.0f);
+	const FVector CameraLocation = Client->GetActorLocation() + FRotator(0.0f, Client->GetActorRotation().Yaw + YawOffset, 0.0f).Vector() * 300.0f
+		+ FVector(0.0f, 0.0f, 60.0f);
+	ShotCamera->SetActorLocationAndRotation(CameraLocation, (Target - CameraLocation).Rotation());
+	if (HostController->GetViewTarget() != ShotCamera.Get())
+	{
+		HostController->SetViewTarget(ShotCamera.Get());
+	}
+	return true;
+}
+
+void UWeirdPackageAutoTestSubsystem::TickThirdPersonCarryShots(AWeirdPackageCharacter* Client, float DeltaTime)
+{
+	if (!bServer || !FApp::CanEverRender() || !Client || bTpWallShotTaken)
+	{
+		return;
+	}
+	if (TpShotsTaken == 0x7)
+	{
+		// Then the client walks the box into the truck (TickClientWarehouse step 4): side view once it has stopped there.
+		if (!PlaceShotCamera(Client, 90.0f))
+		{
+			return;
+		}
+		// Once the box has been held against the truck for a second (not "standing still": before the fix the body
+		// kept sliding along the truck, and the first still moment was after turning away from it).
+		const bool bMovedOn = FVector::Dist2D(Client->GetActorLocation(), TpWallStart) > 50.0f;
+		TpWallStillTime = (bMovedOn && Client->bHeldPackagePressing) ? TpWallStillTime + DeltaTime : 0.0f;
+		if (TpWallStillTime > 1.0f)
+		{
+			bTpWallShotTaken = true;
+			Screenshot(TEXT("tp_wall"));
+		}
+		return;
+	}
+	if (!PlaceShotCamera(Client, 70.0f))
+	{
+		return;
+	}
+
+	// The client looks level, then down 35, then up 25 while standing still (TickClientWarehouse step 3).
+	const float Pitch = FRotator::NormalizeAxis(Client->GetBaseAimRotation().Pitch);
+	const int32 Phase = FMath::Abs(Pitch + 35.0f) < 3.0f ? 0 : FMath::Abs(Pitch) < 3.0f ? 1 : FMath::Abs(Pitch - 25.0f) < 3.0f ? 2 : -1;
+	// Still, and the box has reached the hands (right after the grab it is still being lifted off the floor).
+	const bool bStill = Client->GetVelocity().Size2D() < 5.0f && Client->NetworkHeldComponent
+		&& FVector::Dist(Client->NetworkHeldComponent->GetComponentLocation(), Client->HeldTargetLocation) < 8.0f;
+	TpPhaseTime = (Phase == TpPhase && bStill) ? TpPhaseTime + DeltaTime : 0.0f;
+	TpPhase = Phase;
+	if (Phase >= 0 && TpPhaseTime > 0.7f && !(TpShotsTaken & (1 << Phase)))
+	{
+		TpShotsTaken |= 1 << Phase;
+		static const TCHAR* Names[] = { TEXT("tp_carry_down35"), TEXT("tp_carry_level"), TEXT("tp_carry_up25") };
+		Screenshot(Names[Phase]);
+		TpWallStart = Client->GetActorLocation();
+	}
+}
+
+void UWeirdPackageAutoTestSubsystem::EndThirdPersonCarryShots()
+{
+	if (ShotCamera.IsValid())
+	{
+		if (APlayerController* HostController = GetWorld()->GetFirstPlayerController())
+		{
+			HostController->SetViewTarget(HostController->GetPawn());
+		}
+		ShotCamera->Destroy();
+		ShotCamera = nullptr;
+	}
+	if (bServer && FApp::CanEverRender())
+	{
+		Log(FString::Printf(TEXT("RESULT tp_carry_shots taken=%d/3 wall=%d"), FMath::CountBits(TpShotsTaken), bTpWallShotTaken ? 1 : 0));
 	}
 }
 
@@ -315,6 +608,32 @@ void UWeirdPackageAutoTestSubsystem::TeleportCharacter(AWeirdPackageCharacter* C
 void UWeirdPackageAutoTestSubsystem::TickServerWarehouse(float DeltaTime)
 {
 	AWeirdPackageCharacter* Client = GetRemoteCharacter();
+	// Server view of the client's throw wind-up: how high the box rises before it leaves the hands.
+	if (Client && Client->ThrowWindupTime >= 0.0f && Client->NetworkHeldComponent)
+	{
+		const float Z = Client->NetworkHeldComponent->GetComponentLocation().Z;
+		if (!bSrvThrowTracking)
+		{
+			bSrvThrowTracking = true;
+			SrvThrowStartZ = Z;
+			SrvThrowPeakZ = Z;
+		}
+		SrvThrowPeakZ = FMath::Max(SrvThrowPeakZ, Z);
+		if (Client->ThrowWindupTime > 0.17f && !bSrvThrowLogged)
+		{
+			bSrvThrowLogged = true;
+			const FVector Goal = Client->HeldTargetLocation + Client->GetThrowWindupOffset();
+			Log(FString::Printf(TEXT("SRV_THROW t=%.2f box=%s target=%s offset=%s goal=%s vel=%s sim=%d"), Client->ThrowWindupTime,
+				*Vec(Client->NetworkHeldComponent->GetComponentLocation()), *Vec(Client->HeldTargetLocation), *Vec(Client->GetThrowWindupOffset()),
+				*Vec(Goal), *Vec(Client->NetworkHeldComponent->GetPhysicsLinearVelocity()), Client->NetworkHeldComponent->IsSimulatingPhysics() ? 1 : 0));
+		}
+	}
+	else if (bSrvThrowTracking)
+	{
+		bSrvThrowTracking = false;
+		bSrvThrowLogged = false;
+		Log(FString::Printf(TEXT("RESULT srv_throw_windup rise=%.0f"), SrvThrowPeakZ - SrvThrowStartZ));
+	}
 	if (GAutoTestWarehouseVisits >= 2)
 	{
 		if (Step == 0 && StepTime > 5.0f)
@@ -338,6 +657,12 @@ void UWeirdPackageAutoTestSubsystem::TickServerWarehouse(float DeltaTime)
 	switch (Step)
 	{
 	case 0: // Wait for the client.
+		// Rendering host: the client standing empty-handed (idle pose), seen from in front.
+		if (Client && bServer && FApp::CanEverRender() && !bIdleShotTaken && StepTime > 2.0f && PlaceShotCamera(Client, 20.0f) && StepTime > 3.5f)
+		{
+			bIdleShotTaken = true;
+			Screenshot(TEXT("tp_idle"));
+		}
 		if (Client && StepTime > 4.0f)
 		{
 			LogSpawnOverlaps();
@@ -367,10 +692,16 @@ void UWeirdPackageAutoTestSubsystem::TickServerWarehouse(float DeltaTime)
 			}
 		}
 		const FVector Forward = FRotator(0.0f, Client->GetControlRotation().Yaw, 0.0f).Vector();
-		if (Best && Best->PackageSize != EPackageSize::Large)
+		// The carry test is about the heaviest case unless -WPCarrySize=S|M picks another size.
+		EPackageSize CarrySize = EPackageSize::Large;
+		FString SizeArg;
+		if (FParse::Value(FCommandLine::Get(), TEXT("WPCarrySize="), SizeArg))
 		{
-			// The carry test is about the heaviest case.
-			Best->PackageSize = EPackageSize::Large;
+			CarrySize = SizeArg.StartsWith(TEXT("S")) ? EPackageSize::Small : SizeArg.StartsWith(TEXT("M")) ? EPackageSize::Medium : EPackageSize::Large;
+		}
+		if (Best && Best->PackageSize != CarrySize)
+		{
+			Best->PackageSize = CarrySize;
 			Best->PackageMesh->SetWorldScale3D(Best->GetFullSizeMeshScale());
 			Best->ForceNetUpdate();
 		}
@@ -391,10 +722,50 @@ void UWeirdPackageAutoTestSubsystem::TickServerWarehouse(float DeltaTime)
 		{
 			bTrackedWasHeld = true;
 			TrackedPackage = Cast<ADeliveryPackage>(Held->GetOwner());
+			TickThirdPersonCarryShots(Client, DeltaTime);
+			// Server's own view of how far the client's box comes into its body while pressing into something (the wall step).
+			float SrvDepth;
+			FVector SrvDirection;
+			if (Client->bHeldPackagePressing && Client->GetHeldPackageBodyDepth(SrvDepth, SrvDirection) && SrvDepth > SrvWallMaxBodyDepth)
+			{
+				SrvWallMaxBodyDepth = SrvDepth;
+				SrvWallMaxDepthInfo = FString::Printf(TEXT("t=%.2f speed=%.0f blocked=%d"), StepTime, Client->GetVelocity().Size2D(),
+					Client->IsHeldPackageBlockingWalk(SrvDirection) ? 1 : 0);
+			}
 			if (SampleTimer >= 0.25f)
 			{
 				SampleTimer = 0.0f;
 				const ADeliveryTruck* Truck = FindTruck();
+				const UCourierAnimInstance* ClientAnim = Client->GetMesh() ? Cast<UCourierAnimInstance>(Client->GetMesh()->GetAnimInstance()) : nullptr;
+				// How close the client's hands get to the box grips (hand IK) as the server sees it.
+				float HandGap = -1.0f;
+				if (const ADeliveryPackage* HeldPackage = Cast<ADeliveryPackage>(Held->GetOwner()))
+				{
+					FTransform GripA, GripB;
+					if (HeldPackage->GetHandGripWorldTransforms(GripA, GripB, Client->IsCarryingLowSideGrip()) && Client->GetMesh())
+					{
+						const FVector HandL = Client->GetMesh()->GetSocketLocation(TEXT("hand_L"));
+						const FVector HandR = Client->GetMesh()->GetSocketLocation(TEXT("hand_R"));
+						HandGap = FMath::Max(FMath::Min(FVector::Dist(HandL, GripA.GetLocation()), FVector::Dist(HandL, GripB.GetLocation())),
+							FMath::Min(FVector::Dist(HandR, GripA.GetLocation()), FVector::Dist(HandR, GripB.GetLocation())));
+						if (!bLoggedGrips && ClientAnim && ClientAnim->HandIKWeight > 0.99f && SampleTimer >= 0.0f && StepTime > 2.0f)
+						{
+							bLoggedGrips = true;
+							FTransform MeshL, MeshR;
+							Client->GetHeldPackageHandIKTargets(MeshL, MeshR);
+							Log(FString::Printf(TEXT("GRIPS hand_L=%s hand_R=%s gripA=%s gripB=%s box=%s mesh=%s ik_targets_mesh=%s %s shoulder_L=%s"),
+								*Vec(HandL), *Vec(HandR), *Vec(GripA.GetLocation()), *Vec(GripB.GetLocation()), *Vec(Held->GetComponentLocation()),
+								*Vec(Client->GetMesh()->GetComponentLocation()), *Vec(MeshL.GetLocation()), *Vec(MeshR.GetLocation()),
+								*Vec(Client->GetMesh()->GetSocketLocation(TEXT("upperarm_L")))));
+						}
+					}
+				}
+				Log(FString::Printf(TEXT("SRV_ANIM aim=%.2f dir=%.0f client_anim=%s ground_speed=%.0f carry=%.2f under=%.2f ik=%.2f fall=%.2f hand_gap=%.1f pitch=%.0f mesh=%s"),
+					ClientAnim ? ClientAnim->AimPitchWeight : -1.0f, ClientAnim ? ClientAnim->MoveDirection : 0.0f, ClientAnim ? TEXT("courier") : TEXT("none"), ClientAnim ? ClientAnim->GroundSpeed : -1.0f,
+					ClientAnim ? ClientAnim->CarryWeight : -1.0f, ClientAnim ? ClientAnim->CarryUnderWeight : -1.0f,
+					ClientAnim ? ClientAnim->HandIKWeight : -1.0f,
+					ClientAnim ? ClientAnim->FallWeight : -1.0f, HandGap, Client->GetBaseAimRotation().Pitch,
+					Client->GetMesh() && Client->GetMesh()->GetSkeletalMeshAsset() ? *Client->GetMesh()->GetSkeletalMeshAsset()->GetName() : TEXT("-")));
 				Log(FString::Printf(TEXT("SRV_HOLD box=%s target_err=%.1f vel=%.0f sim=%d grav=%d truck=%s truck_v=%.1f"), *Vec(Held->GetComponentLocation()),
 					FVector::Dist(Held->GetComponentLocation(), Client->HeldTargetLocation), Held->GetPhysicsLinearVelocity().Size(),
 					Held->IsSimulatingPhysics() ? 1 : 0, Held->IsGravityEnabled() ? 1 : 0,
@@ -404,6 +775,8 @@ void UWeirdPackageAutoTestSubsystem::TickServerWarehouse(float DeltaTime)
 		else if (bTrackedWasHeld)
 		{
 			Log(TEXT("SRV client released the box"));
+			Log(FString::Printf(TEXT("RESULT srv_wall_body_depth max=%.1f at_max(%s)"), SrvWallMaxBodyDepth, *SrvWallMaxDepthInfo));
+			EndThirdPersonCarryShots();
 			SetStep(3);
 		}
 		else if (StepTime > 60.0f)
@@ -417,6 +790,10 @@ void UWeirdPackageAutoTestSubsystem::TickServerWarehouse(float DeltaTime)
 	case 3: // Let the thrown box land.
 		if (StepTime > 4.0f)
 		{
+			if (const UCourierAnimInstance* ClientAnim = Client && Client->GetMesh() ? Cast<UCourierAnimInstance>(Client->GetMesh()->GetAnimInstance()) : nullptr)
+			{
+				Log(FString::Printf(TEXT("RESULT srv_anim_after_throw last_action=%d carry=%.2f"), static_cast<int32>(ClientAnim->LastAction), ClientAnim->CarryWeight));
+			}
 			if (TrackedPackage.IsValid())
 			{
 				Log(FString::Printf(TEXT("SRV_THROWN_REST box=%s at %s"), *TrackedPackage->GetName(), *Vec(TrackedPackage->GetActorLocation())));
@@ -470,6 +847,33 @@ void UWeirdPackageAutoTestSubsystem::TickServerWarehouse(float DeltaTime)
 
 	case 5: // Watch the client store, take back and store again.
 	{
+		// Meanwhile the idle host jumps once: jump / air / landing animation on the authority side.
+		if (AWeirdPackageCharacter* Host = GetLocalCharacter())
+		{
+			const UCourierAnimInstance* HostAnim = Host->GetMesh() ? Cast<UCourierAnimInstance>(Host->GetMesh()->GetAnimInstance()) : nullptr;
+			if (StepTime > 1.0f && !bHostJumped)
+			{
+				bHostJumped = true;
+				HostJumpStartZ = Host->GetActorLocation().Z;
+				Host->Jump();
+			}
+			else if (bHostJumped && StepTime > 1.3f && Host->bPressedJump)
+			{
+				Host->StopJumping();
+			}
+			if (bHostJumped && HostAnim)
+			{
+				HostJumpPeakZ = FMath::Max(HostJumpPeakZ, Host->GetActorLocation().Z - HostJumpStartZ);
+				HostJumpMaxAir = FMath::Max(HostJumpMaxAir, HostAnim->AirWeight);
+				HostJumpMaxLand = FMath::Max(HostJumpMaxLand, HostAnim->LandWeight);
+				if (!bLoggedHostJump && StepTime > 3.5f)
+				{
+					bLoggedHostJump = true;
+					Log(FString::Printf(TEXT("RESULT host_jump height=%.0f jumps=%d lands=%d max_air=%.2f max_land=%.2f"),
+						HostJumpPeakZ, HostAnim->JumpCount, HostAnim->LandCount, HostJumpMaxAir, HostJumpMaxLand));
+				}
+			}
+		}
 		ADeliveryPackage* Box = TruckTestPackage.Get();
 		if (Box)
 		{
@@ -531,6 +935,8 @@ void UWeirdPackageAutoTestSubsystem::TickServerWarehouse(float DeltaTime)
 		ContestPackage = Box;
 		const float FloorZ = Client->GetActorLocation().Z;
 		TeleportCharacter(Client, FVector(ContestSpot.X, ContestSpot.Y, FloorZ), FRotator::ZeroRotator);
+		// Cosmetic action replication check (after the teleport, as in play): the client logs what its anim instance got.
+		Client->PlayCourierAction(ECourierAction::Stumble);
 		TeleportCharacter(Host, FVector(ContestSpot.X + 160.0f, ContestSpot.Y, FloorZ), FRotator(0.0f, 180.0f, 0.0f));
 		PlacePackageOnFloor(Box, FVector(ContestSpot.X + 80.0f, ContestSpot.Y, FloorZ));
 		Log(FString::Printf(TEXT("CONTEST setup box=%s"), *Box->GetName()));
@@ -542,6 +948,23 @@ void UWeirdPackageAutoTestSubsystem::TickServerWarehouse(float DeltaTime)
 	{
 		AWeirdPackageCharacter* Host = GetLocalCharacter();
 		ADeliveryPackage* Box = ContestPackage.Get();
+		// The stumble sent in step 6 ragdolls the client body here too; it must come back attached to the capsule.
+		if (Client && Client->GetMesh())
+		{
+			const UCourierAnimInstance* ClientAnim = Cast<UCourierAnimInstance>(Client->GetMesh()->GetAnimInstance());
+			const bool bEarly = !bLoggedRagdollEarly && StepTime > 0.4f;
+			const bool bLate = !bLoggedRagdollLate && StepTime > 2.6f;
+			if (bEarly || bLate)
+			{
+				(bEarly ? bLoggedRagdollEarly : bLoggedRagdollLate) = true;
+				Log(FString::Printf(TEXT("RESULT srv_ragdoll_%s ragdolling=%d simulating=%d attached=%d mesh_rel=%s recover=%.2f pelvis_to_capsule=%.0f phys=%s"),
+					bEarly ? TEXT("early") : TEXT("late"), Client->IsRagdolling() ? 1 : 0, Client->GetMesh()->IsSimulatingPhysics() ? 1 : 0,
+					Client->GetMesh()->GetAttachParent() == Client->GetCapsuleComponent() ? 1 : 0, *Vec(Client->GetMesh()->GetRelativeLocation()),
+					ClientAnim ? ClientAnim->RecoverWeight : -1.0f,
+					FVector::Dist2D(Client->GetMesh()->GetSocketLocation(TEXT("pelvis")), Client->GetActorLocation()),
+					Client->GetMesh()->GetPhysicsAsset() ? *Client->GetMesh()->GetPhysicsAsset()->GetName() : TEXT("none")));
+			}
+		}
 		auto Report = [&](int32 Round)
 		{
 			const bool bHostHolds = Host && Host->NetworkHeldComponent && Host->NetworkHeldComponent->GetOwner() == Box;
@@ -590,7 +1013,56 @@ void UWeirdPackageAutoTestSubsystem::TickServerWarehouse(float DeltaTime)
 			bContestReport2 = true;
 			Report(2);
 		}
-		if (StepTime > 8.0f)
+		// Trolling: the host throws the box at the client standing 160 cm away; it should knock the client over.
+		if (!bThrowHitGrab && StepTime > 8.0f && Host && Box && Client)
+		{
+			bThrowHitGrab = true;
+			ReleaseAll();
+			Host->ServerRequestGrabPackage_Implementation(Box);
+			ThrowHitHealthBefore = Client->HealthComponent ? Client->HealthComponent->CurrentHealth : 0.0f;
+		}
+		if (!bThrowHitThrow && StepTime > 8.8f && Host && Client)
+		{
+			bThrowHitThrow = true;
+			const FVector ToClient = (Client->GetActorLocation() - Host->GetActorLocation()).GetSafeNormal2D();
+			Log(FString::Printf(TEXT("THROWHIT host holds=%d"), Host->HasHeldPackage() ? 1 : 0));
+			ThrowHitDir = ToClient;
+			Host->ThrowHeldPackage((ToClient + FVector(0.0f, 0.0f, 0.1f)).GetSafeNormal());
+		}
+		if (bThrowHitThrow && Client && Client->IsRagdolling())
+		{
+			if (!bThrowHitRagdollSeen)
+			{
+				ThrowHitStart = Client->GetActorLocation();
+			}
+			bThrowHitRagdollSeen = true;
+			// The server's own copy of the limp body vs. the capsule the owner moves: they should end up together.
+			ThrowHitLastGap = FVector::Dist2D(Client->GetMesh()->GetBoneLocation(TEXT("pelvis")), Client->GetActorLocation());
+			// How the limp body moves on this (non-owner) screen: back-and-forth reversals and spin.
+			const FVector PelvisVel = Client->GetMesh()->GetPhysicsLinearVelocity(TEXT("pelvis")) * FVector(1, 1, 0);
+			if (PelvisVel.Size() > 40.0f && LastPelvisVel.Size() > 40.0f && FVector::DotProduct(PelvisVel, LastPelvisVel) < 0.0f)
+			{
+				++RagdollReversals;
+			}
+			if (PelvisVel.Size() > 40.0f)
+			{
+				LastPelvisVel = PelvisVel;
+			}
+			RagdollMaxSpin = FMath::Max(RagdollMaxSpin, FMath::RadiansToDegrees(Client->GetMesh()->GetPhysicsAngularVelocityInRadians(TEXT("pelvis")).Size()));
+			ThrowHitRolled = FVector::Dist2D(Client->GetActorLocation(), ThrowHitStart);
+		}
+		if (!bThrowHitReport && StepTime > 11.0f)
+		{
+			bThrowHitReport = true;
+			Log(FString::Printf(TEXT("RESULT throw_hit_motion reversals=%d max_spin_deg_s=%.0f"), RagdollReversals, RagdollMaxSpin));
+			// along_throw: how much of the travel went the way the box was thrown (1 = straight that way).
+			const FVector Travel = Client ? (Client->GetActorLocation() - ThrowHitStart) * FVector(1, 1, 0) : FVector::ZeroVector;
+			Log(FString::Printf(TEXT("RESULT throw_hit client_ragdolled=%d damage=%.0f capsule_followed=%.0f along_throw=%.2f body_to_capsule_at_end=%.0f"),
+				bThrowHitRagdollSeen ? 1 : 0,
+				ThrowHitHealthBefore - (Client && Client->HealthComponent ? Client->HealthComponent->CurrentHealth : 0.0f),
+				ThrowHitRolled, Travel.IsNearlyZero() ? 0.0f : FVector::DotProduct(Travel.GetSafeNormal(), ThrowHitDir), ThrowHitLastGap));
+		}
+		if (StepTime > 14.0f)
 		{
 			ReleaseAll();
 			SetStep(8);
@@ -726,6 +1198,30 @@ void UWeirdPackageAutoTestSubsystem::TickClientWarehouse(float DeltaTime)
 	}
 	UPrimitiveComponent* Held = Me->NetworkHeldComponent.Get();
 
+	// The owner's own limp body (no sync pull here): back-and-forth and spin, logged when it gets up.
+	if (Me->IsRagdolling())
+	{
+		const FVector Vel = Me->GetMesh()->GetPhysicsLinearVelocity(TEXT("pelvis")) * FVector(1, 1, 0);
+		if (Vel.Size() > 40.0f && CliLastPelvisVel.Size() > 40.0f && FVector::DotProduct(Vel, CliLastPelvisVel) < 0.0f)
+		{
+			++CliReversals;
+		}
+		if (Vel.Size() > 40.0f)
+		{
+			CliLastPelvisVel = Vel;
+		}
+		CliMaxSpin = FMath::Max(CliMaxSpin, FMath::RadiansToDegrees(Me->GetMesh()->GetPhysicsAngularVelocityInRadians(TEXT("pelvis")).Size()));
+		bCliWasRagdolling = true;
+	}
+	else if (bCliWasRagdolling)
+	{
+		bCliWasRagdolling = false;
+		Log(FString::Printf(TEXT("RESULT cli_own_ragdoll_motion reversals=%d max_spin_deg_s=%.0f"), CliReversals, CliMaxSpin));
+		CliReversals = 0;
+		CliMaxSpin = 0.0f;
+		CliLastPelvisVel = FVector::ZeroVector;
+	}
+
 	auto HoldPoint = [Me, PlayerController]()
 	{
 		FVector ViewLocation;
@@ -733,7 +1229,7 @@ void UWeirdPackageAutoTestSubsystem::TickClientWarehouse(float DeltaTime)
 		PlayerController->GetPlayerViewPoint(ViewLocation, ViewRotation);
 		float HoldDistance, DownOffset;
 		Me->GetEffectiveCarryOffsets(HoldDistance, DownOffset);
-		return Me->KeepHoldPointClearOfBody(ViewLocation + ViewRotation.Vector() * HoldDistance - FVector::UpVector * DownOffset);
+		return Me->KeepHoldPointClearOfBody(ViewLocation + Me->GetCarryAimRotation(ViewRotation).Vector() * HoldDistance - FVector::UpVector * DownOffset);
 	};
 
 	switch (Step)
@@ -788,12 +1284,59 @@ void UWeirdPackageAutoTestSubsystem::TickClientWarehouse(float DeltaTime)
 			SetStep(10);
 			break;
 		}
-		if (StepTime > 1.0f)
+		if (StepTime > 3.0f && StepTime - DeltaTime <= 3.0f)
+		{
+			Screenshot(TEXT("fp_carry_level"));
+		}
+		if (StepTime > 5.0f && StepTime - DeltaTime <= 5.0f)
+		{
+			Screenshot(TEXT("fp_carry_down35"));
+			LogFirstPersonHandsInBox(TEXT("down35"));
+			LogFirstPersonArms(TEXT("carry_down35"));
+		}
+		if (StepTime > 6.5f && StepTime - DeltaTime <= 6.5f)
+		{
+			Screenshot(TEXT("fp_carry_up25"));
+		}
+		if (StepTime > 1.0f && StepTime <= 4.0f)
 		{
 			StillSamples.Add(Held->GetComponentLocation());
 			SagSamples.Add(HoldPoint().Z - Held->GetComponentLocation().Z);
 		}
-		if (StepTime > 4.0f)
+		// Then look down and up while holding: the server logs whether the hands still reach the box (SRV_ANIM pitch).
+		if (StepTime > 4.0f && StepTime <= 8.5f)
+		{
+			FRotator Look = PlayerController->GetControlRotation();
+			Look.Pitch = StepTime <= 5.5f ? -35.0f : (StepTime <= 7.0f ? 25.0f : 60.0f);
+			PlayerController->SetControlRotation(Look);
+		}
+		// Debug: where things are while looking up steeply.
+		if (StepTime > 8.3f && StepTime - DeltaTime <= 8.3f)
+		{
+			const FTransform& MeshWorld = Me->GetMesh()->GetComponentTransform();
+			FVector ViewLocation;
+			FRotator ViewRotation;
+			PlayerController->GetPlayerViewPoint(ViewLocation, ViewRotation);
+			float HoldDistance, DownOffset;
+			Me->GetEffectiveCarryOffsets(HoldDistance, DownOffset);
+			const FRotator CarryRotation(0.0f, ViewRotation.Yaw, 0.0f);
+			const FVector Raw = ViewLocation + Me->GetCarryAimRotation(ViewRotation).Vector() * HoldDistance - FVector::UpVector * DownOffset;
+			const FVector Reached = Me->KeepHoldPointInReach(Raw, CarryRotation);
+			const FVector Cleared = Me->KeepHoldPointClearOfBody(Reached);
+			FTransform GripA, GripB;
+			const ADeliveryPackage* Box = Cast<ADeliveryPackage>(Held->GetOwner());
+			if (Box)
+			{
+				Box->GetHandGripWorldTransforms(GripA, GripB, Me->IsCarryingLowSideGrip());
+			}
+			auto M = [&MeshWorld](const FVector& W) { return Vec(MeshWorld.InverseTransformPosition(W)); };
+			Log(FString::Printf(TEXT("DEBUG_UP raw=%s reached=%s cleared=%s box=%s shoulderL=%s shoulderR=%s gripA=%s gripB=%s handL=%s handR=%s"),
+				*M(Raw), *M(Reached), *M(Cleared), *M(Held->GetComponentLocation()),
+				*M(Me->GetMesh()->GetBoneLocation(TEXT("upperarm_L"))), *M(Me->GetMesh()->GetBoneLocation(TEXT("upperarm_R"))),
+				*M(GripA.GetLocation()), *M(GripB.GetLocation()),
+				*M(Me->GetMesh()->GetBoneLocation(TEXT("hand_L"))), *M(Me->GetMesh()->GetBoneLocation(TEXT("hand_R")))));
+		}
+		if (StepTime > 8.5f)
 		{
 			FVector Mean = FVector::ZeroVector;
 			for (const FVector& Sample : StillSamples) { Mean += Sample; }
@@ -813,6 +1356,7 @@ void UWeirdPackageAutoTestSubsystem::TickClientWarehouse(float DeltaTime)
 			MeanSag /= FMath::Max(SagSamples.Num(), 1);
 			Log(FString::Printf(TEXT("RESULT still samples=%d mean_sag=%.1f max_dev=%.2f max_frame_step=%.2f box=%s grav=%d"),
 				StillSamples.Num(), MeanSag, MaxDeviation, FrameJitter, *Vec(Mean), Held->IsGravityEnabled() ? 1 : 0));
+			LogFirstPersonArms(TEXT("carry"));
 
 			// The warehouse is open, so the "wall" is the truck's side: the box must stop there and the truck must not move.
 			ADeliveryTruck* Truck = FindTruck();
@@ -823,12 +1367,55 @@ void UWeirdPackageAutoTestSubsystem::TickClientWarehouse(float DeltaTime)
 			PlayerController->SetControlRotation(WallYaw);
 			Log(FString::Printf(TEXT("CLI walking into truck yaw=%.0f dist=%.0f truck=%s"), WallYaw.Yaw, WallStartDistance, *Vec(TruckStartLocation)));
 			WallFrames = WallPenetrationFrames = BodyOverlapFrames = 0;
+			WallMaxBodyDepth = WallEndBodyDepth = -1000.0f;
+			WallInsideFrames = 0;
+			WallMaxDepthInfo.Reset();
 			SetStep(4);
 		}
 		break;
 
 	case 4: // Walk into the wall carrying the box.
 	{
+		// First-person hand shake while walking: how far the hand moves on screen (camera space) frame to frame. Starts after
+		// the box has settled from the look-up step before (its descent read as shake).
+		if (Held && Me->FirstPersonArms && Me->FirstPersonArms->GetAttachParent() && StepTime > 1.5f && StepTime < 3.5f)
+		{
+			const FVector Hand = Me->FirstPersonArms->GetAttachParent()->GetComponentTransform().InverseTransformPosition(
+				Me->FirstPersonArms->GetSocketLocation(TEXT("hand_L")));
+			const FVector BoxCam = Me->FirstPersonArms->GetAttachParent()->GetComponentTransform().InverseTransformPosition(Held->GetComponentLocation());
+			if (bHaveLastFpHand)
+			{
+				FpHandStepMax = FMath::Max(FpHandStepMax, FVector::Dist(Hand, LastFpHand));
+				FpHandStepSum += FVector::Dist(Hand, LastFpHand);
+				FpBoxStepSum += FVector::Dist(BoxCam, LastFpBox);
+				FpBoxStepMax = FMath::Max(FpBoxStepMax, FVector::Dist(BoxCam, LastFpBox));
+				// Shake = how much the per-frame motion changes (a box that trails at a steady offset scores 0).
+				const FVector BoxStep = BoxCam - LastFpBox;
+				if (FpHandSteps > 0)
+				{
+					FpBoxJerkSum += FVector::Dist(BoxStep, LastFpBoxStep);
+				}
+				LastFpBoxStep = BoxStep;
+				// The camera's own world motion: steady walking gives the same step every frame (per second).
+				const FVector CamVel = (Me->FirstPersonArms->GetAttachParent()->GetComponentLocation() - LastFpCam) / FMath::Max(DeltaTime, 0.001f);
+				const FVector BoxVel = (Held->GetComponentLocation() - LastFpBoxWorld) / FMath::Max(DeltaTime, 0.001f);
+				if (FpHandSteps > 0)
+				{
+					FpCamJerkSum += FVector::Dist(CamVel, LastFpCamVel);
+					FpBoxVelJerkSum += FVector::Dist(BoxVel, LastFpBoxVel);
+				}
+				LastFpCamVel = CamVel;
+				LastFpBoxVel = BoxVel;
+				FpDtMin = FMath::Min(FpDtMin, DeltaTime);
+				FpDtMax = FMath::Max(FpDtMax, DeltaTime);
+				++FpHandSteps;
+			}
+			LastFpHand = Hand;
+			LastFpBox = BoxCam;
+			LastFpCam = Me->FirstPersonArms->GetAttachParent()->GetComponentLocation();
+			LastFpBoxWorld = Held->GetComponentLocation();
+			bHaveLastFpHand = true;
+		}
 		if (!Held)
 		{
 			Log(FString::Printf(TEXT("FAIL CLI lost the box while walking after %.2fs"), StepTime));
@@ -853,16 +1440,44 @@ void UWeirdPackageAutoTestSubsystem::TickClientWarehouse(float DeltaTime)
 			FCollisionObjectQueryParams PawnTypes;
 			PawnTypes.AddObjectTypesToQuery(ECC_Pawn);
 			FCollisionQueryParams PawnParams(SCENE_QUERY_STAT(AutoTestBody), false, Held->GetOwner());
+			// The box no longer collides with its own carrier's capsule (it stays out of the visible body instead).
+			PawnParams.AddIgnoredActor(Me);
 			if (GetWorld()->OverlapAnyTestByObjectType(Held->GetComponentLocation(), Held->GetComponentQuat(), PawnTypes, FCollisionShape::MakeBox(Extent), PawnParams))
 			{
 				++BodyOverlapFrames;
 			}
+			// ...so how far it comes into its own carrier's body front instead (> 0 = inside the body).
+			float Depth;
+			FVector DepthDirection;
+			if (Me->GetHeldPackageBodyDepth(Depth, DepthDirection))
+			{
+				if (Depth > WallMaxBodyDepth)
+				{
+					// When and how it got there: still walking (stop too late) or already stopped (box knocked back).
+					WallMaxBodyDepth = Depth;
+					WallMaxDepthInfo = FString::Printf(TEXT("t=%.2f speed=%.0f pressing=%d blocked=%d box_z=%.0f"), StepTime,
+						Me->GetVelocity().Size2D(), Me->bHeldPackagePressing ? 1 : 0, Me->IsHeldPackageBlockingWalk(DepthDirection) ? 1 : 0,
+						Held->GetComponentLocation().Z - Me->GetActorLocation().Z);
+				}
+				WallEndBodyDepth = Depth;
+				if (Depth > 0.0f)
+				{
+					++WallInsideFrames;
+				}
+			}
+		}
+		// The end of the push, seen from the eyes (the host takes the side view: TickThirdPersonCarryShots).
+		if (Held && !bWallShotTaken && StepTime > 6.0f)
+		{
+			bWallShotTaken = true;
+			Screenshot(TEXT("fp_wall"));
 		}
 		if (SampleTimer >= 0.25f && Held)
 		{
 			SampleTimer = 0.0f;
-			Log(FString::Printf(TEXT("CLI_WALL pawn=%s box=%s box_from_pawn=%.1f"), *Vec(Me->GetActorLocation()), *Vec(Held->GetComponentLocation()),
-				FVector::Dist2D(Me->GetActorLocation(), Held->GetComponentLocation())));
+			const UCourierAnimInstance* Anim = Me->GetMesh() ? Cast<UCourierAnimInstance>(Me->GetMesh()->GetAnimInstance()) : nullptr;
+			Log(FString::Printf(TEXT("CLI_WALL pawn=%s box=%s box_from_pawn=%.1f anim=%s ground_speed=%.0f"), *Vec(Me->GetActorLocation()), *Vec(Held->GetComponentLocation()),
+				FVector::Dist2D(Me->GetActorLocation(), Held->GetComponentLocation()), Anim ? TEXT("courier") : TEXT("none"), Anim ? Anim->GroundSpeed : -1.0f));
 		}
 		if (StepTime > 7.0f)
 		{
@@ -871,18 +1486,32 @@ void UWeirdPackageAutoTestSubsystem::TickClientWarehouse(float DeltaTime)
 			if (Held) { Params.AddIgnoredActor(Held->GetOwner()); }
 			const bool bHit = GetWorld()->LineTraceSingleByChannel(Hit, Me->GetActorLocation(), Me->GetActorLocation() + WallYaw.Vector() * 900.0f, ECC_Visibility, Params);
 			const ADeliveryTruck* Truck = FindTruck();
+			const ADeliveryPackage* Carried = Held ? Cast<ADeliveryPackage>(Held->GetOwner()) : nullptr;
+			Log(FString::Printf(TEXT("RESULT fp_carry_predicted=%d box_jerk_mean=%.2f dt=[%.4f,%.4f] world_velocity_change_per_frame cam=%.0f box=%.0f"),
+				Carried && Carried->IsLocalCarryPredicted() ? 1 : 0, FpHandSteps > 1 ? FpBoxJerkSum / (FpHandSteps - 1) : -1.0f, FpDtMin, FpDtMax,
+				FpHandSteps > 1 ? FpCamJerkSum / (FpHandSteps - 1) : -1.0f, FpHandSteps > 1 ? FpBoxVelJerkSum / (FpHandSteps - 1) : -1.0f));
+			Log(FString::Printf(TEXT("RESULT fp_hand_shake_walking max_step=%.2f mean_step=%.2f box_max_step=%.2f box_mean_step=%.2f frames=%d"),
+				FpHandStepMax, FpHandSteps > 0 ? FpHandStepSum / FpHandSteps : -1.0f, FpBoxStepMax,
+				FpHandSteps > 0 ? FpBoxStepSum / FpHandSteps : -1.0f, FpHandSteps));
 			Log(FString::Printf(TEXT("RESULT wall frames=%d penetration_frames=%d body_overlap_frames=%d still_holding=%d pawn_to_wall=%.0f start=%.0f box_from_pawn=%.1f truck_moved=%.1f"),
 				WallFrames, WallPenetrationFrames, BodyOverlapFrames, Held ? 1 : 0, bHit ? Hit.Distance : -1.0f, WallStartDistance,
 				Held ? FVector::Dist2D(Me->GetActorLocation(), Held->GetComponentLocation()) : -1.0f,
 				Truck ? FVector::Dist(Truck->GetActorLocation(), TruckStartLocation) : -1.0f));
+			Log(FString::Printf(TEXT("RESULT wall_body_depth max=%.1f end=%.1f inside_frames=%d/%d stop=%d at_max(%s) (cm into the body front, <=0 = in front of it)"),
+				WallMaxBodyDepth, WallEndBodyDepth, WallInsideFrames, WallFrames, Me->bStopWalkingIntoHeldBox ? 1 : 0, *WallMaxDepthInfo));
 			SetStep(Held ? 5 : 10);
 		}
 		break;
 	}
 
-	case 5: // Back off, then throw.
-		Me->AddMovementInput(-WallYaw.Vector(), 1.0f);
-		if (StepTime > 1.5f && Held)
+	case 5: // Turn away from the truck and walk off, then stop and throw (turning in the same frame as the throw swung the
+		// box around the body and hid the wind-up).
+		PlayerController->SetControlRotation((-WallYaw.Vector()).Rotation());
+		if (StepTime <= 1.5f)
+		{
+			Me->AddMovementInput(-WallYaw.Vector(), 1.0f);
+		}
+		if (StepTime > 2.3f && Held)
 		{
 			FVector ViewLocation;
 			FRotator ViewRotation;
@@ -891,15 +1520,33 @@ void UWeirdPackageAutoTestSubsystem::TickClientWarehouse(float DeltaTime)
 			PlayerController->SetControlRotation((-WallYaw.Vector()).Rotation());
 			Log(FString::Printf(TEXT("CLI throw from %s"), *Vec(Held->GetComponentLocation())));
 			Me->ServerThrowHeldPackage(Direction.GetSafeNormal());
+			ThrowStartZ = Held->GetComponentLocation().Z;
+			ThrowPeakZ = ThrowStartZ;
+			bLoggedThrowWindup = false;
 			SetStep(6);
 		}
-		else if (StepTime > 3.0f)
+		else if (StepTime > 3.8f)
 		{
 			SetStep(10);
 		}
 		break;
 
 	case 6:
+		if (StepTime > 3.0f && StepTime - DeltaTime <= 3.0f)
+		{
+			LogFirstPersonArms(TEXT("ready"));
+			Screenshot(TEXT("fp_ready"));
+		}
+		// The throw winds up first: the box rises over the head before it flies.
+		if (ClientPackage.IsValid() && StepTime < 0.45f)
+		{
+			ThrowPeakZ = FMath::Max(ThrowPeakZ, ClientPackage->GetActorLocation().Z);
+		}
+		else if (!bLoggedThrowWindup)
+		{
+			bLoggedThrowWindup = true;
+			Log(FString::Printf(TEXT("RESULT throw_windup rise=%.0f"), ThrowPeakZ - ThrowStartZ));
+		}
 		if (StepTime > 4.0f)
 		{
 			if (ClientPackage.IsValid())
@@ -982,6 +1629,20 @@ void UWeirdPackageAutoTestSubsystem::TickClientWarehouse(float DeltaTime)
 	case 20: // Contest: wait to be put at the contest spot, opposite the host.
 		if (FVector2D::Distance(FVector2D(Me->GetActorLocation()), ContestSpot) < 50.0f && !Held && StepTime > 0.5f)
 		{
+			const UCourierAnimInstance* MyAnim = Me->GetMesh() ? Cast<UCourierAnimInstance>(Me->GetMesh()->GetAnimInstance()) : nullptr;
+			Log(FString::Printf(TEXT("RESULT cli_anim_actions last_action=%d (4=stumble from server, 2=interact from cargo store) ragdolling=%d"),
+				MyAnim ? static_cast<int32>(MyAnim->LastAction) : -1, Me->IsRagdolling() ? 1 : 0));
+			// The host jumped during the cargo test; this machine sees it as a simulated proxy.
+			const AWeirdPackageCharacter* Remote = nullptr;
+			for (TActorIterator<AWeirdPackageCharacter> It(GetWorld()); It; ++It)
+			{
+				if (*It != Me)
+				{
+					Remote = *It;
+				}
+			}
+			const UCourierAnimInstance* RemoteAnim = Remote && Remote->GetMesh() ? Cast<UCourierAnimInstance>(Remote->GetMesh()->GetAnimInstance()) : nullptr;
+			Log(FString::Printf(TEXT("RESULT cli_sees_host_jump jumps=%d lands=%d"), RemoteAnim ? RemoteAnim->JumpCount : -1, RemoteAnim ? RemoteAnim->LandCount : -1));
 			Log(TEXT("CLI at contest spot"));
 			SetStep(21);
 		}
@@ -1117,19 +1778,36 @@ void UWeirdPackageAutoTestSubsystem::TickClientDriving(float DeltaTime)
 		}
 		break;
 
-	case 34: // Brake (S) to a crawl, then get out.
+	case 34: // Jump out while still rolling (about 400 cm/s, above the safe exit speed): the body should tumble away.
 		Movement->SetThrottleInput(0.0f);
-		Movement->SetBrakeInput(1.0f);
-		if (FMath::Abs(Movement->GetForwardSpeed()) < 60.0f || StepTime > 6.0f)
-		{
-			Movement->SetBrakeInput(0.0f);
-			Truck->ServerRequestExitVehicle();
-			Log(FString::Printf(TEXT("CLI exit truck fwd=%.0f after braking %.2fs"), Movement->GetForwardSpeed(), StepTime));
-			SetStep(35);
-		}
+		Movement->SetBrakeInput(0.0f);
+		Truck->ServerRequestExitVehicle();
+		Log(FString::Printf(TEXT("CLI exit truck fwd=%.0f (rolling)"), Movement->GetForwardSpeed()));
+		bExitRagdollSeen = false;
+		ExitRagdollTravel = ExitRagdollMaxSpin = ExitRagdollTime = 0.0f;
+		ExitRollEndTime = ExitRollEndTravel = -1.0f;
+		ExitLaunchSpeed = Truck->GetVelocity().Size2D();
+		SetStep(35);
 		break;
 
 	case 35:
+		if (AWeirdPackageCharacter* Me = GetLocalCharacter(); Me && Me->IsRagdolling() && Me->GetMesh())
+		{
+			const FVector Pelvis = Me->GetMesh()->GetBoneLocation(TEXT("pelvis"));
+			if (!bExitRagdollSeen)
+			{
+				bExitRagdollSeen = true;
+				ExitRagdollStart = Pelvis;
+			}
+			ExitRagdollTravel = FMath::Max(ExitRagdollTravel, static_cast<float>(FVector::Dist2D(Pelvis, ExitRagdollStart)));
+			ExitRagdollTime += DeltaTime;
+			if (!Me->bRagdollRolling && ExitRollEndTime < 0.0f)
+			{
+				ExitRollEndTime = ExitRagdollTime;
+				ExitRollEndTravel = ExitRagdollTravel;
+			}
+			ExitRagdollMaxSpin = FMath::Max(ExitRagdollMaxSpin, FMath::RadiansToDegrees(Me->GetMesh()->GetPhysicsAngularVelocityInRadians(TEXT("pelvis")).Size()));
+		}
 		if (!bDriving && ClientMark < 1.0f)
 		{
 			ClientMark = 1.0f;
@@ -1138,6 +1816,8 @@ void UWeirdPackageAutoTestSubsystem::TickClientDriving(float DeltaTime)
 		if (StepTime > 8.0f)
 		{
 			Log(FString::Printf(TEXT("RESULT cli_after_exit on_foot=%d truck_speed=%.1f"), bDriving ? 0 : 1, Truck->GetVelocity().Size()));
+			Log(FString::Printf(TEXT("RESULT cli_exit_ragdoll ragdolled=%d travel=%.0f max_spin_deg_s=%.0f truck_speed=%.0f limp_time=%.2f roll_end(t=%.2f travel=%.0f)"),
+				bExitRagdollSeen ? 1 : 0, ExitRagdollTravel, ExitRagdollMaxSpin, ExitLaunchSpeed, ExitRagdollTime, ExitRollEndTime, ExitRollEndTravel));
 			ClientMark = 0.0f;
 			SetStep(40);
 		}

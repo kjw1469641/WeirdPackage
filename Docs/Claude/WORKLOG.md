@@ -82,6 +82,390 @@
 - `verify_neighborhood_roads.py`(읽기 전용, 시드 1~40): 오류 0(링크 대칭, 광장에서 전부 도달, 필지가 도로 위에 없음). 평균 도로 7.6칸, 골목 0.8, 교차로 0.95, 막다른 길 2.1, 필지 13.4. 골목 있는 시드 21/40.
 - 참고: 큰 길이 꺾여서 광장 뒤(-X) 쪽으로 가는 경우가 있음(시드 7). 광장 바로 옆 칸도 필지 후보. 문제 되면 ③-3에서 걸러냄.
 
+### 캐릭터 CourierA1 검토 + 애니 다듬기 (에셋 생성·빌드 완료, 커밋 안 함, 2026-11-19)
+- 진우: 게임 풍은 **드림코어**로 갈 예정. 빌라 리미널 복도, 이상한 택배, 동네 방해와 잘 맞는다. 캐릭터 색과 질감(진한 주황, 가죽 갈색)은 나중에 파스텔이나 장난감 느낌으로 조정하면 좋다. 포스트 프로세스(블룸, 안개)는 나중에.
+- 모델 `Content/Character/CourierA1/V03/SK_Courier_A1`:
+  - 키 168cm. 정점 19만 개에 LOD 1개라 무겁다(이 스타일은 2~3만이면 충분). 물리 에셋 없음.
+  - 조끼 가장자리에 지글거림이 있다(면 겹침 의심).
+  - 본 22개(Blender, A1_Rig 배율 100, 미터 단위). 손가락은 엄지만, 목 없음.
+  - `CourierA1/` 바로 아래 복사본은 90도 돌아가 있고 머티리얼이 비어 있다. V03이 맞는 것(정리 대상, 진우 확인 후).
+  - 아직 git에 안 올라가 있다(untracked).
+- 원본 애니 측정: 걷기 0.8초에 발 보폭 14cm(맞는 이동 속도 35cm/s), 대기는 숨쉬기 0.5cm 정도.
+- **새 애니(원본은 그대로)**, `configure_courier_anim_polish.py`:
+  - `AN_A1_Walk_Bouncy`: 다리 스윙 2.5배, 팔 1.6배, 상체 2배. 매 프레임 낮은 발이 땅에 닿도록 루트 높이를 다시 계산한다(이게 자연스러운 바운스가 된다). 상체 추가 바운스 1.5cm, 좌우 흔들림 2cm, 팔 7° 벌림.
+    - 결과: 발 보폭 34cm, 발 접지 고정, 골반 3.5cm·머리 4.8cm 위아래. **재생 속도 1일 때 맞는 이동 속도 84cm/s** → 걷기 300이면 재생 속도 약 3.6, 달리기 500이면 약 6이다(달리기는 별도 애니가 나음).
+  - `AN_A1_Idle_Soft`: 숨쉬기·흔들림 3배, 상체 0.8cm 둥둥, 팔 7° 벌림.
+- 이동 속도: 진우 선택 "중간" → `WalkSpeed` 500→300, `SprintSpeed` 800→500(C++ 기본값, BP는 덮어쓰지 않음).
+  - 영향: 경비견 추격 280이 걷기 300과 거의 같아졌다. 밸런스는 PIE에서 보기.
+- 렌더 확인: `run_courier_preview_editor.py`. `-ExecCmds="py ..."`로 실행해야 한다(`-ExecutePythonScript`는 스크립트가 끝나면 바로 종료). Simulate로 애니를 평가해서 `scratch/courier_preview`에 PNG를 남긴다.
+- **캐릭터에 붙임**(진우 "붙여줘"):
+  - `Player/CourierAnimInstance.h/.cpp` `UCourierAnimInstance`: 애님 BP 없이 C++로 만든 그래프(트럭 방식). 대기 플레이어 + 걷기 플레이어 → TwoWayBlend.
+    - 알파 = 속도 / `FullWalkSpeed`(60).
+    - 걷기 재생 속도 = max(속도, 84) / `WalkClipSpeed`(84), 최대 `MaxWalkPlayRate` 7.
+    - 트럭에 붙어 있을 때(탑승)는 속도 0으로 본다.
+    - 기본 애니는 `AN_A1_Idle_Soft`와 `AN_A1_Walk_Bouncy`(ConstructorHelpers로 지정).
+  - `configure_courier_character.py` 실행 완료(SUCCESS). `BP_DeliveryCharacter`의 Mesh 설정:
+    - 메시 V03, AnimClass `CourierAnimInstance`, 위치 (0,0,-90), yaw 0(+X를 봄).
+    - `OwnerNoSee`(1인칭 카메라가 큰 머리 안에 있음), `CastHiddenShadow`(자기 그림자는 보임).
+  - 자동 테스트: 서버에서 본 클라이언트 캐릭터와 클라이언트 자신 모두 애님 `courier`, 걸을 때 속도 300. 나머지 항목도 전부 통과.
+- **애니 세트 전체**(진우: "프로토타입이지만 완성도 있게, 잘 나오면 그냥 쓴다"):
+  - 생성 스크립트: `configure_courier_anim_set.py`, 공용 함수는 `courier_anim_lib.py`(FK, 컴포넌트 공간 회전, 키 보간, 발 접지, 쓰기).
+  - 새 에셋 8개(V03 폴더):
+    - `AN_A1_Run`: 0.8초 반복. 상체 12° 숙임, 팔꿈치 70° 굽혀 흔들기, 바운스 3cm. 재생 속도 1일 때 99cm/s.
+    - `AN_A1_CarryPose`: 팔을 앞으로 뻗은 자세. 쇄골 아래에만 레이어로 얹는다.
+    - `AN_A1_Fall`: 공중에서 팔다리를 허우적댄다(반복).
+    - `AN_A1_Throw`: 머리 위로 들었다가 앞으로 민다.
+    - `AN_A1_Interact`: 오른손을 뻗어 누른다.
+    - `AN_A1_Hit`: 뒤로 젖히며 팔을 벌렸다가 돌아온다.
+    - `AN_A1_Stumble`: 미끄러져 엉덩방아를 찧고 일어난다(전신).
+    - `AN_A1_Downed`: 누워서 숨쉰다(반복).
+  - `UCourierAnimInstance` C++ 그래프:
+    - 대기, 걷기, 달리기(330~470 사이 블렌드) → 낙하(0.15초 이상 공중) → 들기 팔(쇄골 레이어) → 상체 액션(spine 레이어) → 전신 액션 → 쓰러짐 → 양손 TwoBoneIK(상자 그립).
+    - 손 IK: `bAllowStretching`, `MaxArmStretch` 2.0(고무팔). 대형 상자는 어깨에서 약 110cm라 늘이지 않으면 50cm 모자란다. 지금은 손목이 그립에서 약 22cm.
+    - 왼쪽(+Y)에 있는 그립을 왼손에 준다.
+  - 액션 트리거: `AWeirdPackageCharacter::PlayCourierAction` → `MulticastPlayCourierAction`(Unreliable, 연출만).
+    - 던지기: `ThrowHeldPackage`.
+    - 상호작용: `ServerInteractWithActor` 성공(트럭 탑승은 제외), 슬롯에 꽂기.
+    - 피격: `TakeDamage`에서 실제 데미지가 들어가고 아직 쓰러지지 않았을 때.
+    - 넘어짐: `VillaCorridorHazards`의 미끄러짐과 붕괴 낙하.
+  - 자동 테스트 확인:
+    - 서버가 본 클라이언트의 들기·IK 가중치가 1.
+    - 던지기 후 LastAction이 Throw. 서버가 보낸 Stumble이 클라이언트에 도착.
+    - 나머지 항목도 전부 통과.
+    - 헤드리스에서는 뼈가 갱신되지 않아서 테스트가 `AlwaysTickPoseAndRefreshBones`를 강제한다.
+  - 렌더 시트: `Docs/Claude/images/courier_anim_set.png`. 시퀀스만 찍은 것이라 IK는 반영되지 않았다.
+  - 아직 없는 것: 회전 제자리 애니, 손가락. 캡슐 반경 34는 몸 폭(약 40)보다 조금 좁다.
+- **2차 (2026-11-19, 진우 피드백 반영, 빌드·자동 테스트 통과, PIE 미확인, 커밋 안 함)**:
+  - **중형·대형 상자는 밑받침 들기**(진우 그림: 손이 상자 밑면 몸쪽 모서리 아래). 고무팔은 끔(`MaxArmStretch` 1.0).
+    - `ADeliveryPackage::IsHeldFromBelow()`(중형 이상, `bHoldLargerSizesFromBelow`). 그립은 밑면 몸쪽 모서리에서 `UnderGripInset` 4cm 안, `UnderGripDrop` 3cm 아래, 손 간격 반폭 `UnderGripHalfSpacing` 26cm.
+    - 밑받침 상자는 `UnderHoldPullIn` 14cm 더 가까이 든다(대형 상자 중심이 몸에서 108cm → 94cm). 몸과 겹치지 않음(벽 테스트 몸 겹침 0).
+    - 새 애니 `AN_A1_CarryUnder`(팔꿈치 굽히고 손바닥 위). 엄지 방향으로 손바닥이 위인지 검증해 회전 부호를 고른다(+80°).
+    - 애님: `CarryStyle` 블렌드(옆 잡기 ↔ 밑받침), 팔꿈치 폴 타깃도 `Left/RightUnderElbowTarget`으로 보간.
+    - 테스트: 정면 볼 때 손-그립 0~1cm, 걸을 때 1~3cm, 위로 25° 0cm. 아래로 35° 보면 27cm 모자랐다(상자가 시선 따라 앞아래로 내려가서).
+    - 그래서(진우: "상자 덜 내려가게") 밑받침 상자는 시선을 수평 아래 `UnderHoldMaxLookDown` 10°까지만 따라간다(`GetCarryAimRotation`). 위로는 제한 없음. 아래 35°에서도 손-그립 0~2cm.
+  - **넘어짐 = 래그돌 → 원래 자세로 복귀**(진우: 넘어지는 방식이 매번 달라서 애니 하나로는 안 됨).
+    - 물리 에셋 `PA_Courier_A1`(18바디). 엔진 기본 생성값(최소 뼈 크기 20)은 이 리그가 미터 단위라 바디 2개만 만들어서, 에디터 전용 C++ `UCourierEditorTools::CreateRagdollPhysicsAsset`을 추가했다(Build.cs에 에디터 빌드에서만 UnrealEd, PhysicsUtilities). 스크립트 `configure_courier_physics_asset.py`.
+    - `AWeirdPackageCharacter::StartCourierRagdoll`: Stumble 액션이 오면 각 머신에서 연출로만 래그돌(`StumbleRagdollTime` 1.4초). 메시는 WorldStatic/WorldDynamic에만 막힌다(플레이어, 상자, 트럭과는 무시). 캡슐과 게임플레이는 그대로(함정 쪽 기절 처리가 이미 있음).
+    - 끝나면 포즈 스냅샷을 찍고 메시를 캡슐에 되붙인 뒤, 애님의 `RecoverBlend`(PoseSnapshot 노드)로 `RagdollRecoverBlendTime` 0.5초 동안 원래 자세로 블렌드한다.
+    - 평소에는 메시 충돌을 끈다(`BeginPlay`). 물리 에셋이 생기기 전과 똑같이 캡슐만 충돌한다.
+    - 물리 에셋이 없거나 `bRagdollOnStumble`이 false면 예전 `AN_A1_Stumble` 클립을 쓴다.
+    - 테스트: 서버에서 클라이언트 몸이 래그돌(simulating=1) → 2.6초 뒤 시뮬 꺼짐, 캡슐에 붙음, 상대 위치 (0,0,-90) 복원.
+  - **점프와 착지**: `AN_A1_Jump`(도약 0~0.12초 → 공중 자세 0.3초부터, 마지막 프레임 유지), `AN_A1_Land`(무릎 굽혀 착지 후 복귀, 발 고정).
+    - 그래프: 지면 → `Air`(점프 클립 ↔ 0.8초 넘게 떨어지면 허우적 `Fall`) → `LandBlend` → 들기 팔 → ...
+    - 위로 150cm/s 이상으로 뜨면 점프로 보고 도약부터 재생. 그냥 떨어지면 0.15초 뒤 공중 자세(0.3초 지점)부터.
+    - 0.2초 이상 떴다 내리면 착지. 세기는 낙하 속도 700에서 최대, 움직이면서 내리면 0.45배.
+    - 점프 입력은 원래 BP(`IA_Jump`)에 있다. 점프 높이 약 90cm(BP `JumpZVelocity`).
+    - 테스트: 호스트 점프 1, 착지 1(서버), 클라이언트에서 본 호스트도 점프 1, 착지 1.
+  - 렌더 시트: `Docs/Claude/images/courier_anim_jump.png`(시퀀스만, IK 없음). 다리가 짧아서 착지 무릎 굽힘은 잘 안 보인다.
+- **3차 (2026-11-19, 진우 PIE 피드백, 빌드·자동 테스트 통과, PIE 미확인, 커밋 안 함)**: 2차 중 밑받침 들기는 아래로 대체.
+  - **진우 PIE 피드백**: 작은 상자는 위·아래를 볼 때 손이 상자에서 떨어진다. 중·대형은 팔꿈치와 잡는 위치가 이상하다(사람은 옆면을 잡는다). 미끄러짐이 안 일어나고, 추락은 아래층에 갑자기 나타나며, 사망하면 공중에 누워 대기 애니가 나온다. 하차 시 래그돌도 없다. 걷기·달리기가 "뽈뽈뽈" 어색하고 8방향이 없다. 던지기는 상자가 먼저 나가고 애니가 따로 논다. 피격·점프·상호작용은 괜찮다.
+  - **중·대형 = 낮은 옆잡기**: `ADeliveryPackage::UsesLowSideGrip()`(`bLowSideGripForLargerSizes`, 이전 `IsHeldFromBelow`/`Under*` 대체).
+    - 그립 위치: 옆면 바깥 `LowGripOutset` 3cm, 바닥 위 `LowGripHeight` 9cm(최대 높이의 30%). 앞면에서 깊이 40%만큼 뒤로 들어가되 최대 `LowGripMaxDepth` 12cm.
+    - 상자를 `LowHoldPullIn` 18cm 당겨 든다.
+    - 24cm로 하면 그립이 어깨에서 74cm라 팔(62cm)이 닿지 않았다. 12cm면 58cm다.
+    - 팔은 `AN_A1_CarryLow`(팔꿈치 바깥, 아래팔 앞으로)를 쓰고, 팔꿈치 폴은 `Left/RightLowElbowTarget` (-15, ±85, 75)이다.
+    - 테스트(대형): 정면 손-그립 0.1cm, 위 25° 0~0.2cm, 아래 35° 0.4~0.8cm. 달리기 시작 0.3초 동안은 상자 물리가 늦게 따라와서 20~40cm 벌어진다.
+  - **들고 있을 때 시선 제한**: 모든 상자에 적용한다(`GetCarryAimRotation`). 위 `CarryMaxLookUp` 8°, 아래 `CarryMaxLookDown` 30°, 중·대형은 `LowGripMaxLookDown` 10°. 작은 상자를 위로 볼 때 손이 안 닿던 문제 수정.
+  - **래그돌 연결**:
+    - `AWeirdPackageCharacter::PlayRagdoll(Duration, Velocity)`(서버) → `MulticastPlayRagdoll`(Reliable, 서버 위치 포함). 순간이동 복제보다 RPC가 먼저 오면 몸을 서버 위치로 옮긴 뒤 래그돌한다.
+    - 쓰러짐(사망): `HandlePlayerDowned`에서 계속 래그돌(Duration 0, 일어나지 않음). 공중에서 쓰러지면 착지(`Landed`)할 때까지 이동을 멈추지 않는다. 예전에는 `DisableMovement` 때문에 공중에 떠 있었다. `OnRep_Downed`가 체력 리셋 때도 불리므로 bIsDowned를 확인한다.
+    - 달리는 트럭에서 하차: `ApplyUnsafeExit`에서 데미지 뒤 `PlayRagdoll(ImpactRagdollTime 2초, 발사 속도)`. 탑승 숨김 해제 RPC보다 먼저 오면 몸이 땅을 뚫으므로, 클라이언트에서 충돌을 직접 켠다.
+    - 빌라 붕괴 추락: 아래층 천장 밑(최대 `VillaFallArrivalHeight` 230cm, 천장을 트레이스해서 낮춤)에 나타나고, 아래로 `VillaFallRagdollSpeed` 450의 래그돌로 떨어진다. 이전에는 160cm 위에 서 있는 채로 나타났다.
+    - 미끄러짐: `SlipSpeedByLevel`이 680/600/480으로 달리기(500)보다 커서 점프 착지 때만 미끄러졌다. 430/380/270으로 바꿔서 1단계부터 달리면 미끄러지고, 3단계는 걸어도 미끄러진다. 미끄러질 때 래그돌이 기절 시간 +0.3초 동안 이어진다.
+  - **던지기 = 애니에 맞춰 상자가 움직임**:
+    - `ThrowHeldPackage`는 이제 와인드업만 시작한다.
+    - 들기 목표점에 오프셋이 더해진다: 0.18초 동안 머리 위 뒤로 (-28, 0, 48), 이어서 0.30초까지 앞으로 (22, 0, 22). 큰 상자는 0.5~1배만 움직인다.
+    - 0.30초(`ThrowReleaseTime`)에 `ReleaseThrow`가 손을 놓는다. 속도는 이전과 같다(캐릭터 속도 + 던지기 임펄스. 휘두르는 속도는 더하지 않음).
+    - 테스트: 와인드업 중 상자 상승 50~52cm, 던진 뒤 Throw 액션 확인.
+  - **걷기·달리기 8방향 새로 만듦**: `configure_courier_anim_locomotion.py`.
+    - 원인: 예전 걷기 클립은 재생 속도 1일 때 84cm/s만 이동했다. 그래서 300에서는 3.6배, 500에서는 5배로 빨리 재생돼 발이 종종거렸다.
+    - 다리는 26cm(허벅지 14, 종아리 12)이고, 다리 IK로 발을 이동 방향 반대로 정확히 땅 속도만큼 미끄럼 없이 움직인다.
+    - 걸음마다 짧게 떠오르는 통통 걸음이다: 착지 때 몸이 눌리고 공중에서 떠오른다. 몸이 디딘 발 쪽으로 쏠리고 기울며, 골반이 비틀리고 팔이 반대로 흔들린다.
+    - 클립: `AN_A1_Walk8_*` / `AN_A1_Run8_*`(F, FL, L, BL, B, BR, R, FR). 16개 모두 60fps, 0.433초(초당 약 4.6걸음).
+    - 걷기는 300cm/s, 보폭 31cm, 골반 5cm 낮춤이다. 달리기는 500cm/s, 보폭 39cm, 9cm 낮춤이며, 상체를 더 숙이고 팔을 굽혀 흔든다.
+    - 검증: 16개 모두 지면 속도가 목표와 같다(498~500). 발이 땅을 뚫지 않는다.
+    - 애님: 이동 방향(메시 기준 각도)의 양옆 두 클립을 블렌드한다(`WalkDirA/B`, `RunDirA/B`). 모든 클립을 공유 시계 `LocoTime` 하나로 직접 돌려서 박자가 어긋나지 않는다.
+    - 재생 속도 = 속도 ÷ (300↔500 보간)이고, 범위는 `MinPlayRate` 0.45 ~ `MaxPlayRate` 1.6이다. 상태 `MoveDirection`.
+    - `WalkClipSpeed` 300, `RunClipSpeed` 500. 예전 `WalkAnimation`/`RunAnimation`은 `WalkAnimations`/`RunAnimations`(8개 배열)로 바뀌었다.
+  - 렌더 시트: `Docs/Claude/images/courier_loco8.png`(시퀀스만).
+  - 기타:
+    - `courier_anim_lib.write`와 locomotion 스크립트는 기존 에셋을 지우지 않고 덮어쓴다. C++가 참조하는 에셋은 삭제가 실패해서 패키지가 깨질 수 있었다.
+    - Python의 `get_num_frames`/`get_anim_pose_at_frame`는 60fps 클립에서 프레임 수를 절반(30fps 기준)으로 센다. 그래서 시간 기반(`get_anim_pose_at_time`)으로 읽는다.
+  - 남은 것:
+    - PIE 확인: 래그돌 모양, 8방향 블렌드, 던지기 타이밍, 옆잡기 팔꿈치.
+    - 걷기 300은 다리 26cm에 비해 빠르다. 그래서 걷기도 작게 뛰는 걸음이다. 더 차분한 걸음을 원하면 이동 속도를 낮춰야 한다(디자인 결정).
+    - 래그돌 물리 에셋 관절 제한은 자동 생성 그대로다.
+- **4차 (2026-11-19, 진우 PIE 피드백, 빌드·자동 테스트 통과(대형·소형 각각), PIE 미확인, 커밋 안 함)**:
+  - 진우 피드백:
+    - 달릴 때 팔이 너무 벌어진다(걷기·달리기는 이전보다 훨씬 낫다).
+    - 작은 상자 각도 제한은 되돌린다. 진짜 문제는 아래를 볼 때는 상자 윗부분을, 위를 볼 때는 중간~아래를 잡는 것이다.
+    - 래그돌 복귀 시간은 유동적으로, 무게감을 더 준다.
+    - 하차 래그돌이 끝나면 캐릭터가 내린 자리로 되돌아간다.
+    - 자기 팔은 보여야 한다(1인칭).
+  - 달리기 팔 벌림: `arm_out` 12 → -7, `flap` 10 → 2. 걷기는 9 → 2, 6 → 3.
+  - **들기 손 위치**:
+    - 시선 각도 제한(`CarryMaxLookUp/Down`)은 없앴다. 중·대형의 아래 10°(`LowGripMaxLookDown`)만 남겼다.
+    - `KeepHoldPointInReach`: 그립이 어깨에서 `CarryReach` 62cm 안에 들도록 들기 지점을 어깨 앞 `CarryReachPivotForward` 45cm 지점(어깨 높이) 쪽으로 당긴다. 어깨 중심으로 당기면 배에 밀려서 다시 멀어졌다. 어깨 위치는 메시 공간 `CarryShoulderOffset` (0, ±32, 119.5).
+    - 애님: 손 IK 목표를 어깨 방향으로 `HandPalmOffset` 6cm 당긴다. 손목이 아니라 손바닥이 그립에 닿는다. 그래서 테스트의 hand_gap 6 = 딱 맞음.
+    - 테스트: 대형 정면·위 25°·아래 35° 모두 6.0~6.1. 소형 정면 6.1, 위 6.0, 아래 8.7(손바닥 2.7cm 모자람).
+  - **래그돌 재작업**:
+    - 지속 시간은 최소 시간(넘어짐 `StumbleRagdollTime` 0.8, 충격 `ImpactRagdollTime` 1.0)이다. 그 뒤 골반이 `RagdollRestSpeed` 40cm/s 아래로 `RagdollRestHold` 0.3초 있으면 일어난다. 최대는 `RagdollMaxTime` 5초.
+    - 몸 주인(로컬 조종 머신)이 판단해서 `ServerRequestEndRagdoll` → `MulticastEndRagdoll`로 모두 같이 일어난다. 서버는 최대+1.5초에 강제로 끝낸다.
+    - 캡슐이 몸을 따라간다:
+      - 래그돌 동안 이동 모드는 Flying, `MaxFlySpeed` 0이라 입력으로 못 움직인다.
+      - 주인이 매 틱 골반 XY와 그 아래 바닥 + 캡슐 반높이로 캡슐을 옮긴다(스윕).
+      - 서버는 0.3초 뒤 원격 주인의 위치를 받아들인다(`bIgnoreClientMovementErrorChecksAndCorrection`, `bServerAcceptClientAuthoritativePosition`). 바로 받으면 순간이동 전 이동 패킷이 섞일 수 있다.
+      - 끝나면 Falling으로 돌아간다.
+      - 하차 후 몸이 굴러간 곳에서 일어난다. 테스트: 래그돌 중 골반-캡슐 8~21cm, 끝난 뒤 메시 상대 위치 복원.
+    - 무게감: 래그돌 중 중력 `RagdollGravityScale` 1.8배(바디마다 추가 힘), 감쇠 선형 0.2·각 2.0, 시작 튕김 `RagdollKick` 150 → 60.
+    - 쓰러짐(사망)도 같은 방식이다(캡슐이 몸을 따라감, 일어나지 않음). `PlayCourierAction(Stumble)`도 물리 에셋이 있으면 `PlayRagdoll`로 간다.
+  - **1인칭 팔**: `FirstPersonArms`(스켈레탈 메시, 몸 메시에 붙음).
+    - 같은 메시를 `SetLeaderPoseComponent`로 몸 포즈를 그대로 따르게 해서 IK와 던지기가 반영된다.
+    - `OnlyOwnerSee`, 그림자 없음, 래그돌 중에는 숨긴다.
+    - 머티리얼 `V03/FP/M_FP_<슬롯>` 6개(`configure_courier_fp_arms.py`): 원본 복사 + Masked + 팔 마스크.
+      - 기준 포즈가 T포즈라서, 기준 포즈 위치가 |Y| > 38, 100 < Z < 150인 정점만 보인다.
+      - PreSkinnedPosition은 버텍스 셰이더 전용이라 Custom → VertexInterpolator로 넘긴다.
+      - 파이썬에서는 이 노드를 못 만들어서 C++ `UCourierEditorTools::AddFirstPersonArmMask`를 추가했다.
+    - 하나라도 없으면 팔 컴포넌트를 숨긴다.
+    - 렌더 확인: 팔·소매만 보임(`Docs/Claude/images/courier_fp_arms.png`).
+    - 몸에 붙어 있어서 카메라 피치는 따라가지 않는다(가만히 서 있으면 팔이 옆에 내려가 있어 잘 안 보이고, 들기·던지기·상호작용 때 보임).
+  - 던지기 와인드업 오프셋 (-28, 0, 48) → (-8, 0, 55): 작은 상자가 뒤로 가다가 몸에 막혔다. 상승: 소형 25cm, 대형 42cm.
+  - 자동 테스트: `Scripts/run_autotest.ps1 -CarrySize S|M|L`(기본 L, `-WPCarrySize=`).
+  - 남은 것:
+    - PIE에서 1인칭 팔이 화면에 어떻게 보이는지 확인. 카메라에 붙은 팔이 필요하면 피치 따라가기를 추가한다.
+    - 래그돌 무게감 수치.
+    - 하차 래그돌 실제 확인(테스트의 하차는 정지 상태).
+- **5차 (2026-11-19, 진우 PIE 피드백, 빌드·자동 테스트 통과, PIE 미확인, 커밋 안 함)**:
+  - 진우 피드백:
+    - 1인칭 팔 안쪽(잘린 단면)이 보인다. 일반 FPS처럼 해도 좋다.
+    - 래그돌은 좋아졌지만 중력이 너무 세서 거의 안 날아간다.
+    - 던진 상자에 맞으면 튕겨 나가게(래그돌 + 데미지, 트롤링).
+    - 손전등이 모자 챙 밑이라 걸을 때 가려졌다 말았다 한다.
+    - 위아래를 볼 때 몸이 전혀 안 움직인다.
+  - **1인칭 팔 = 카메라에 붙은 뷰모델**:
+    - `FirstPersonArms`를 카메라에 붙였다. 어깨가 카메라 기준 `FirstPersonShoulderOffset` (-8, 0, -28)에 온다(뒤·아래). 잘린 단면은 카메라 뒤(니어 평면 밖)라서 화면에 안 나온다.
+    - 리더 포즈 대신 자체 AnimInstance(같은 `UCourierAnimInstance`)를 쓴다. 자기가 FP 팔인지는 `GetSkelMeshComponent() == Character->FirstPersonArms`로 안다.
+    - FP 모드:
+      - 그립 IK를 자기 컴포넌트 공간에서 계산한다(`GetHeldPackageHandIKTargetsInSpace`).
+      - 팔 늘어남 `FirstPersonArmStretch` 1.8. 어깨가 화면 밖이라 안 보인다.
+      - 빈손이면 준비 자세다: 카메라 기준 손목 `FirstPersonReadyHand` (42, ∓22, -30), 걸을 때 `FirstPersonBob` 1.5cm. 액션(던지기·누르기) 중에는 풀린다.
+      - 시선 따라 상체 숙임은 끈다.
+    - 로컬 조종 중이고 래그돌이 아니고 숨김(트럭)이 아닐 때만 틱·표시한다.
+    - 테스트(클라): 들기 중 손-그립 6.0(손바닥 오프셋 = 딱 맞음), 빈손 손 위치가 정확히 (42, ±22, -30).
+  - **래그돌 무게 중간값**: 중력 1.8 → 1.35배, 튕김 60 → 100.
+  - **던진 상자 맞으면 넘어짐**:
+    - `ADeliveryPackage::MarkThrownBy`(`ReleaseThrow`에서 호출). `ThrownHitWindow` 2초 안에 던진 사람이 아닌 플레이어를 `ThrownHitMinSpeed` 300 이상으로 맞히면, 데미지(소·중·대 8/14/20)와 상자 진행 방향 `ThrownHitKnockback` 450 + 위 `ThrownHitLift` 250의 래그돌이다. 한 번만 맞는다.
+    - 창고에서도 된다(평점 판정보다 앞에서 처리).
+    - `PlayRagdoll`은 들고 있던 상자를 놓게 한다.
+    - 테스트: 호스트가 160cm 앞 클라이언트에게 던짐 → 래그돌 1, 데미지 8(작은 상자).
+  - **손전등**: 카메라 기준 (15, 0, -8) → `FlashlightOffset` (42, 0, -10). 모자 챙 앞으로 뺐다.
+  - **위아래 시선에 상체 따라가기**:
+    - 컴포넌트 공간 `FAnimNode_ModifyBone` 3개(spine, chest, head, 가산 회전). 손 IK 전에 적용한다.
+    - 시선 피치(`GetBaseAimRotation`, 원격은 복제된 피치)를 `AimPitchShare` (0.2, 0.3, 0.35)로 나눈다. 최대 `MaxAimPitch` 70°. 다운이면 끈다. 상태 `AimPitchWeight`.
+  - 래그돌 견고성: 이미 래그돌인데 200cm 넘게 떨어진 곳에서 새 래그돌이 오면(미끄러진 채 구멍에 빠져 이동됨) 먼저 일으켜 세우고 새 위치에서 다시 시작한다. 그러지 않으면 캡슐이 옛 몸을 따라가 순간이동이 사라진다.
+    - 주의: 래그돌 중 서버가 다른 방법으로 순간이동시키면(포털 등) 클라 위치가 우선이라 사라질 수 있다.
+  - 테스트 순서 수정: 넘어짐을 순간이동 뒤에 보낸다(게임과 같은 순서).
+  - 남은 것:
+    - PIE 확인: 1인칭 팔 모양·위치(특히 큰 상자는 손이 화면 양 끝 ±49), 손전등, 상체 숙임 정도, 던져 맞히기.
+    - 작은 상자 와인드업 상승은 테스트에서 11~25cm로 들쭉날쭉하다(뒤로 걷다 180° 돌며 던지는 장면이라 신뢰도 낮음). 대형은 42~44cm.
+- **6차 (2026-11-19, 진우 PIE 피드백, 빌드·자동 테스트 통과, PIE 미확인, 커밋 안 함)**:
+  - 진우 피드백:
+    - 1인칭 팔이 너무 크고 가깝다.
+    - 상자를 들고 위를 보면 다른 사람에게는 상자를 머리 위로 든 것처럼 보인다.
+    - 상자를 들고 아래를 보면 얼굴이 상자에 가까워서, 걸을 때 얼굴과 모자가 상자를 파고든다.
+    - 걷기·달리기가 아직 이상하다(다른 것을 참고해도 된다).
+    - 5.9 AnimGen과 Kimodo는 나중에 검토한다.
+  - **걷기·달리기 = Epic 마네킹 모캡 리타깃**:
+    - 원본: 엔진 템플릿 `TemplateResources/High/Characters/Content/Mannequins`(맨손 8방향 걷기·조깅)를 `Content/Characters/Mannequins`에 복사했다. 리타깃 원본일 뿐이라 `.gitignore`에 넣었다(126MB). 결과 애니는 원본을 참조하지 않는다.
+    - `configure_courier_retarget_locomotion.py`: 슬레이트가 필요해서 `UnrealEditor.exe ... -ExecutePythonScript=... -RenderOffscreen`으로 실행한다. 끝나면 스스로 종료하고, 종료 시 크래시 코드가 나도 결과는 저장된다.
+      - `IK_Manny`: 자동 체인 + FBIK.
+      - `IK_Courier`: Spine, Head, 쇄골, 팔, 다리 체인 + 발 목표.
+      - 리타기터 `RTG_Manny_To_Courier`: 기본 op 스택, 체인 이름 매핑.
+      - 마네킹은 +Y, 택배원은 +X를 봐서, 원본 리타깃 자세의 pelvis를 -90° 돌린 뒤 정렬한다. 안 돌리면 팔이 뒤틀리고 몸이 옆을 본다.
+      - 일괄 리타깃 → `V03/Retarget/AN_A1_MWalk_*`, `AN_A1_MJog_*`.
+    - `configure_courier_bake_mocap.py`(리타깃 직후 한 번만. 다시 굽기 전에는 리타깃부터 다시 돌린다):
+      - 단위: 리타깃 결과는 A1_Rig 배율 1에 root·pelvis 이동이 cm다. 원래 규칙(배율 100, m)으로 바꾼다. 안 바꾸면 대기와 블렌드할 때 몸이 찌그러진다.
+      - 제자리: 루트 모션이 A1_Rig에 있어서 A1_Rig 이동은 0으로, root는 수평을 고정한다.
+      - 왼발 착지가 0이 되도록 루프를 돌린다.
+      - 옆 기울기: 둥근 몸에 매핑되며 생긴 평균 옆 기울기를 85% 없앤다(남는 값은 1° 안).
+    - 속도: 재생 속도 1일 때 걷기 141, 조깅 282cm/s. 게임 속도 300/500에서 2.1배·1.8배라 짧은 다리로 종종 걷는 느낌이다. `MaxPlayRate` 2.4.
+    - 클립당 걸음 주기(발 궤적 주기로 측정): 걷기 앞쪽 5방향 2, 뒤쪽 3방향 3. 조깅은 모두 3. 애님은 주기 단위 시계 `LocoCycles`(0~6)로 모든 클립을 같은 주기 위치에 놓는다(`WalkCycles`/`RunCycles`).
+    - 예전 절차 클립(`AN_A1_Walk8_*`, `AN_A1_Run8_*`)은 남아 있다(쓰지 않음).
+    - 렌더: `Docs/Claude/images/courier_mocap.png`. 옆에서 보면 자연스럽다. 옆걸음은 엉덩이가 진행 방향으로 돈다(사람 모캡 그대로).
+  - **1인칭 팔**: 어깨 위치 (-8, 0, -28) → `FirstPersonShoulderOffset` (-20, 0, -40). 빈손 준비 자세 (42, ∓22, -30) → (52, ∓24, -27). 테스트: 들기 손-그립 6.0, 빈손 손 위치 (46.5, ±24.6, -28)(팔 늘림 한계).
+  - **들고 위 보기**: 상자는 시선 피치의 `CarryLookUpFollow` 35%만, 최대 `CarryMaxRaise` 15°까지 올라간다(아래는 그대로). 들고 있는 동안 허리·가슴은 시선의 `CarryAimBodyScale` 30%만 따라간다.
+  - **들고 아래 보기**: 머리는 아래로 60%만 숙인다. 손이 닿는 지점(어깨 앞) `CarryReachPivotForward` 45 → 55, 높이 `CarryReachPivotUp` -10. 상자가 얼굴과 모자 챙에서 떨어진다.
+  - 테스트(대형): 정면·위 25°·아래 35° 손-그립 모두 6(손바닥 딱 맞음). 나머지 항목 전부 통과.
+  - 남은 것: PIE 확인(걷기·달리기 느낌, 방향 전환 블렌드, 1인칭 팔 크기, 상자 위아래). 5.9 AnimGen과 Kimodo는 진우가 나중에 검토한다.
+- **7차 (2026-11-19, 진우 피드백: 6차 결과 대부분 반려, 빌드·자동 테스트 통과, PIE 미확인, 커밋 안 함)**:
+  - 진우: 모캡 리타깃 걷기를 확인 없이 넣은 것, 상자 높이를 제한한 것, 1인칭 팔이 그대로인 것이 반려됐다. **"참고"는 가져다 넣으라는 뜻이 아니다. 모르면 먼저 묻는다.**
+  - 되돌림:
+    - 걷기·달리기를 6차 이전 절차 클립 `AN_A1_Walk8_*`/`AN_A1_Run8_*`로 되돌렸다. `WalkCycles`/`RunCycles`는 모두 1, ClipSpeed 300/500, `MaxPlayRate` 1.6.
+    - 상자 들기 높이 제한(`CarryLookUpFollow`/`CarryMaxRaise`)을 없앴다.
+  - 진우 결정에 따라 모캡 리타깃 파일을 전부 지웠다: `Content/Characters/Mannequins`, `V03/Retarget`, retarget·bake 스크립트, `.gitignore` 줄.
+  - **높이 든 상자에 손 붙이기**(진우 선택: 두 팔을 위로 뻗어 받치고, 안 닿으면 상자를 몸 쪽으로):
+    - `KeepHoldPointInReach`: 어깨 위치는 실제 뼈(`upperarm_L/R`)를 쓴다(상체가 시선 따라 기우는 것 반영).
+    - 당기는 기준점: 어깨보다 위면 `CarryReachPivotForwardHigh`(15). 단 캡슐 간격(반경 + 상자 크기 + 여유) 이상.
+    - 당기기와 캡슐 간격(`KeepHoldPointClearOfBody`)을 번갈아 적용한다. 예전에는 당긴 뒤 서버가 다시 밀어내서 손이 11cm 모자랐다.
+    - 팔은 그립이 안 닿을 때만 최대 10% 늘어난다(`MaxArmStretch` 1.1, 진우 선택).
+    - 테스트(위 60°): 대형은 상자 중심 188cm 높이에서 손바닥 딱 맞음. 소형은 손바닥 1.4cm 차이.
+    - **한계**: 소형은 자기 캡슐 간격(64cm) 때문에 위를 봐도 어깨 높이에 머문다. 머리 위로 들려면 "들고 있는 상자가 자기 캡슐과 충돌하지 않게"가 필요하다(진우가 이번에는 고르지 않음).
+  - **1인칭 팔 = 몸 메시를 잘라 만든 전용 메시**(진우: 몸 메시를 잘라 쓰면 된다):
+    - FBX 내보내기는 에디터 실행이 필요하다(커맨드릿은 크래시).
+    - `blender_courier_fp_arms.py`(D:\Blender): 팔 뼈 가중치 50% 이상인 정점만 남긴다(소매 포함, 19.1만 → 4.2만). 잘린 구멍 1024개 엣지를 메운다.
+    - `run_courier_fp_arms_import_editor.py`: `V03/FP/SK_Courier_A1_FPArms`(몸 스켈레톤, 슬롯 2개 = 몸 머티리얼).
+    - `FirstPersonArms`는 이 메시(`FirstPersonArmsMesh`)를 쓴다. 마스크 머티리얼 방식(`M_FP_*`, `configure_courier_fp_arms.py`, `AddFirstPersonArmMask`)은 더 이상 안 쓴다(파일은 남아 있음).
+    - 렌더로 잘린 끝이 막힌 것을 확인했다. 1인칭 화면 자체는 아직 확인 못 했다.
+  - **새 걸음 미리보기(게임에 적용 안 함)**: `configure_courier_anim_waddle.py` → `V03/Preview/AN_A1_Waddle_*`, `AN_A1_Scurry_*`.
+    - 진우가 승인한 방향이다(짧은 다리 캐릭터 게임 참고): 걷기는 항상 한 발이 땅에 있고, 다리는 거의 편다. 걸음마다 좌우로 뒤뚱하고, 팔은 짧게 흔든다. 달리기는 앞으로 숙이고 팔꿈치를 굽히며, 짧게 뜬다.
+    - 자연 속도: 뒤뚱 걷기는 0.433초 주기(초당 4.6걸음)에 97cm/s, 달리기는 0.367초 주기(5.5걸음)에 208cm/s.
+    - 게임 속도 300/500에 맞추는 방법(빨리 재생 / 발 미끄럼 / 이동 속도 낮춤)은 진우 결정 대기.
+    - 렌더: `Docs/Claude/images/courier_waddle_preview.png`.
+  - 테스트: 클라이언트 3단계에 위 60° 보기와 `DEBUG_UP` 로그(목표점·어깨·그립·손 위치)를 추가했다.
+- **8차 (2026-11-20, 빌드·자동 테스트 통과, 1인칭은 렌더 스크린샷으로 확인, PIE 미확인, 커밋 안 함)**:
+  - **팔꿈치 굽힌 팔**(진우 그림: 배 높이에 팔꿈치, 거기서 굽힘):
+    - `configure_courier_anim_arms.py` → `AN_A1_Idle_Bent`(Idle_Soft + 아래팔 -55°, 위팔 살짝 뒤·안쪽). 팔꿈치 위치는 그대로(배 옆)이고 손이 19cm 앞으로 나온다.
+    - 대기 애니를 이것으로 바꿨다. 걷기·달리기도 같은 굽힘이다(뒤뚱 걷기 -55°, 달리기 -85°).
+  - **새 걸음 적용**(진우: 발 미끄럼 어느 정도 허용):
+    - 걷기 `Preview/AN_A1_Waddle_*`, 달리기 `Preview/AN_A1_Scurry_*`.
+    - `WalkClipSpeed` 170, `RunClipSpeed` 310, `MaxPlayRate` 2.0. 300/500에서 1.8배·1.6배로 재생되고, 발이 걷기 약 130cm/s, 달리기 약 165cm/s 미끄러진다.
+    - 클립당 1주기. 예전 `Walk8`/`Run8`는 남아 있다(안 씀).
+  - **상자 맞은 래그돌이 굴러간 자리에서 일어나게**:
+    - 주인이 캡슐을 옮길 때 WorldStatic(벽·바닥)에만 막히게 스윕한다. 예전에는 맞힌 상자나 다른 물체에 막혀 캡슐이 맞은 자리에 남았다.
+    - 다른 화면의 래그돌 사본은 복제된 캡슐 쪽으로 당긴다(`RagdollSyncSlack` 10cm, `RagdollSyncStrength` 60).
+    - 테스트: 캡슐이 300~500cm 따라감. 서버 화면 사본과 캡슐 차이는 일어날 때 34~57cm(예전에는 캡슐이 따라가지 않음).
+  - **1인칭 팔(Big Walk 참고)**:
+    - 진우 허락으로 AssetRipper(GitHub, E:\unreal\.wp-claude\tools)를 받아 Big Walk를 참고용으로 추출했다. 1인칭 팔은 가는 굽은 관이 화면 아래 모서리에서 올라오고 끝에 둥근 손이 달린 형태다. 추출물(7.3GB)은 확인 뒤 지웠다.
+    - 우리 팔은 카메라 바로 앞이라 굵어 보였다. `FirstPersonArmsScale` 0.75로 작게 하고, 어깨 `FirstPersonShoulderOffset` (-26, 0, -34)로 뒤·아래에 둔다. 빈손 준비 자세 손목은 (36, ∓25, -19). 상자를 들 때는 1인칭에서만 손을 상자 옆면 위로 `FirstPersonGripRaise` 12cm 올린다.
+    - **안 보이던 원인**: 팔 메시 바운드가 T포즈 기준이라 팔을 앞으로 굽히면 바운드가 카메라 뒤로 가서 통째로 컬링됐다. `SetBoundsScale(6)`.
+    - 자동 테스트 `-RenderClient`: 클라이언트가 오프스크린 렌더하고 1인칭 스크린샷을 찍는다(`scratch/fpshots`: 정면·아래 35°·위 25°로 들기, 빈손). `Docs/Claude/images/courier_fp_view.png`.
+    - 결과: 빈손일 때 화면 아래 양 모서리에 손이 보인다. 아래를 보며 들 때 팔이 모서리에서 상자 옆면을 잡는다. 정면이나 위를 보며 들 때는 상자가 화면 아래에 있어서 손이 화면 밖이다(진우 결정 대기).
+- **9차 (2026-11-20, 빌드·자동 테스트 통과, 1인칭은 렌더 스크린샷으로 확인, PIE 미확인, 커밋 안 함)**:
+  - **팔을 몸 쪽으로**(진우: 아래팔이 몸 바깥으로 나가 있으면 늘 힘을 주는 자세라 이상하다):
+    - 위팔을 몸에 더 붙였다(-6°). 아래팔은 덜 굽히고(-40°) 배 쪽으로 32° 돌렸다. 손이 배 옆(중심에서 42cm)에 늘어진다.
+    - 대기 `AN_A1_Idle_Bent`, 뒤뚱 걷기(안쪽 32°), 달리기(-80°, 안쪽 35°)에 모두 적용했다.
+  - **손이 상자를 파고드는 것**: 손 IK 목표를 상자 옆면 바깥으로 `HandSurfaceOffset` 4.5cm(손 두께 절반) 민다(두 그립 가운데에서 바깥 방향, 1인칭은 배율 보정). 렌더로 1인칭 손이 옆면에 붙는 것을 확인했다. 진우가 말한 소켓 부착은 쓰지 않았다.
+  - **1인칭 손 떨림**, 원인 셋:
+    - (1) 1인칭 팔에도 걷기 애니(몸 흔들림·팔 흔들기)가 1.8배로 들어갔다 → 1인칭 팔은 대기 자세만 쓴다(`Ground.Alpha` 0).
+    - (2) 빈손 흔들림이 걸음 박자(초당 약 8번)에 묶여 있었다 → 따로 느린 흔들림(`FirstPersonBobRate` 걷기 1.8·달리기 2.4회/초, 1.2cm).
+    - (3) 들기 지점 계산에 애니로 흔들리는 실제 어깨 뼈를 썼다 → 고정 어깨(`CarryShoulderOffset`)로 되돌렸다.
+    - 테스트 `fp_hand_shake_walking`(걸으며 들 때 카메라 기준 손 이동/프레임): 소형 평균 1.36 → 0.40cm, 최대 6.9 → 1.6cm.
+  - **남은 문제(진우 결정 대기)**: 클라이언트 화면에서 들고 있는 상자 자체가 프레임마다 평균 4cm, 최대 21cm 튄다. 서버 물리를 네트워크로 받아서 생긴다. 대형은 손이 상자를 따라가서 손도 떨린다(평균 2cm).
+    - 클라이언트 화면에서만 상자를 자기 목표점으로 부드럽게 보여주는 방법을 시도했지만, 몸 겹침 15~28프레임, 트럭 밀림 증가, 보관 상자 위치 이상이 생겨서 되돌렸다.
+  - 레그돌 동기화: 다른 화면 사본과 캡슐 차이는 일어날 때 56~81cm로 여전히 남는다.
+  - 테스트: 걸을 때 손과 상자의 화면 흔들림 측정을 추가했다.
+- **10차 (2026-11-20, 상자 튐 수정, 빌드·자동 테스트 통과, PIE 미확인, 커밋 안 함)**:
+  - 측정(테스트 `fp_carry_predicted`/`fp_hand_shake_walking`)으로 원인을 차례로 확인했다.
+    - (1) 클라이언트 쪽 상자는 중력이 켜져 있었다. 서버는 들 때 중력을 끄지만 이 설정은 복제되지 않는다. 그래서 처졌다가 네트워크 위치로 튀는 것을 반복했다.
+    - (2) 물리 복제가 마지막 서버 상태 쪽으로 계속 당겼다.
+    - (3) 걷는 동안 상자가 들기 지점보다 조금 뒤처지고, 캐릭터 캡슐이 매 프레임 자기 상자에 부딪혔다. 이게 카메라(시야) 자체를 흔들었다(카메라 속도 변화 159cm/s/프레임).
+  - **클라이언트 들기 예측**:
+    - `ADeliveryPackage::Begin/EndLocalCarryPrediction`: 들고 있는 사람의 클라이언트에서 상자를 시뮬레이션하고 중력을 끈다. 물리 복제 목표(`IPhysicsReplication::RemoveReplicatedTarget`)를 지운다.
+    - `OnRep_ReplicatedMovement`: 서버 위치와 `LocalCarryMaxError` 50cm 넘게 다를 때만 적용한다.
+    - 캐릭터 `UpdateCarryPrediction`: 클라이언트도 서버와 같은 `DriveHeldPackage`로 자기 목표점을 따라간다. 끊김 판정(놓침)은 서버만 한다.
+    - 던지기 와인드업(0.3초) 동안은 예측을 멈추고 서버 움직임을 보여준다.
+  - **걸을 때 몸과 상자 간격**: `HeldPackageClearancePerSpeed` 0.03, 300에서 +9cm. 서 있을 때는 5cm 그대로다(고정 15cm는 손이 안 닿아 대형 상자가 30cm 처졌다).
+  - 시도했다가 되돌린 것: 캡슐이 자기 상자를 무시하게 했더니 카메라 흔들림은 0이 됐지만, 몸이 상자를 밀어 트럭이 62~98cm 밀리고 몸 겹침이 생겼다.
+  - 결과(프레임 시간이 고른 실행): 카메라 흔들림 159 → 0, 상자 흔들림(jerk) 5.2 → 1.1cm, 손 이동 평균 소형 0.05·대형 0.28cm/프레임.
+    - 프레임 시간이 16~30ms로 들쭉날쭉한 실행에서는 상자 jerk가 4.3까지 올라간다. 프레임 끊김이 있을 때는 아직 조금 떨린다.
+  - 테스트 수정:
+    - 던지기를 180° 돌자마자 하던 것을, 돌고 걸은 뒤 멈춰서 던지게 바꿨다. 예전 와인드업 높이 측정이 이 때문에 낮게 나왔다. 수정 후 대형 34~35cm, 소형 47~55cm(서버·클라 일치).
+    - 서버 쪽 와인드업 측정(`srv_throw_windup`, `SRV_THROW`)을 추가했다.
+  - 한 번 대형 테스트에서 배송 1/2(한 상자 미배송)가 나왔는데 로그가 덮어써져서 원인을 확인하지 못했다. 이후 실행은 모두 2/2다.
+- **11차 (2026-11-20, 빌드·자동 테스트, 렌더 확인, PIE 미확인, 커밋 안 함)**:
+  - **팔이 몸통 모양을 따라가게**(진우: 팔이 몸에 너무 붙어 일부가 배 안으로 들어간다):
+    - `blender_courier_body_profile.py`: 팔이 아닌 정점으로 2cm 높이마다 몸 단면 윤곽(36방향 반지름)을 잰다 → `scratch/body_profile.json`. 배 높이(61cm)에서 옆 43cm·앞 37cm로, 어깨 관절(32cm)보다 배가 더 나와 있다.
+    - `courier_anim_lib.keep_arms_outside`: 위팔 중간~팔꿈치를 윤곽 + 3cm 밖으로 둔다(위팔을 바깥으로, 최대 22°). 그다음 아래팔·손을 윤곽 + 4cm 밖으로 둔다(아래팔을 바깥으로, 최대 40°). 어깨 바로 아래는 원래 몸에 붙는 부분이라 검사하지 않는다.
+    - 대기(`configure_courier_anim_arms.py`)와 걷기·달리기(waddle 스크립트, 매 프레임)에 적용했다. 대기 남은 겹침은 0.1cm.
+    - 시행착오: 위팔부터 크게 돌리면 팔이 날개처럼 벌어졌다. 아래팔만 돌리면 팔꿈치 쪽은 못 고치고 손이 몸 뒤로 갔다.
+  - **레그돌 왔다 갔다/빙빙 도는 문제**:
+    - 측정을 추가했다(`throw_hit_motion`: 다른 화면 사본의 방향 반전과 최대 회전, `cli_own_ragdoll_motion`: 주인 화면).
+    - 회전은 양쪽 모두 470~480°/s였다. 둥근 몸이 공처럼 구르는 물리 자체가 원인이다. 방향 반전은 다른 화면에서만 있었다(동기화 당김에 감쇠가 없었음).
+    - 수정: `RagdollAngularDamping` 2 → 8, 맞았을 때 날림 450/250 → 350/150. 동기화 당김에 감쇠 항(임계 감쇠)을 넣었다.
+    - 결과: 회전 471 → 219(다른 화면), 481 → 323(주인), 일어날 때 차이 36~72 → 22cm.
+  - **1인칭 상자 들기**: 팔을 더 작고 가늘게 했다(`FirstPersonArmsScale` 0.75 → 0.6, 어깨 (-30, 0, -32)). Big Walk 들기 참고는 아직 안 했다(추출본을 지워서 다시 받아야 함).
+  - 테스트 배송 1/2: 빌라 102호 존 안에 놓인 유리 상자가 28cm/s로 계속 움직여 미배송이 됐다. 배송 단계는 서버가 상자를 직접 옮기는 부분이라 이번 캐릭터 변경과는 무관해 보인다. 원인은 미확인이다.
+- **12차 (2026-11-20, Big Walk 1인칭 팔 배치 참고, 빌드·자동 테스트·스크린샷 확인, PIE 미확인, 커밋 안 함)**:
+  - Big Walk 재추출로 확인한 것(`PlayerCharacter` 계층, 코드는 IL2CPP라 이름만 남음). 추출물은 확인 뒤 지웠다.
+    - 1인칭 어깨(`localLeftArmOrigin`)는 카메라 높이 60cm 기준 옆 31cm·아래 21cm·앞 3cm다. 팔이 화면 양쪽 가장자리에서 들어온다.
+    - 팔은 어깨→팔꿈치 조절점→손을 잇는 곡선 관(굵기 12cm), 손은 12cm 공이다.
+    - 든 물건은 카메라 높이의 잡는 지점 가이드(`grasperGuide`)에 관절로 붙고, 양손은 물건이 정한 좌우 잡는 지점으로 간다.
+    - 팔을 화면 공간으로 일부 고정하고(`ScreenSpacize`), 흔들림을 주고, 벽·몸에 파고들면 물러나게 한다(`retraction`).
+  - 진우 선택 "배치만 Big Walk식"(팔 메시는 그대로):
+    - `FirstPersonShoulderOffset` (2, 0, -15), `FirstPersonArmsScale` 0.7 → 어깨가 카메라 옆 22cm·아래 15cm, 같은 깊이다.
+    - 빈손 손목 (34, ∓24, -20).
+    - 빈손은 카메라에서 손까지 구(`FirstPersonHandRadius` 7cm)로 벽(WorldStatic)을 검사해서, 막히면 그 앞으로 물러난다.
+  - 스크린샷: 팔이 화면 양옆에서 들어와 상자 옆면을 잡는다. 빈손은 아래 양 모서리. `Docs/Claude/images/courier_fp_view.png`.
+- **13차 (2026-11-20, 1인칭 상자 잡기 위치, 빌드·자동 테스트·렌더 스크린샷 확인, PIE 미확인, 커밋 안 함)**:
+  - 진우: 1인칭에서 상자를 잡으면 손이 상자 안으로 들어가 보인다 → (뷰모델 방식 적용 후) "저게 잡고 있는 거야?".
+  - 원인: 1인칭 팔도 3인칭 그립(소형은 옆면 한가운데, 중·대형은 옆면 아래쪽)을 썼다. 카메라는 두 손 사이 위에 있어서, 그 위치의 손은 상자 윗면에 가려진다(실제 침투는 0cm). 팔이 짧아(0.7배, 안 늘이면 약 25cm) 그립까지 닿지도 않았다.
+  - 시도하고 버린 것:
+    - 그립 12cm 올림: 손이 윗면 위로 올라가 윗면에 박혀 보였다.
+    - 엔진 1인칭 렌더링(`FirstPersonPrimitiveType` + `FirstPersonScale`)으로 팔을 월드 위에 그리기: 0.2는 근접 클립에 걸려 손끝만 남았다. 0.5는 손이 상자 앞에 떠 보여서 잡는 모습이 아니었다(진우 지적). 코드는 남기고 `FirstPersonArmsDepthScale` 1(끔). BP 값도 1(`configure_fp_arms_depth.py`).
+    - 어깨를 그립 방향으로 당기기: 손은 닿았지만 팔 메시의 잘린 어깨 단면이 화면에 들어왔다.
+  - 지금 방식:
+    - 1인칭 그립(`AWeirdPackageCharacter::GetFirstPersonGripWorldTransforms` → `ADeliveryPackage::GetTopSideGripWorldTransforms`): 옆면에서 윗면 5cm 아래(`FirstPersonGripTopInset`), 앞면에서 10cm 뒤(`FirstPersonGripNearInset`, 최대 절반), 카메라보다 25cm 이상 아래(`FirstPersonGripBelowEye`, 큰 상자는 윗면이 눈보다 높다). 1인칭은 낮게 끌어안는 팔꿈치 자세를 쓰지 않는다.
+    - 1인칭 어깨 당김(`UpdateFirstPersonCarryPull`): 카메라 공간에서 앞·아래로 옮길 후보 중, 두 어깨가 화면 아래나 옆 가장자리보다 14cm(`FirstPersonShoulderScreenMargin`) 밖에 남는 것만 고른다. 그중 두 그립이 36cm(`FirstPersonCarryReach`) 안에 드는 가장 작은 이동을 쓰고, 12/s로 따라간다.
+    - `FirstPersonGripRaise`(애님 인스턴스)는 지웠다.
+  - 결과(렌더 클라이언트):
+    - 소형: 팔이 상자 양옆을 따라 올라가 옆면 윗부분을 잡는다. 손과 그립 거리 5.8~5.9cm(손 두께 오프셋). 침투 0cm. 어깨 화면 밖.
+    - 대형: 아래 35°에서 팔이 화면 양옆에서 들어와 앞쪽 모서리 쪽 옆면을 잡는다. 거리 5.8cm, 침투 0cm, 어깨 화면 밖. 정면에서는 상자가 화면을 덮어 손이 안 보인다(전에 괜찮다고 함).
+    - 걸을 때 손 흔들림 평균 0.71~0.73cm/프레임, 벽 관통 0, 배달 2/2.
+  - 중간 실행에서 두 번 실패가 있었다: 잡기가 클라이언트에 복제되지 않음(저장 이동 96개 한도 경고), 걷다가 트럭에 부딪혀 상자를 놓침. 재실행에서는 통과했다. 원인은 미확인이다.
+  - 테스트 추가: `fp_arms_carry_down35`, `shoulder_on_screen`(어깨가 화면 안이면 1). `hand_to_grip`은 1인칭 그립 기준이다.
+  - 진우 2차 피드백("아직 손이 들어간다", "위를 보는데 상자가 안 올라간다, 되돌려"):
+    - 손가락이 윗면 위로 걸쳐서 `FirstPersonGripTopInset` 5 → 12. 테스트(소형, 아래 35°)에서 손목이 옆면에 붙고 윗면을 넘지 않았다. 상자 재질이 반투명이라 옆면 손이 상자 너머로 비쳐 보인다.
+    - 위 보기: `KeepHoldPointInReach`의 기준점이 머리 위에서도 캡슐 간격 이상이던 것을 몸통 높이에만 적용하게 되돌렸다. 대형은 189cm까지 올라간다. 소형은 119 → 131cm까지만 올라갔다. 옆면 한가운데 그립으로는 머리 위에서 팔이 닿지 않기 때문이다.
+    - 그래서 소형도 상자가 어깨보다 10cm(`CarryOverheadLowGripAbove`) 넘게 높으면 옆면 아래 그립(받치는 자세)을 쓴다(`IsCarryingLowSideGrip`, `GetHandGripWorldTransforms`의 `bForceLowSideGrip`). 빌드 후 테스트: 소형 위 25° 상자 높이 131 → 172cm, 손과 아래 그립 거리 약 7cm(손 두께 오프셋). 3인칭 화면은 아직 못 봤다.
+    - 걷기 흔들림이 0.71 → 2.6~3.9로 커진 것: 걷기 측정 구간(0.5~2.5초)이 위 보기 다음 상자가 내려오는 시간(약 1초)과 겹쳤다. 위 보기에서 상자가 더 높아지면서 하강이 커졌다. 측정 구간을 1.5~3.5초로 옮겼다. 빌드 후 소형 0.71, 대형 0.66cm/프레임(전과 같음). 벽 관통 0, 상자 유지, 배달 2/2(소형·대형).
+    - 소형 실행에서 걷다 트럭에 부딪혀 상자를 놓친 뒤 테스트 코드가 null 상자를 읽어 크래시했다(`WeirdPackageAutoTest.cpp` 걷기 단계). null 검사를 넣었다. 상자를 놓치는 것 자체는 전에도 가끔 있었다(원인 미확인).
+    - 그 전 소형 실행의 유리 택배 파손(배달 1/2)은 다음 실행들에서는 재현되지 않았다(대형 2/2).
+- **14차 (2026-11-21, 들기 사진 18장과 그 피드백, 빌드 전, 커밋 안 함)**:
+  - 사진: `run_autotest.ps1 -RenderServer`(호스트도 렌더)로 호스트 카메라가 클라이언트를 찍는다(`tp_carry_{down35,level,up25}_{S|M|L}`). 1인칭은 `fp_carry_*_{S|M|L}`. 결과는 `Saved/CarryShots/`(크기별 모음 `sheet_*.png`). 서버까지 렌더하면 걷기 단계에서 상자를 2~3초 만에 놓쳤다(6/6, 렌더 안 할 때는 0). 원인 미확인.
+  - 진우 피드백: 1인칭 중·대형은 팔이 상자 안으로 들어간다(어깨를 벌려 볼 것). 소형은 보는 각도에 따라 잡는 위치가 달라진다(같게). 정면과 위를 볼 때 팔 위치가 같다. 중·대형은 정면에서 팔이 이상하다.
+  - 원인: 들고 있는 상자가 자기 캡슐(반경 34)과 부딪히지 않게 상자 중심을 몸에서 65cm 이상 떼어 뒀다. 팔(62cm)이 늘 끝까지 뻗은 상태라 위를 봐도 팔을 들 여유가 없었다. 몸 단면(`body_profile.json`)으로 보면 배는 앞으로 40cm, 가슴(120~145)은 22~26cm다.
+  - 변경(진우가 고르기 전에 질문이 끊겨 추천안으로 진행):
+    - 들고 있는 상자와 **그 사람 캡슐만** 충돌 안 함(`UpdateHeldPackageBodyIgnore`: 모든 축이 자유인 물리 제약의 충돌 끄기 + 서로 스윕 무시). 다른 플레이어·벽과는 그대로.
+    - `KeepHoldPointClearOfBody`: 캡슐 원통 대신 몸 앞면 높이별 표(`BodyFrontProfile`, 모자 챙은 제외)로 상자 높이 구간의 앞면을 피한다. 가슴 높이에서 상자가 몸에 붙을 수 있다.
+    - 소형 머리 위 아래 그립 전환(`CarryOverheadLowGripAbove`)을 없앴다. 그립은 각도와 상관없이 같다.
+    - 중·대형 낮은 그립: `LowGripHeight` 9 → 28, `LowGripMaxHeightFraction` 0.3 → 0.35(손이 아래 모서리 → 옆면 1/3 높이).
+    - 1인칭 어깨 벌림(`LeftShoulderSpread`/`RightShoulderSpread`, 쇄골 이동): 상자 폭의 절반 - 어깨 - `FirstPersonShoulderSpreadInset`(6), 최대 `FirstPersonMaxShoulderSpread`(32, 메시 cm).
+    - 테스트 몸 겹침 검사는 자기 자신을 뺀다.
+  - 결과(빌드는 진우 지시로 내가 함, 사진 18장 `Saved/CarryShots/`):
+    - 소형: 세 각도 모두 옆면 가운데를 잡는다. 위 25°에서 팔이 위로 기울고 상자가 올라간다(위 60° 상자 149cm, 전 172cm였지만 그립이 바뀌었었다).
+    - 중형: 아래·정면은 옆면 1/3 높이, 위 25°는 팔을 들어 얼굴 앞 위로 든다(위 60° 178cm). 1인칭 아래 35°에서 팔이 상자 옆면 바깥을 따라온다.
+    - 대형: 정면에서 손이 옆면 아래쪽 1/3, 위 25°에서 팔을 머리 위로 뻗는다(위 60° 185cm). 1인칭 정면·위는 상자가 화면을 덮는다(전과 같음).
+    - 1인칭 침투 0, 어깨 화면 밖, 서버까지 렌더해도 걷다가 상자를 놓치지 않았다(자기 캡슐과의 충돌이 원인이었던 것으로 보임).
+    - **새 문제**: 트럭에 대고 계속 걸으면 상자가 몸 안으로 들어온다(벽 테스트 끝 `box_from_pawn` 소형 18.7, 중형 5.7cm). 자기 캡슐이 더 이상 상자를 막지 않아서다. 걷기 흔들림 1.2~1.4(전 0.66~0.71, 서버 렌더 조건이라 직접 비교는 아님).
+    - 3인칭 촬영은 상자가 손에 자리 잡은 뒤에 찍는다(들어 올리는 중에 찍힌 적 있음).
+    - 중형 재실행에서 배달 1/2: 테스트가 존에 옮겨 놓은 탄산 상자가 아직 미끄러지는 중(v=9)이었다. 들기와 무관해 보인다.
+- **15차 (2026-11-22, 1인칭 어깨 고정, 레그돌, 대기 팔, 빌드·자동 테스트·사진 확인, PIE 미확인, 커밋 안 함)**:
+  - 진우: 1인칭 어깨를 더 넓히고 카메라에 고정할 것(보는 각도에 따라 어깨 사이가 달라짐, Big Walk처럼). 던진 상자에 맞으면 던진 방향으로 날아가야 하는데 거의 안 날아감. 달리는 트럭에서 내리면 안 구름. 대기 자세 어깨를 살짝만 내릴 것.
+  - 1인칭 어깨: 13차의 어깨 당김(`UpdateFirstPersonCarryPull`, 각도마다 어깨를 앞·아래로 옮김)과 상자 폭에 따른 어깨 벌림이 원인이었다. 둘 다 없애고 `FirstPersonShoulderSpread` 25(메시 cm, 늘 고정)로 바꿨다. 어깨는 모든 각도에서 카메라 기준 (3, ±39.9, -12)이다. 당김이 없어 아래 35°에서 손이 그립보다 4~6cm 모자란다(`hand_to_grip` 10~12, 손 두께 포함).
+  - 던져 맞힘: 방향을 맞은 뒤 튕긴 상자 속도 대신 던진 방향(`ThrownDirection`, `MarkThrownBy`)으로, 날림 350/150 → 600/220. 테스트: 383~431cm, 던진 방향 일치 0.96~1.00(전 158cm).
+  - 레그돌 구르기: `RagdollAngularDamping` 8 → 3(11차에 빙빙 돌아서 올렸던 값, 2와 8 사이), 땅으로 250cm/s 넘게 날리면 진행 방향으로 앞구르기 회전(`RagdollTumblePerSpeed` 0.008). 테스트(트럭 약 400cm/s에서 하차로 바꿈): 320~363cm 이동, 회전 최대 460~551°/s.
+  - 대기 팔: 컴포넌트 공간 가산 회전으로 위팔을 6° 몸 쪽으로(`IdleArmLower`, 서 있고 빈손일 때만, 3인칭만). 사진 `tp_idle_*`.
+  - 테스트: 트럭 하차 단계가 브레이크 없이 굴러가는 중에 내린다(`cli_exit_ragdoll`). 호스트 렌더 시 대기 사진.
+  - 사진: `Saved/CarryShots/`. 걷기 흔들림 0.64~1.93, 배달 3/3 실행 모두 2/2.
+- **16차 (2026-11-23, 벽에 대고 걸으면 상자가 몸 안으로 파고듦, 새 계정 첫 작업, 빌드·자동 테스트·사진 확인, PIE 미확인, 커밋 안 함)**:
+  - 진우가 방식 "앞으로 못 가게"를 골랐다(자기 몸 충돌 되살리기·상자 놓침은 안 고름).
+  - 새 이동 컴포넌트 `UCourierMovementComponent`(캐릭터 생성자 `SetDefaultSubobjectClass`): 상자가 눌려 있고(`bHeldPackagePressing`) 몸 앞면 2cm(`HeldPackageBodyStopGap`) 안까지 밀려오면 그 방향 입력·속도를 뺀다. 그 방향 45° 안 입력은 완전 정지(`BlockedFullStopCos` 0.7, 처음엔 성분만 빼서 소형이 트럭을 따라 초속 2m로 미끄러졌다).
+  - 캐릭터: `GetHeldPackageBodyDepth`, `IsHeldPackageBlockingWalk`, `bStopWalkingIntoHeldBox`(명령줄 `-WPNoCarryBodyStop`이면 끔).
+  - 테스트: `RESULT wall_body_depth`(클라), `srv_wall_body_depth`(서버, 눌린 동안만), 사진 `fp_wall`·`tp_wall`, `run_autotest.ps1 -Extra`.
+  - 결과(끔 → 켬): 벽 끝 깊이 소형 17.8 → -1.3, 중형 63.1 → -0.5, 대형 켬 -2.0cm. 눌린 채 서버 최대 56.2 → 0.0, 72.7 → 3.8, 대형 7.9cm. 관통 0, 상자 유지, 배송 모두 2/2.
+  - 클라 `wall_body_depth max`(23~34)는 벽 단계 시작 0.15초에 위 보기 단계의 상자가 내려오는 중 값이다(`pressing=0`). 벽과 무관.
+  - 개발 일지: `Docs/DevLog/2026-11-23_wall-box-into-body.md`(전후 사진 3장).
+- **17차 (2026-11-24, 걷기 흔들림 50%, 1인칭 어깨 30, 트럭 하차 구르기, 빌드 5번·자동 테스트·영상 확인, PIE 미확인, 커밋 안 함)**:
+  - 걷기·달리기: `configure_courier_anim_waddle.py`의 `BODY_MOTION` 0.5(좌우 기울기·옆 쏠림·비틀기·위아래 출렁임). 진우가 미리보기 동영상(지금/50/30%)으로 50%를 골랐다. `V03/Preview/AN_A1_Waddle_*`·`Scurry_*` 16개 재생성, 발 오차 최대 0.2cm. 미리보기 `V03/PreviewCalm50`·`PreviewCalm30`(앞만). 렌더 `run_courier_gait_frames_editor.py`.
+  - 1인칭 어깨: `FirstPersonShoulderSpread` 25 → 30(카메라 기준 ±39.9 → ±43.4).
+  - 트럭 하차 구르기: `PlayRagdoll(..., bRollAlongGround)`(트럭 하차만 true, 상자 맞음은 15차 그대로). `UpdateRagdollRoll`: 떨어질 때 땅 방향 속도로 굴러가며 땅에 처음 닿은 뒤로 270cm/s² 감속, 땅에서 몸 진행 속도·회전을 맞춤, 벽(WorldStatic·WorldDynamic만, 골반 25cm 위에서) 만나면 멈춤. `bRagdollKeepsRolling`(`-WPNoRagdollRoll`).
+  - 결과: 400cm/s 안팎 하차 이동 213~253 → 498~526cm, 구르기 1.4~1.5초, 클라·서버 종료 시각 차 0.1~0.15초.
+  - 시행착오 4번(트럭에 맞는 벽 검사, 바닥을 못 찾음, 바닥 판 옆면을 벽으로 봄, 회전·공중 때문에 7.5~10m)은 DevLog에.
+  - 테스트: `cli_exit_ragdoll`에 트럭 속도·시간·구르기 끝, 호스트 하차 영상 `rag_exit_###`. 테스트 트럭 하차 속도가 133~454로 들쭉날쭉(정해진 시간만 가속), 두 번은 300 미만이라 레그돌이 안 났다.
+  - ffmpeg: `E:\unreal\.wp-claude\tools\ffmpeg\extract\ffmpeg-9.1-essentials_build\bin\ffmpeg.exe`(진우 승인).
+  - 개발 일지: `Docs/DevLog/2026-11-24_gait-sway-ragdoll.md`.
+  - 진우(결과 영상 보고): "훨씬 낫긴 하다 … 여기까지만 해 놓고 넘어가자." 상자 맞음 구르기 적용 여부, 경사·계단 구르기, 테스트 트럭 속도 고정은 미정으로 남김.
+
 ### 2인 멀티 자동 테스트 (빌드·실행 완료, 커밋 안 함, 2026-11-18)
 - **실행 방법**: `Scripts/run_autotest.ps1`. 에디터를 끄고 실행한다. 창 없는 리슨 서버(DeliveryTestMap, 포트 7787)와 클라이언트 프로세스를 띄우고, 로그는 `Saved/Logs/AutoTest_Server.log`, `AutoTest_Client.log`에 남는다. 결과 줄은 `[WPAutoTest]`이고 `RESULT`, `FAIL`로 찾는다. 한 번에 약 2분 걸린다.
 - 코드는 `Core/WeirdPackageAutoTest.h/.cpp` `UWeirdPackageAutoTestSubsystem`(TickableWorldSubsystem). 명령줄에 `-WPAutoTest`가 있고 Game 월드일 때만 생긴다(PIE와 일반 플레이에는 없음). 캐릭터 RPC를 쓰려고 `AWeirdPackageCharacter`에 friend를 걸었다.

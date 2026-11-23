@@ -10,12 +10,15 @@
 #include "GameFramework/DamageType.h"
 #include "Kismet/GameplayStatics.h"
 #include "Net/UnrealNetwork.h"
+#include "Physics/Experimental/PhysScene_Chaos.h"
+#include "PhysicsReplicationInterface.h"
 #include "PackageEnvironmentVolume.h"
 #include "PhysicsEngine/RadialForceComponent.h"
 #include "TimerManager.h"
 #include "WeirdPackage/Core/WeirdPackageGameState.h"
 #include "WeirdPackage/Gameplay/Data/PackageDefinition.h"
 #include "WeirdPackage/Gameplay/Data/WorldFeedbackCue.h"
+#include "WeirdPackage/Player/PlayerHealthComponent.h"
 #include "WeirdPackage/Player/WeirdPackageCharacter.h"
 
 ADeliveryPackage::ADeliveryPackage()
@@ -44,7 +47,7 @@ ADeliveryPackage::ADeliveryPackage()
 	ExplosionForce->bImpulseVelChange = true;
 }
 
-bool ADeliveryPackage::GetHandGripWorldTransforms(FTransform& LeftGrip, FTransform& RightGrip) const
+bool ADeliveryPackage::GetHandGripWorldTransforms(FTransform& LeftGrip, FTransform& RightGrip, bool bForceLowSideGrip) const
 {
 	LeftGrip = FTransform::Identity;
 	RightGrip = FTransform::Identity;
@@ -60,14 +63,121 @@ bool ADeliveryPackage::GetHandGripWorldTransforms(FTransform& LeftGrip, FTransfo
 		PackageMesh->GetLocalBounds(Min, Max);
 		const FVector Center = (Min + Max) * 0.5;
 		const FTransform& MeshWorld = PackageMesh->GetComponentTransform();
-		// TransformVector includes scale: grip spacing follows scaled boxes too.
-		LeftGrip.AddToTranslation(MeshWorld.TransformVector(FVector(Center.X, Min.Y, Center.Z)));
-		RightGrip.AddToTranslation(MeshWorld.TransformVector(FVector(Center.X, Max.Y, Center.Z)));
+		if (UsesLowSideGrip() || bForceLowSideGrip)
+		{
+			// On the side faces near the bottom, toward the far end (the box is carried with +X along the view).
+			const FVector Scale = MeshWorld.GetScale3D().GetAbs().ComponentMax(FVector(UE_KINDA_SMALL_NUMBER));
+			const double Depth = (Max.X - Min.X) * Scale.X;
+			const double Height = (Max.Z - Min.Z) * Scale.Z;
+			const double GripX = Min.X + FMath::Min<double>(Depth * LowGripDepthFraction, LowGripMaxDepth) / Scale.X;
+			const double GripZ = Min.Z + FMath::Min<double>(LowGripHeight, Height * LowGripMaxHeightFraction) / Scale.Z;
+			const double Outset = LowGripOutset / Scale.Y;
+			LeftGrip.AddToTranslation(MeshWorld.TransformVector(FVector(GripX, Min.Y - Outset, GripZ)));
+			RightGrip.AddToTranslation(MeshWorld.TransformVector(FVector(GripX, Max.Y + Outset, GripZ)));
+		}
+		else
+		{
+			// TransformVector includes scale: grip spacing follows scaled boxes too.
+			LeftGrip.AddToTranslation(MeshWorld.TransformVector(FVector(Center.X, Min.Y, Center.Z)));
+			RightGrip.AddToTranslation(MeshWorld.TransformVector(FVector(Center.X, Max.Y, Center.Z)));
+		}
 	}
 	// IK targets describe a pose, not a scale to apply to the character's hands.
 	LeftGrip.SetScale3D(FVector::OneVector);
 	RightGrip.SetScale3D(FVector::OneVector);
 	return true;
+}
+
+bool ADeliveryPackage::GetTopSideGripWorldTransforms(float TopInset, float NearInset, double MaxWorldZ, FTransform& LeftGrip, FTransform& RightGrip) const
+{
+	LeftGrip = FTransform::Identity;
+	RightGrip = FTransform::Identity;
+	if (!IsValid(PackageMesh) || !PackageMesh->GetStaticMesh())
+	{
+		return false;
+	}
+	FVector Min, Max;
+	PackageMesh->GetLocalBounds(Min, Max);
+	const FVector Center = (Min + Max) * 0.5;
+	const FTransform& MeshWorld = PackageMesh->GetComponentTransform();
+	const FVector Scale = MeshWorld.GetScale3D().GetAbs().ComponentMax(FVector(UE_KINDA_SMALL_NUMBER));
+	const double GripX = FMath::Min<double>(Center.X, Min.X + NearInset / Scale.X);
+	const double GripZ = FMath::Max<double>(Center.Z, Max.Z - TopInset / Scale.Z);
+	FVector Left = MeshWorld.TransformPosition(FVector(GripX, Min.Y, GripZ));
+	FVector Right = MeshWorld.TransformPosition(FVector(GripX, Max.Y, GripZ));
+	// A box reaching above the eyes: the wrists go down the sides to below eye level (not under the bottom face).
+	const double Bottom = MeshWorld.TransformPosition(FVector(GripX, Center.Y, Min.Z)).Z + TopInset;
+	Left.Z = FMath::Min(Left.Z, FMath::Max(MaxWorldZ, Bottom));
+	Right.Z = FMath::Min(Right.Z, FMath::Max(MaxWorldZ, Bottom));
+	LeftGrip.SetLocation(Left);
+	RightGrip.SetLocation(Right);
+	LeftGrip.SetRotation(MeshWorld.GetRotation());
+	RightGrip.SetRotation(MeshWorld.GetRotation());
+	return true;
+}
+
+void ADeliveryPackage::BeginLocalCarryPrediction()
+{
+	if (bLocalCarryPrediction || HasAuthority() || !PackageMesh)
+	{
+		return;
+	}
+	bLocalCarryPrediction = true;
+	bLocalCarryHadGravity = PackageMesh->IsGravityEnabled();
+	// Physics replication keeps pulling the body toward the last server state it was given, every physics step;
+	// drop that target so only this client's own drive moves the box.
+	if (UWorld* World = GetWorld())
+	{
+		if (FPhysScene* Scene = World->GetPhysicsScene())
+		{
+			if (IPhysicsReplication* Replication = Scene->GetPhysicsReplication())
+			{
+				Replication->RemoveReplicatedTarget(PackageMesh);
+			}
+		}
+	}
+	PackageMesh->SetSimulatePhysics(true);
+	PackageMesh->SetEnableGravity(false);
+}
+
+void ADeliveryPackage::EndLocalCarryPrediction()
+{
+	if (!bLocalCarryPrediction)
+	{
+		return;
+	}
+	bLocalCarryPrediction = false;
+	if (PackageMesh)
+	{
+		PackageMesh->SetEnableGravity(bLocalCarryHadGravity);
+	}
+	// Take the server's state again (thrown, dropped, stored).
+	OnRep_ReplicatedMovement();
+}
+
+void ADeliveryPackage::OnRep_ReplicatedMovement()
+{
+	if (bLocalCarryPrediction && PackageMesh
+		&& FVector::DistSquared(FVector(GetReplicatedMovement().Location), PackageMesh->GetComponentLocation()) < FMath::Square(LocalCarryMaxError))
+	{
+		return;
+	}
+	Super::OnRep_ReplicatedMovement();
+}
+
+void ADeliveryPackage::MarkThrownBy(AWeirdPackageCharacter* Thrower, const FVector& Direction)
+{
+	if (HasAuthority())
+	{
+		ThrownBy = Thrower;
+		ThrownTime = GetWorld()->GetTimeSeconds();
+		ThrownDirection = Direction.GetSafeNormal2D();
+	}
+}
+
+bool ADeliveryPackage::UsesLowSideGrip() const
+{
+	return bLowSideGripForLargerSizes && PackageSize != EPackageSize::Small;
 }
 
 void ADeliveryPackage::BeginPlay()
@@ -364,7 +474,7 @@ float ADeliveryPackage::GetEffectiveCarryDistanceOffset() const
 		const FVector Extent = PackageMesh->GetStaticMesh()->GetBounds().BoxExtent * GetBaseMeshScale();
 		ExtraHalfDepth = FMath::Max(Extent.X, Extent.Y) * (GetSizeScaleFactor() - 1.0f);
 	}
-	return CarryDistanceOffset + ExtraHalfDepth;
+	return CarryDistanceOffset + ExtraHalfDepth - (UsesLowSideGrip() ? LowHoldPullIn : 0.0f);
 }
 
 float ADeliveryPackage::GetEffectiveCarryDownOffset() const
@@ -648,6 +758,34 @@ void ADeliveryPackage::HandlePackageHit(
 	if (!PackageMesh || !PackageMesh->IsSimulatingPhysics())
 	{
 		return;
+	}
+
+	// A freshly thrown box knocks over the player it hits (not the thrower). In the warehouse too: trolling.
+	if (ThrownTime >= 0.0f)
+	{
+		AWeirdPackageCharacter* Victim = Cast<AWeirdPackageCharacter>(OtherActor);
+		if (GetWorld()->GetTimeSeconds() - ThrownTime > ThrownHitWindow)
+		{
+			ThrownTime = -1.0f;
+		}
+		else if (IsValid(Victim) && Victim != ThrownBy.Get() && !Victim->IsRagdolling()
+			&& !(Victim->HealthComponent && Victim->HealthComponent->bIsDowned))
+		{
+			const FVector Velocity = PackageMesh->GetPhysicsLinearVelocity();
+			const float Speed = FMath::Max(Velocity.Size(), NormalImpulse.Size() / FMath::Max(PackageMesh->GetMass(), 1.0f));
+			if (Speed >= ThrownHitMinSpeed)
+			{
+				ThrownTime = -1.0f;
+				const float Damage = PackageSize == EPackageSize::Large ? ThrownHitDamage.Z
+					: PackageSize == EPackageSize::Medium ? ThrownHitDamage.Y : ThrownHitDamage.X;
+				AController* ThrowerController = ThrownBy.IsValid() ? ThrownBy->GetController() : nullptr;
+				UGameplayStatics::ApplyDamage(Victim, Damage, ThrowerController, this, UDamageType::StaticClass());
+				// The throw direction: by the time OnHit runs the contact has already turned the box's velocity around.
+				const FVector Path = !ThrownDirection.IsNearlyZero() ? ThrownDirection
+					: (Velocity.IsNearlyZero() ? (Victim->GetActorLocation() - GetActorLocation()) : Velocity).GetSafeNormal2D();
+				Victim->PlayRagdoll(Victim->ImpactRagdollTime, Path * ThrownHitKnockback + FVector(0.0f, 0.0f, ThrownHitLift));
+			}
+		}
 	}
 
 	// Warehouse loading is intentionally consequence-free. Damage rules start only after truck departure.

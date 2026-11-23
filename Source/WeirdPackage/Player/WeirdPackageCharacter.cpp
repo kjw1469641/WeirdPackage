@@ -13,21 +13,32 @@
 #include "EnhancedInputSubsystems.h"
 #include "Engine/World.h"
 #include "Engine/LocalPlayer.h"
+#include "GameFramework/PlayerController.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "InputAction.h"
 #include "InputActionValue.h"
 #include "InputMappingContext.h"
 #include "Net/UnrealNetwork.h"
 #include "PlayerHealthComponent.h"
+#include "CourierMovementComponent.h"
+#include "Misc/CommandLine.h"
+#include "Misc/Parse.h"
 #include "PhysicsEngine/PhysicsHandleComponent.h"
+#include "PhysicsEngine/PhysicsConstraintComponent.h"
 #include "Engine/OverlapResult.h"
+#include "TimerManager.h"
+#include "Engine/SkeletalMesh.h"
+#include "Materials/MaterialInterface.h"
+#include "PhysicsEngine/BodyInstance.h"
+#include "UObject/ConstructorHelpers.h"
 #include "WeirdPackage/Gameplay/DeliveryPackage.h"
 #include "WeirdPackage/Gameplay/Vehicles/DeliveryTruck.h"
 #include "WeirdPackage/Gameplay/Interaction/Interactable.h"
 #include "WeirdPackage/UI/InteractionPromptWidget.h"
 #include "WeirdPackage/Core/WeirdPackageGameState.h"
 
-AWeirdPackageCharacter::AWeirdPackageCharacter()
+AWeirdPackageCharacter::AWeirdPackageCharacter(const FObjectInitializer& ObjectInitializer)
+	: Super(ObjectInitializer.SetDefaultSubobjectClass<UCourierMovementComponent>(ACharacter::CharacterMovementComponentName))
 {
 	PrimaryActorTick.bCanEverTick = true;
 
@@ -43,6 +54,19 @@ AWeirdPackageCharacter::AWeirdPackageCharacter()
 	PackagePhysicsHandle->InterpolationSpeed = 50.0f;
 	PackageCarryAnchor = CreateDefaultSubobject<USceneComponent>(TEXT("PackageCarryAnchor"));
 	PackageCarryAnchor->SetupAttachment(GetRootComponent());
+	FirstPersonArms = CreateDefaultSubobject<USkeletalMeshComponent>(TEXT("FirstPersonArms"));
+	FirstPersonArms->SetupAttachment(GetMesh());
+	FirstPersonArms->SetOnlyOwnerSee(true);
+	FirstPersonArms->SetCastShadow(false);
+	FirstPersonArms->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	FirstPersonArms->SetGenerateOverlapEvents(false);
+	// Its bounds come from the T-pose (long and thin sideways) and sit behind the camera once the arms bend
+	// forward, which culled the whole mesh. Make them big enough to hold any arm pose in front of the view.
+	FirstPersonArms->SetBoundsScale(6.0f);
+	{
+		ConstructorHelpers::FObjectFinder<USkeletalMesh> ArmsFinder(TEXT("/Game/Character/CourierA1/V03/FP/SK_Courier_A1_FPArms.SK_Courier_A1_FPArms"));
+		FirstPersonArmsMesh = ArmsFinder.Succeeded() ? ArmsFinder.Object : nullptr;
+	}
 	InteractionPromptWidget = CreateDefaultSubobject<UWidgetComponent>(TEXT("InteractionPromptWidget"));
 	InteractionPromptWidget->SetupAttachment(GetRootComponent());
 	InteractionPromptWidget->SetWidgetSpace(EWidgetSpace::Screen);
@@ -106,15 +130,116 @@ void AWeirdPackageCharacter::Tick(float DeltaSeconds)
 		UpdateHeldPackageInspection();
 	}
 
+	// The throw wind-up runs on the server and, to keep its predicted box in step, on the carrier's own client.
+	if (ThrowWindupTime >= 0.0f)
+	{
+		ThrowWindupTime += DeltaSeconds;
+		if (!HasAuthority() && ThrowWindupTime > ThrowReleaseTime + 0.5f)
+		{
+			ThrowWindupTime = -1.0f;
+		}
+	}
+
+	if (bRagdolling)
+	{
+		UpdateRagdoll(DeltaSeconds);
+	}
+
+	// Only the owner's own copy of the arms runs (and only when the body is not limp).
+	if (FirstPersonArms && bFirstPersonArmsReady)
+	{
+		const bool bShowArms = IsLocallyControlled() && !bRagdolling && !IsHidden();
+		if (FirstPersonArms->IsComponentTickEnabled() != bShowArms)
+		{
+			FirstPersonArms->SetComponentTickEnabled(bShowArms);
+			FirstPersonArms->SetVisibility(bShowArms);
+		}
+	}
+
+	if (!HasHeldPackage())
+	{
+		bHeldPackagePressing = false;
+	}
 	if (HasAuthority() && HasHeldPackage())
 	{
 		DriveHeldPackage(DeltaSeconds);
 	}
+	UpdateCarryPrediction(DeltaSeconds);
+	UpdateHeldPackageBodyIgnore();
+}
+
+void AWeirdPackageCharacter::UpdateHeldPackageBodyIgnore()
+{
+	UPrimitiveComponent* Held = HasHeldPackage() && IsValid(NetworkHeldComponent) ? NetworkHeldComponent.Get() : nullptr;
+	if (HeldBodyIgnoredComponent.Get() == Held)
+	{
+		return;
+	}
+	UCapsuleComponent* Capsule = GetCapsuleComponent();
+	if (UPrimitiveComponent* Old = HeldBodyIgnoredComponent.Get())
+	{
+		Capsule->IgnoreComponentWhenMoving(Old, false);
+		Old->IgnoreActorWhenMoving(this, false);
+	}
+	if (HeldBodyIgnoreConstraint)
+	{
+		HeldBodyIgnoreConstraint->BreakConstraint();
+	}
+	HeldBodyIgnoredComponent = Held;
+	if (!Held || !Capsule)
+	{
+		return;
+	}
+	// Sweeps (the capsule walking into the box, the box's own moves) skip each other.
+	Capsule->IgnoreComponentWhenMoving(Held, true);
+	Held->IgnoreActorWhenMoving(this, true);
+	// Physics contacts: a joint free in every direction between the two, used only for its "disable collision".
+	if (!HeldBodyIgnoreConstraint)
+	{
+		HeldBodyIgnoreConstraint = NewObject<UPhysicsConstraintComponent>(this, TEXT("HeldBodyIgnoreConstraint"));
+		HeldBodyIgnoreConstraint->SetupAttachment(Capsule);
+		HeldBodyIgnoreConstraint->RegisterComponent();
+		HeldBodyIgnoreConstraint->SetLinearXLimit(LCM_Free, 0.0f);
+		HeldBodyIgnoreConstraint->SetLinearYLimit(LCM_Free, 0.0f);
+		HeldBodyIgnoreConstraint->SetLinearZLimit(LCM_Free, 0.0f);
+		HeldBodyIgnoreConstraint->SetAngularSwing1Limit(ACM_Free, 0.0f);
+		HeldBodyIgnoreConstraint->SetAngularSwing2Limit(ACM_Free, 0.0f);
+		HeldBodyIgnoreConstraint->SetAngularTwistLimit(ACM_Free, 0.0f);
+		HeldBodyIgnoreConstraint->SetDisableCollision(true);
+	}
+	HeldBodyIgnoreConstraint->SetConstrainedComponents(Capsule, NAME_None, Held, NAME_None);
+}
+
+float AWeirdPackageCharacter::GetBodyFrontBetween(double LowZ, double HighZ) const
+{
+	auto At = [this](double Z) -> float
+	{
+		for (int32 Index = 1; Index < BodyFrontProfile.Num(); ++Index)
+		{
+			const FVector2D& A = BodyFrontProfile[Index - 1];
+			const FVector2D& B = BodyFrontProfile[Index];
+			if (Z >= A.X && Z <= B.X)
+			{
+				return FMath::Lerp(A.Y, B.Y, B.X > A.X ? (Z - A.X) / (B.X - A.X) : 0.0);
+			}
+		}
+		return 0.0f;
+	};
+	float Front = FMath::Max(At(LowZ), At(HighZ));
+	for (const FVector2D& Point : BodyFrontProfile)
+	{
+		if (Point.X >= LowZ && Point.X <= HighZ)
+		{
+			Front = FMath::Max(Front, static_cast<float>(Point.Y));
+		}
+	}
+	return Front;
 }
 
 void AWeirdPackageCharacter::DriveHeldPackage(float DeltaSeconds)
 {
 	UPrimitiveComponent* HeldComponent = NetworkHeldComponent;
+	bHeldPackagePressing = false;
 	if (!IsValid(HeldComponent) || !bHasHeldTarget || !HeldComponent->IsSimulatingPhysics() || DeltaSeconds <= 0.0f)
 	{
 		return;
@@ -124,7 +249,7 @@ void AWeirdPackageCharacter::DriveHeldPackage(float DeltaSeconds)
 
 	// Snagged: the box stayed behind (door frame, shelf edge) while the carrier walked on, so it slips out of the hands.
 	// Being pushed back toward the body by a wall never counts, because only distance beyond the hold point does.
-	if (HeldPackageBreakDistance > 0.0f && HeldPackageHoldTime > 0.5f)
+	if (HasAuthority() && HeldPackageBreakDistance > 0.0f && HeldPackageHoldTime > 0.5f && ThrowWindupTime < 0.0f)
 	{
 		const float MaxReach = FVector::Dist(GetPawnViewLocation(), HeldTargetLocation) + HeldPackageBreakDistance;
 		if (FVector::Dist(GetPawnViewLocation(), HeldComponent->GetComponentLocation()) > MaxReach)
@@ -140,7 +265,7 @@ void AWeirdPackageCharacter::DriveHeldPackage(float DeltaSeconds)
 	const float Mass = FMath::Max(HeldComponent->GetMass(), 0.1f);
 	const float FollowRate = FMath::Min(HeldPackageFollowRate, 1.0f / DeltaSeconds);
 	const FVector Velocity = HeldComponent->GetPhysicsLinearVelocity();
-	const FVector DesiredVelocity = ((HeldTargetLocation - HeldComponent->GetComponentLocation()) * FollowRate + GetVelocity())
+	const FVector DesiredVelocity = ((HeldTargetLocation + GetThrowWindupOffset() - HeldComponent->GetComponentLocation()) * FollowRate + GetVelocity())
 		.GetClampedToMaxSize(HeldPackageMaxSpeed);
 	// Touching anything (within a few cm, carrier excluded) counts as pressing. A sweep along the desired velocity
 	// missed contacts the solver keeps slightly apart, and the box then pushed with full acceleration (167 kg x 60 m/s^2).
@@ -153,6 +278,7 @@ void AWeirdPackageCharacter::DriveHeldPackage(float DeltaSeconds)
 			HeldComponent->GetCollisionObjectType(), FCollisionShape::MakeBox(Extent + FVector(4.0f)), ContactParams,
 			FCollisionResponseParams(HeldComponent->GetCollisionResponseToChannels()));
 	}
+	bHeldPackagePressing = bPressing;
 	const float MaxAcceleration = bPressing ? FMath::Min(HeldPackageMaxAcceleration, HeldPackageMaxForce / Mass) : HeldPackageMaxAcceleration;
 	HeldComponent->AddImpulse((DesiredVelocity - Velocity).GetClampedToMaxSize(MaxAcceleration * DeltaSeconds), NAME_None, true);
 
@@ -176,21 +302,23 @@ void AWeirdPackageCharacter::DriveHeldPackage(float DeltaSeconds)
 
 FVector AWeirdPackageCharacter::KeepHoldPointClearOfBody(const FVector& TargetLocation) const
 {
-	const UCapsuleComponent* Capsule = GetCapsuleComponent();
-	if (!Capsule || !IsValid(NetworkHeldComponent))
+	if (!IsValid(NetworkHeldComponent) || !GetMesh())
 	{
 		return TargetLocation;
 	}
 
 	// Box size in its own frame: it is carried level and facing the view, so X is its depth toward the body.
 	const FVector Extent = NetworkHeldComponent->CalcBounds(FTransform(FQuat::Identity, FVector::ZeroVector, NetworkHeldComponent->GetComponentScale())).BoxExtent;
-	const FVector Base = GetActorLocation();
-	if (FMath::Abs(TargetLocation.Z - Base.Z) >= Capsule->GetScaledCapsuleHalfHeight() + Extent.Z)
+	// The box does not collide with its carrier (UpdateHeldPackageBodyIgnore): it only has to stay in front of the body
+	// over its own height, so it comes in close above the round belly.
+	const double MeshZ = GetMesh()->GetComponentLocation().Z;
+	const float Front = GetBodyFrontBetween(TargetLocation.Z - Extent.Z - MeshZ, TargetLocation.Z + Extent.Z - MeshZ);
+	if (Front <= 0.0f)
 	{
 		return TargetLocation;
 	}
-
-	const float MinDistance = Capsule->GetScaledCapsuleRadius() + FMath::Max(Extent.X, Extent.Y) + HeldPackageBodyClearance;
+	const FVector Base = GetActorLocation();
+	const float MinDistance = Front + Extent.X + HeldPackageBodyClearance + GetVelocity().Size2D() * HeldPackageClearancePerSpeed;
 	FVector Horizontal = TargetLocation - Base;
 	Horizontal.Z = 0.0f;
 	if (Horizontal.SizeSquared() >= FMath::Square(MinDistance))
@@ -199,6 +327,39 @@ FVector AWeirdPackageCharacter::KeepHoldPointClearOfBody(const FVector& TargetLo
 	}
 	const FVector Direction = Horizontal.GetSafeNormal2D(UE_SMALL_NUMBER, GetActorForwardVector().GetSafeNormal2D());
 	return FVector(Base.X, Base.Y, TargetLocation.Z) + Direction * MinDistance;
+}
+
+bool AWeirdPackageCharacter::GetHeldPackageBodyDepth(float& OutDepth, FVector& OutDirection) const
+{
+	if (!HasHeldPackage() || !IsValid(NetworkHeldComponent) || !GetMesh())
+	{
+		return false;
+	}
+	// Same measure as KeepHoldPointClearOfBody, at the box's actual place and without the clearance gaps.
+	const FVector Extent = NetworkHeldComponent->CalcBounds(FTransform(FQuat::Identity, FVector::ZeroVector, NetworkHeldComponent->GetComponentScale())).BoxExtent;
+	const FVector Box = NetworkHeldComponent->GetComponentLocation();
+	const double MeshZ = GetMesh()->GetComponentLocation().Z;
+	const float Front = GetBodyFrontBetween(Box.Z - Extent.Z - MeshZ, Box.Z + Extent.Z - MeshZ);
+	if (Front <= 0.0f)
+	{
+		return false;
+	}
+	FVector ToBox = Box - GetActorLocation();
+	ToBox.Z = 0.0f;
+	OutDepth = Front + Extent.X - ToBox.Size();
+	OutDirection = ToBox.GetSafeNormal2D(UE_SMALL_NUMBER, GetActorForwardVector().GetSafeNormal2D());
+	return true;
+}
+
+bool AWeirdPackageCharacter::IsHeldPackageBlockingWalk(FVector& OutDirection) const
+{
+	// Only while the box is held against something: a box that merely trails its hold point never stops the walk.
+	if (!bStopWalkingIntoHeldBox || !bHeldPackagePressing || bRagdolling || ThrowWindupTime >= 0.0f)
+	{
+		return false;
+	}
+	float Depth;
+	return GetHeldPackageBodyDepth(Depth, OutDirection) && Depth > -HeldPackageBodyStopGap;
 }
 
 bool AWeirdPackageCharacter::HasFocusedPackage() const
@@ -440,13 +601,496 @@ void AWeirdPackageCharacter::TeleportWithHeldPackage(const FTransform& Destinati
 
 float AWeirdPackageCharacter::TakeDamage(float DamageAmount, FDamageEvent const& DamageEvent, AController* EventInstigator, AActor* DamageCauser)
 {
-	return HealthComponent ? HealthComponent->ApplyDamage(DamageAmount) : 0.0f;
+	const float Applied = HealthComponent ? HealthComponent->ApplyDamage(DamageAmount) : 0.0f;
+	if (Applied > 0.0f && HealthComponent && !HealthComponent->bIsDowned)
+	{
+		PlayCourierAction(ECourierAction::Hit);
+	}
+	return Applied;
+}
+
+void AWeirdPackageCharacter::PlayCourierAction(ECourierAction Action)
+{
+	if (!HasAuthority() || Action == ECourierAction::None)
+	{
+		return;
+	}
+	// A stumble is a ragdoll when the body has a physics asset; the clip is the fallback.
+	if (Action == ECourierAction::Stumble && bRagdollOnStumble && GetMesh() && GetMesh()->GetPhysicsAsset())
+	{
+		PlayRagdoll(StumbleRagdollTime, GetVelocity() + RagdollKick);
+		return;
+	}
+	MulticastPlayCourierAction(Action);
+}
+
+void AWeirdPackageCharacter::MulticastPlayCourierAction_Implementation(ECourierAction Action)
+{
+	UCourierAnimInstance* Anim = GetMesh() ? Cast<UCourierAnimInstance>(GetMesh()->GetAnimInstance()) : nullptr;
+	if (Action == ECourierAction::Throw && !HasAuthority() && IsLocallyControlled() && HasHeldPackage())
+	{
+		ThrowWindupTime = 0.0f;
+	}
+	if (Anim)
+	{
+		Anim->PlayAction(Action);
+	}
+}
+
+void AWeirdPackageCharacter::PlayRagdoll(float Duration, FVector LaunchVelocity, bool bRollAlongGround)
+{
+	if (HasAuthority())
+	{
+		if (HasHeldPackage())
+		{
+			ReleaseHeldPackage();
+		}
+		MulticastPlayRagdoll(GetActorLocation(), LaunchVelocity, Duration, bRollAlongGround);
+	}
+}
+
+void AWeirdPackageCharacter::MulticastPlayRagdoll_Implementation(FVector_NetQuantize At, FVector_NetQuantize10 LaunchVelocity, float Duration, bool bRollAlongGround)
+{
+	// The RPC can arrive before the movement update that teleported the capsule (falling through a floor): the
+	// body is dropped where the server had it, and the recovery blends it back to the capsule wherever that is then.
+	USkeletalMeshComponent* MeshComponent = GetMesh();
+	// Jumping out of the truck: the "no longer riding" presentation comes from the truck on another channel and may
+	// still be on its way. A body without collision would fall through the ground.
+	if (!HasAuthority() && !GetActorEnableCollision())
+	{
+		SetActorHiddenInGame(false);
+		SetActorEnableCollision(true);
+	}
+	// Already limp somewhere else (slipped, then fell through a floor and was moved): get up there first, so the new
+	// ragdoll starts at the new place and the capsule does not follow the old body back.
+	if (bRagdolling && MeshComponent && FVector::Dist2D(FVector(At), MeshComponent->GetBoneLocation(TEXT("pelvis"))) > 200.0f)
+	{
+		EndCourierRagdoll();
+	}
+	const bool bMoveBody = !HasAuthority() && MeshComponent && !bRagdolling && FVector::DistSquared(At, GetActorLocation()) > FMath::Square(100.0f);
+	if (bMoveBody)
+	{
+		// The owner moves its capsule along with the body from now on, so it starts where the server put it.
+		if (IsLocallyControlled())
+		{
+			SetActorLocation(FVector(At), false, nullptr, ETeleportType::TeleportPhysics);
+		}
+		else
+		{
+			MeshComponent->SetWorldLocation(MeshComponent->GetComponentLocation() + (FVector(At) - GetActorLocation()));
+		}
+	}
+	if (StartCourierRagdoll(Duration, LaunchVelocity, bRollAlongGround))
+	{
+		if (UCourierAnimInstance* Anim = Cast<UCourierAnimInstance>(MeshComponent->GetAnimInstance()))
+		{
+			Anim->LastAction = ECourierAction::Stumble;
+		}
+	}
+	else if (bMoveBody)
+	{
+		MeshComponent->SetRelativeTransform(RagdollSavedMeshRelative);
+	}
+}
+
+bool AWeirdPackageCharacter::StartCourierRagdoll(float Duration, const FVector& LaunchVelocity, bool bRollAlongGround)
+{
+	USkeletalMeshComponent* MeshComponent = GetMesh();
+	if (!MeshComponent || !MeshComponent->GetPhysicsAsset() || IsNetMode(NM_DedicatedServer))
+	{
+		return false;
+	}
+	RagdollElapsed = 0.0f;
+	RagdollRestTimer = 0.0f;
+	bRagdollEndRequested = false;
+	bRagdollPersistent = Duration <= 0.0f;
+	RagdollMinTime = FMath::Max(Duration, 0.0f);
+	if (!bRagdolling)
+	{
+		bRagdolling = true;
+		RagdollSavedResponses = MeshComponent->GetCollisionResponseToChannels();
+		RagdollSavedObjectType = MeshComponent->GetCollisionObjectType();
+		RagdollSavedCollisionEnabled = MeshComponent->GetCollisionEnabled();
+		// The limp body only touches level geometry: never players, boxes (PhysicsBody) or the truck (Vehicle),
+		// so this cosmetic simulation cannot change gameplay on any machine.
+		MeshComponent->SetCollisionObjectType(ECC_PhysicsBody);
+		MeshComponent->SetCollisionResponseToAllChannels(ECR_Ignore);
+		MeshComponent->SetCollisionResponseToChannel(ECC_WorldStatic, ECR_Block);
+		MeshComponent->SetCollisionResponseToChannel(ECC_WorldDynamic, ECR_Block);
+		MeshComponent->SetCollisionEnabled(ECollisionEnabled::QueryAndPhysics);
+		MeshComponent->SetAllBodiesSimulatePhysics(true);
+		MeshComponent->SetSimulatePhysics(true);
+		for (FBodyInstance* Body : MeshComponent->Bodies)
+		{
+			if (Body)
+			{
+				Body->LinearDamping = RagdollLinearDamping;
+				Body->AngularDamping = RagdollAngularDamping;
+				Body->UpdateDampingProperties();
+			}
+		}
+		MeshComponent->WakeAllRigidBodies();
+		MeshComponent->SetAllPhysicsLinearVelocity(LaunchVelocity);
+		// Flung along the ground (hit by a box, out of a moving truck): it tumbles head over heels that way.
+		const FVector Along = FVector(LaunchVelocity.X, LaunchVelocity.Y, 0.0f);
+		bRagdollRolling = false;
+		if (Along.Size() > RagdollTumbleMinSpeed)
+		{
+			MeshComponent->SetAllPhysicsAngularVelocityInRadians(FVector::CrossProduct(FVector::UpVector, Along.GetSafeNormal())
+				* Along.Size() * RagdollTumblePerSpeed);
+			// ...and keeps rolling along the ground afterwards (UpdateRagdollRoll), as far as the speed carries it.
+			// Only out of a moving truck (진우): a box hit keeps its approved fling (15차) and does not roll on.
+			bRagdollRolling = bRagdollKeepsRolling && bRollAlongGround;
+		}
+		if (bRagdollRolling)
+		{
+			bRagdollRollGrounded = false;
+			RagdollRollSpeed = Along.Size();
+			RagdollRollDirection = Along.GetSafeNormal();
+			for (FBodyInstance* Body : MeshComponent->Bodies)
+			{
+				if (Body)
+				{
+					Body->AngularDamping = RagdollRollAngularDamping;
+					Body->UpdateDampingProperties();
+				}
+			}
+		}
+		if (FirstPersonArms)
+		{
+			FirstPersonArms->SetVisibility(false);
+		}
+	}
+
+	// The capsule goes with the body: it stops walking (flying at zero speed, so input cannot move it) and the owner
+	// moves it along with the pelvis. The server takes the remote owner's position a moment later, once moves sent
+	// before the ragdoll (from before a teleport) have arrived.
+	UCharacterMovementComponent* Movement = GetCharacterMovement();
+	if (Movement && (IsLocallyControlled() || HasAuthority()) && !bRagdollMovementHeld)
+	{
+		bRagdollMovementHeld = true;
+		RagdollSavedMaxFlySpeed = Movement->MaxFlySpeed;
+		Movement->StopMovementImmediately();
+		Movement->SetMovementMode(MOVE_Flying);
+		Movement->MaxFlySpeed = 0.0f;
+	}
+	if (HasAuthority() && !IsLocallyControlled())
+	{
+		GetWorldTimerManager().SetTimer(RagdollAuthorityTimerHandle, this, &AWeirdPackageCharacter::AcceptOwnerRagdollPosition, 0.3f, false);
+	}
+	if (HasAuthority() && !bRagdollPersistent)
+	{
+		GetWorldTimerManager().SetTimer(RagdollTimerHandle, this, &AWeirdPackageCharacter::ForceEndRagdoll, RagdollMaxTime + 1.5f, false);
+	}
+	else
+	{
+		GetWorldTimerManager().ClearTimer(RagdollTimerHandle);
+	}
+	return true;
+}
+
+void AWeirdPackageCharacter::AcceptOwnerRagdollPosition()
+{
+	UCharacterMovementComponent* Movement = GetCharacterMovement();
+	if (bRagdolling && Movement && HasAuthority() && !IsLocallyControlled())
+	{
+		Movement->bIgnoreClientMovementErrorChecksAndCorrection = true;
+		Movement->bServerAcceptClientAuthoritativePosition = true;
+	}
+}
+
+void AWeirdPackageCharacter::UpdateRagdoll(float DeltaSeconds)
+{
+	USkeletalMeshComponent* MeshComponent = GetMesh();
+	if (!MeshComponent || !MeshComponent->IsSimulatingPhysics())
+	{
+		return;
+	}
+	RagdollElapsed += DeltaSeconds;
+
+	// Heavier: extra gravity on every limp body part.
+	const float ExtraGravity = GetWorld()->GetGravityZ() * (RagdollGravityScale - 1.0f);
+	if (!FMath::IsNearlyZero(ExtraGravity))
+	{
+		for (FBodyInstance* Body : MeshComponent->Bodies)
+		{
+			if (Body)
+			{
+				Body->AddForce(FVector(0.0f, 0.0f, ExtraGravity), true, true);
+			}
+		}
+	}
+
+	UpdateRagdollRoll(MeshComponent, DeltaSeconds);
+
+	static const FName PelvisBone(TEXT("pelvis"));
+	const FVector Pelvis = MeshComponent->GetBoneLocation(PelvisBone);
+	if (!IsLocallyControlled())
+	{
+		// Other machines simulate their own copy of the limp body, which drifts from the owner's. Pull it gently
+		// toward the replicated capsule (where the owner's body lies), so it gets up where everybody saw it land.
+		FVector Drift = GetActorLocation() - Pelvis;
+		Drift.Z = 0.0f;
+		const float Distance = Drift.Size();
+		if (RagdollElapsed > 0.3f && Distance > RagdollSyncSlack)
+		{
+			// A spring with damping (critically damped): without the damping term the body swung past the capsule and
+			// back, back and forth.
+			FVector RelativeVelocity = MeshComponent->GetPhysicsLinearVelocity(PelvisBone) - GetVelocity();
+			RelativeVelocity.Z = 0.0f;
+			const FVector Pull = (Drift / Distance * (Distance - RagdollSyncSlack) * RagdollSyncStrength
+				- RelativeVelocity * 2.0f * FMath::Sqrt(RagdollSyncStrength)).GetClampedToMaxSize(3000.0f);
+			for (FBodyInstance* Body : MeshComponent->Bodies)
+			{
+				if (Body)
+				{
+					Body->AddForce(Pull, true, true);
+				}
+			}
+		}
+		return;
+	}
+
+	// The capsule (and the owner's camera) follow the body: standing height above the floor under the pelvis.
+	const float HalfHeight = GetCapsuleComponent()->GetScaledCapsuleHalfHeight();
+	FVector Follow = Pelvis;
+	FHitResult Floor;
+	FCollisionQueryParams FloorParams(SCENE_QUERY_STAT(RagdollFloor), false, this);
+	if (GetWorld()->LineTraceSingleByChannel(Floor, Pelvis + FVector(0.0f, 0.0f, 30.0f), Pelvis - FVector(0.0f, 0.0f, 300.0f), ECC_WorldStatic, FloorParams))
+	{
+		Follow.Z = Floor.ImpactPoint.Z + HalfHeight + 2.0f;
+	}
+	// Only walls and floors stop it: the box that knocked the player over, other boxes or players lying around must
+	// not hold the capsule back, or it would get up where the hit happened instead of where the body rolled to.
+	const FCollisionShape Shape = FCollisionShape::MakeCapsule(FMath::Max(GetCapsuleComponent()->GetScaledCapsuleRadius() - 2.0f, 1.0f),
+		FMath::Max(HalfHeight - 2.0f, 1.0f));
+	FHitResult Block;
+	if (GetWorld()->SweepSingleByObjectType(Block, GetActorLocation(), Follow, FQuat::Identity,
+		FCollisionObjectQueryParams(ECC_WorldStatic), Shape, FloorParams) && Block.bBlockingHit)
+	{
+		Follow = Block.bStartPenetrating ? Follow : Block.Location;
+	}
+	SetActorLocation(Follow, false, nullptr, ETeleportType::None);
+
+	if (bRagdollPersistent || bRagdollEndRequested)
+	{
+		return;
+	}
+	const float PelvisSpeed = MeshComponent->GetPhysicsLinearVelocity(PelvisBone).Size();
+	RagdollRestTimer = PelvisSpeed < RagdollRestSpeed ? RagdollRestTimer + DeltaSeconds : 0.0f;
+	if ((RagdollElapsed >= RagdollMinTime && RagdollRestTimer >= RagdollRestHold) || RagdollElapsed >= RagdollMaxTime)
+	{
+		bRagdollEndRequested = true;
+		if (HasAuthority())
+		{
+			MulticastEndRagdoll();
+		}
+		else
+		{
+			ServerRequestEndRagdoll();
+		}
+	}
+}
+
+void AWeirdPackageCharacter::UpdateRagdollRoll(USkeletalMeshComponent* MeshComponent, float DeltaSeconds)
+{
+	if (!bRagdollRolling || DeltaSeconds <= 0.0f)
+	{
+		return;
+	}
+	static const FName PelvisBone(TEXT("pelvis"));
+	const FVector Pelvis = MeshComponent->GetBoneLocation(PelvisBone);
+	FCollisionQueryParams Params(SCENE_QUERY_STAT(RagdollRoll), false, this);
+	// Level geometry only, the two types the limp body itself collides with (StartCourierRagdoll): a trace by channel
+	// also hit the truck the body had just left, driving on right beside it, and ended the roll within 0.1 s; WorldStatic
+	// alone missed the warehouse floor, so the roll never touched the ground.
+	FCollisionObjectQueryParams Level;
+	Level.AddObjectTypesToQuery(ECC_WorldStatic);
+	Level.AddObjectTypesToQuery(ECC_WorldDynamic);
+
+	// A wall ahead ends the roll: the body just stops against it.
+	// From a little above the pelvis: rolling, it dips into the floor's collision now and then, and a trace from there
+	// hit the floor slab's own side and stopped the roll on open ground.
+	FHitResult Wall;
+	const FVector WallFrom = Pelvis + FVector(0.0f, 0.0f, 25.0f);
+	if (GetWorld()->LineTraceSingleByObjectType(Wall, WallFrom, WallFrom + RagdollRollDirection * (RagdollRollRadius + 25.0f), Level, Params)
+		&& !Wall.bStartPenetrating && FMath::Abs(Wall.ImpactNormal.Z) < 0.5f)
+	{
+		UE_LOG(LogTemp, Log, TEXT("[Ragdoll] %s roll stopped by %s after %.2fs at %.0f cm/s"), *GetName(),
+			*GetNameSafe(Wall.GetActor()), RagdollElapsed, RagdollRollSpeed);
+		RagdollRollSpeed = 0.0f;
+	}
+
+	// In the air the body flies on by itself; the roll only works on the ground.
+	FHitResult Floor;
+	const bool bOnGround = GetWorld()->LineTraceSingleByObjectType(Floor, Pelvis, Pelvis - FVector(0.0f, 0.0f, RagdollRollGroundGap), Level, Params);
+	if (bOnGround)
+	{
+		if (!bRagdollRollGrounded)
+		{
+			bRagdollRollGrounded = true;
+			UE_LOG(LogTemp, Log, TEXT("[Ragdoll] %s roll touched %s after %.2fs at %.0f cm/s"), *GetName(), *GetNameSafe(Floor.GetActor()),
+				RagdollElapsed, RagdollRollSpeed);
+		}
+		const float Along = MeshComponent->GetPhysicsLinearVelocity(PelvisBone) | RagdollRollDirection;
+		// The body moves along at exactly the roll speed: friction may not stop it sooner, and the spin (which pushes it
+		// on) may not carry it further. Left faster, it went 7.5-10 m instead of about 4.
+		const float Missing = RagdollRollSpeed - Along;
+		const FVector TargetSpin = FVector::CrossProduct(FVector::UpVector, RagdollRollDirection) * (RagdollRollSpeed / RagdollRollRadius);
+		const float SpinBlend = FMath::Min(8.0f * DeltaSeconds, 1.0f);
+		for (FBodyInstance* Body : MeshComponent->Bodies)
+		{
+			if (!Body)
+			{
+				continue;
+			}
+			Body->AddImpulse(RagdollRollDirection * Missing, true);
+			const FVector Spin = Body->GetUnrealWorldAngularVelocityInRadians();
+			Body->SetAngularVelocityInRadians(FMath::Lerp(Spin, TargetSpin, SpinBlend), false);
+		}
+	}
+
+	// From the first touch-down on it slows all the time, also in the short hops of tumbling over (which used to keep
+	// the full speed in the air).
+	if (bRagdollRollGrounded)
+	{
+		RagdollRollSpeed = FMath::Max(RagdollRollSpeed - RagdollRollDeceleration * DeltaSeconds, 0.0f);
+	}
+
+	if (RagdollRollSpeed < RagdollRollStopSpeed)
+	{
+		// Rolled out: the normal limp damping again, then it comes to rest and gets up (UpdateRagdoll).
+		UE_LOG(LogTemp, Log, TEXT("[Ragdoll] %s roll ended after %.2fs"), *GetName(), RagdollElapsed);
+		bRagdollRolling = false;
+		for (FBodyInstance* Body : MeshComponent->Bodies)
+		{
+			if (Body)
+			{
+				Body->AngularDamping = RagdollAngularDamping;
+				Body->UpdateDampingProperties();
+			}
+		}
+	}
+}
+
+void AWeirdPackageCharacter::ServerRequestEndRagdoll_Implementation()
+{
+	MulticastEndRagdoll();
+}
+
+void AWeirdPackageCharacter::ForceEndRagdoll()
+{
+	if (HasAuthority())
+	{
+		MulticastEndRagdoll();
+	}
+}
+
+void AWeirdPackageCharacter::MulticastEndRagdoll_Implementation()
+{
+	if (HealthComponent && HealthComponent->bIsDowned)
+	{
+		return;
+	}
+	EndCourierRagdoll();
+}
+
+void AWeirdPackageCharacter::RestoreMovementAfterRagdoll()
+{
+	GetWorldTimerManager().ClearTimer(RagdollAuthorityTimerHandle);
+	UCharacterMovementComponent* Movement = GetCharacterMovement();
+	if (!Movement)
+	{
+		return;
+	}
+	Movement->bIgnoreClientMovementErrorChecksAndCorrection = false;
+	Movement->bServerAcceptClientAuthoritativePosition = false;
+	if (bRagdollMovementHeld)
+	{
+		bRagdollMovementHeld = false;
+		Movement->MaxFlySpeed = RagdollSavedMaxFlySpeed;
+		Movement->SetMovementMode(MOVE_Falling);
+	}
+}
+
+void AWeirdPackageCharacter::EndCourierRagdoll()
+{
+	USkeletalMeshComponent* MeshComponent = GetMesh();
+	GetWorldTimerManager().ClearTimer(RagdollTimerHandle);
+	// A downed body stays down.
+	if (HealthComponent && HealthComponent->bIsDowned)
+	{
+		return;
+	}
+	RestoreMovementAfterRagdoll();
+	if (bRagdollRolling)
+	{
+		UE_LOG(LogTemp, Log, TEXT("[Ragdoll] %s got up while still rolling (touched ground=%d, roll speed %.0f)"), *GetName(),
+			bRagdollRollGrounded ? 1 : 0, RagdollRollSpeed);
+	}
+	bRagdollRolling = false;
+	if (!bRagdolling || !MeshComponent)
+	{
+		bRagdolling = false;
+		return;
+	}
+	bRagdolling = false;
+	UCourierAnimInstance* Anim = Cast<UCourierAnimInstance>(MeshComponent->GetAnimInstance());
+	FPoseSnapshot Snapshot;
+	if (Anim)
+	{
+		Anim->SnapshotPose(Snapshot);
+	}
+	const FTransform LimpComponentWorld = MeshComponent->GetComponentTransform();
+
+	MeshComponent->SetSimulatePhysics(false);
+	MeshComponent->SetAllBodiesSimulatePhysics(false);
+	MeshComponent->SetCollisionEnabled(RagdollSavedCollisionEnabled);
+	MeshComponent->SetCollisionObjectType(RagdollSavedObjectType);
+	MeshComponent->SetCollisionResponseToChannels(RagdollSavedResponses);
+	if (MeshComponent->GetAttachParent() != GetCapsuleComponent())
+	{
+		MeshComponent->AttachToComponent(GetCapsuleComponent(), FAttachmentTransformRules::KeepWorldTransform);
+	}
+	MeshComponent->SetRelativeTransform(RagdollSavedMeshRelative);
+	if (FirstPersonArms)
+	{
+		FirstPersonArms->SetVisibility(true);
+	}
+
+	// The snapshot is relative to where the mesh was while limp; re-express the root so the body starts exactly
+	// where it lies, then blends back up into the capsule's pose.
+	if (Anim && Snapshot.bIsValid && Snapshot.LocalTransforms.Num() > 0)
+	{
+		Snapshot.LocalTransforms[0] = Snapshot.LocalTransforms[0] * LimpComponentWorld * MeshComponent->GetComponentTransform().Inverse();
+		Anim->StartRagdollRecovery(Snapshot, RagdollRecoverBlendTime);
+	}
 }
 
 void AWeirdPackageCharacter::BeginPlay()
 {
 	Super::BeginPlay();
 	ApplyMovementSpeed();
+	if (FParse::Param(FCommandLine::Get(), TEXT("WPNoCarryBodyStop")))
+	{
+		bStopWalkingIntoHeldBox = false;
+	}
+	if (FParse::Param(FCommandLine::Get(), TEXT("WPNoRagdollRoll")))
+	{
+		bRagdollKeepsRolling = false;
+	}
+	// The body's physics asset exists for the stumble ragdoll only. Outside it the mesh has no collision, as before
+	// it had one: traces and held-box checks only ever see the capsule.
+	if (GetMesh() && GetMesh()->GetPhysicsAsset())
+	{
+		GetMesh()->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	}
+	// Where the body sits in the capsule; the ragdoll recovery puts it back here.
+	if (GetMesh())
+	{
+		RagdollSavedMeshRelative = GetMesh()->GetRelativeTransform();
+	}
+
 
 	TArray<UCameraComponent*> Cameras;
 	GetComponents(Cameras);
@@ -457,7 +1101,32 @@ void AWeirdPackageCharacter::BeginPlay()
 	if (Flashlight && Cameras.Num() > 0)
 	{
 		Flashlight->AttachToComponent(Cameras[0], FAttachmentTransformRules::SnapToTargetNotIncludingScale);
-		Flashlight->SetRelativeLocation(FVector(15.0f, 0.0f, -8.0f));
+		Flashlight->SetRelativeLocation(FlashlightOffset);
+	}
+
+	// First-person arms: the arms cut from the body mesh (same skeleton) on the camera, with their own AnimInstance.
+	if (FirstPersonArms)
+	{
+		bFirstPersonArmsReady = FirstPersonArmsMesh && GetMesh() && Cameras.Num() > 0 && !IsNetMode(NM_DedicatedServer);
+		if (bFirstPersonArmsReady)
+		{
+			FirstPersonArms->AttachToComponent(Cameras[0], FAttachmentTransformRules::SnapToTargetNotIncludingScale);
+			// Shoulder joints (CarryShoulderOffset.Z up the mesh) at FirstPersonShoulderOffset from the camera.
+			FirstPersonArms->SetRelativeScale3D(FVector(FirstPersonArmsScale));
+			FirstPersonArms->SetRelativeLocationAndRotation(FirstPersonShoulderOffset - FVector(0.0f, 0.0f, CarryShoulderOffset.Z * FirstPersonArmsScale),
+				GetMesh()->GetRelativeRotation());
+			FirstPersonArms->SetSkeletalMeshAsset(FirstPersonArmsMesh);
+			FirstPersonArms->SetAnimInstanceClass(GetMesh()->GetAnimClass() ? GetMesh()->GetAnimClass() : UCourierAnimInstance::StaticClass());
+			if (FirstPersonArmsDepthScale < 1.0f)
+			{
+				// Draw the arms over the world like a view model (same field of view, depth squeezed to the camera).
+				FirstPersonArms->SetFirstPersonPrimitiveType(EFirstPersonPrimitiveType::FirstPerson);
+				Cameras[0]->SetEnableFirstPersonScale(true);
+				Cameras[0]->SetFirstPersonScale(FirstPersonArmsDepthScale);
+			}
+		}
+		FirstPersonArms->SetVisibility(false);
+		FirstPersonArms->SetComponentTickEnabled(false);
 	}
 	if (Flashlight)
 	{
@@ -763,20 +1432,56 @@ void AWeirdPackageCharacter::UpdateHeldPackageInspection()
 
 bool AWeirdPackageCharacter::GetHeldPackageHandIKTargets(FTransform& LeftHandTarget, FTransform& RightHandTarget) const
 {
+	return GetHeldPackageHandIKTargetsInSpace(GetMesh(), LeftHandTarget, RightHandTarget);
+}
+
+bool AWeirdPackageCharacter::GetHeldPackageHandIKTargetsInSpace(const USceneComponent* Space, FTransform& LeftHandTarget, FTransform& RightHandTarget,
+	bool bFirstPersonGrips) const
+{
 	LeftHandTarget = FTransform::Identity;
 	RightHandTarget = FTransform::Identity;
 	const ADeliveryPackage* Package = IsValid(NetworkHeldComponent) ? Cast<ADeliveryPackage>(NetworkHeldComponent->GetOwner()) : nullptr;
-	if (!IsValid(Package) || !GetMesh() || (HealthComponent && HealthComponent->bIsDowned)
-		|| !Package->GetHandGripWorldTransforms(LeftHandTarget, RightHandTarget))
+	if (!IsValid(Package) || !Space || (HealthComponent && HealthComponent->bIsDowned)
+		|| !(bFirstPersonGrips ? GetFirstPersonGripWorldTransforms(LeftHandTarget, RightHandTarget)
+			: Package->GetHandGripWorldTransforms(LeftHandTarget, RightHandTarget, IsCarryingLowSideGrip())))
 	{
 		return false;
 	}
-	const FTransform& MeshWorld = GetMesh()->GetComponentTransform();
+	const FTransform& MeshWorld = Space->GetComponentTransform();
 	LeftHandTarget = LeftHandTarget.GetRelativeTransform(MeshWorld);
 	RightHandTarget = RightHandTarget.GetRelativeTransform(MeshWorld);
 	LeftHandTarget.SetScale3D(FVector::OneVector);
 	RightHandTarget.SetScale3D(FVector::OneVector);
 	return true;
+}
+
+bool AWeirdPackageCharacter::GetFirstPersonGripWorldTransforms(FTransform& LeftGrip, FTransform& RightGrip) const
+{
+	const ADeliveryPackage* Package = IsValid(NetworkHeldComponent) ? Cast<ADeliveryPackage>(NetworkHeldComponent->GetOwner()) : nullptr;
+	const USceneComponent* Camera = FirstPersonArms ? FirstPersonArms->GetAttachParent() : nullptr;
+	if (!IsValid(Package) || !Camera)
+	{
+		return false;
+	}
+	return Package->GetTopSideGripWorldTransforms(FirstPersonGripTopInset, FirstPersonGripNearInset,
+		Camera->GetComponentLocation().Z - FirstPersonGripBelowEye, LeftGrip, RightGrip);
+}
+
+bool AWeirdPackageCharacter::IsCarryingLowSideGrip() const
+{
+	const ADeliveryPackage* Package = IsValid(NetworkHeldComponent) ? Cast<ADeliveryPackage>(NetworkHeldComponent->GetOwner()) : nullptr;
+	return IsValid(Package) && Package->UsesLowSideGrip();
+}
+
+FRotator AWeirdPackageCharacter::GetCarryAimRotation(const FRotator& ViewRotation) const
+{
+	FRotator Aim = ViewRotation;
+	Aim.Pitch = FRotator::NormalizeAxis(Aim.Pitch);
+	if (IsCarryingLowSideGrip())
+	{
+		Aim.Pitch = FMath::Max(Aim.Pitch, -LowGripMaxLookDown);
+	}
+	return Aim;
 }
 
 void AWeirdPackageCharacter::GetEffectiveCarryOffsets(float& HoldDistance, float& DownOffset) const
@@ -806,17 +1511,22 @@ void AWeirdPackageCharacter::UpdateHeldPackageTarget(float DeltaSeconds)
 	PlayerController->GetPlayerViewPoint(ViewLocation, ViewRotation);
 	float HoldDistance, DownOffset;
 	GetEffectiveCarryOffsets(HoldDistance, DownOffset);
-	const FVector TargetLocation = ViewLocation
-		+ (ViewRotation.Vector() * HoldDistance)
-		- (FVector::UpVector * DownOffset);
 	// Boxes remain level so looking down naturally reveals their top shipping label.
 	const FRotator CarryRotation(0.0f, ViewRotation.Yaw, 0.0f);
+	const FVector TargetLocation = KeepHoldPointInReach(ViewLocation
+		+ (GetCarryAimRotation(ViewRotation).Vector() * HoldDistance)
+		- (FVector::UpVector * DownOffset), CarryRotation);
 
 	if (HasAuthority())
 	{
 		SetHeldPackageTarget(TargetLocation, CarryRotation);
 		return;
 	}
+
+	// The carrier's client drives its own copy of the box toward the same point (UpdateCarryPrediction).
+	HeldTargetLocation = KeepHoldPointClearOfBody(TargetLocation);
+	HeldTargetRotation = CarryRotation;
+	bHasHeldTarget = true;
 
 	HoldTargetUpdateAccumulator += DeltaSeconds;
 	const float UpdateInterval = 1.0f / HoldTargetUpdateRate;
@@ -825,6 +1535,86 @@ void AWeirdPackageCharacter::UpdateHeldPackageTarget(float DeltaSeconds)
 		HoldTargetUpdateAccumulator = 0.0f;
 		ServerUpdateHeldPackageTarget(TargetLocation, CarryRotation);
 	}
+}
+
+void AWeirdPackageCharacter::UpdateCarryPrediction(float DeltaSeconds)
+{
+	// During the short throw the server's own movement is shown (the wind-up and the release come from there).
+	ADeliveryPackage* Package = (!HasAuthority() && IsLocallyControlled() && HasHeldPackage() && bHasHeldTarget && NetworkHeldComponent
+		&& ThrowWindupTime < 0.0f) ? Cast<ADeliveryPackage>(NetworkHeldComponent->GetOwner()) : nullptr;
+	if (PredictedPackage.IsValid() && PredictedPackage.Get() != Package)
+	{
+		PredictedPackage->EndLocalCarryPrediction();
+		PredictedPackage = nullptr;
+	}
+	if (!Package)
+	{
+		if (!HasAuthority() && !HasHeldPackage())
+		{
+			bHasHeldTarget = false;
+			ThrowWindupTime = -1.0f;
+		}
+		// Not predicting: the client copy must not keep running the carry drive.
+		return;
+	}
+	if (!PredictedPackage.IsValid())
+	{
+		PredictedPackage = Package;
+		Package->BeginLocalCarryPrediction();
+	}
+	DriveHeldPackage(DeltaSeconds);
+}
+
+FVector AWeirdPackageCharacter::KeepHoldPointInReach(const FVector& TargetLocation, const FRotator& TargetRotation) const
+{
+	const ADeliveryPackage* Package = IsValid(NetworkHeldComponent) ? Cast<ADeliveryPackage>(NetworkHeldComponent->GetOwner()) : nullptr;
+	FTransform GripA, GripB;
+	// The hands keep the same grips at every view pitch (진우): only the box and the arms move.
+	if (CarryReach <= 0.0f || !IsValid(Package) || !Package->PackageMesh || !GetMesh()
+		|| !Package->GetHandGripWorldTransforms(GripA, GripB, IsCarryingLowSideGrip()))
+	{
+		return TargetLocation;
+	}
+	// Grip offsets from the box centre, turned to the carry rotation the box is heading for.
+	const FVector BoxNow = Package->PackageMesh->GetComponentLocation();
+	const FQuat Turn = TargetRotation.Quaternion() * Package->PackageMesh->GetComponentQuat().Inverse();
+	const FVector OffsetA = Turn.RotateVector(GripA.GetLocation() - BoxNow);
+	const FVector OffsetB = Turn.RotateVector(GripB.GetLocation() - BoxNow);
+	// Fixed reference shoulders: the animated ones sway with every step, which made the hold point (and the box and
+	// the hands on it) shake while walking.
+	const FTransform& MeshWorld = GetMesh()->GetComponentTransform();
+	const FVector ShoulderL = MeshWorld.TransformPosition(CarryShoulderOffset);
+	const FVector ShoulderR = MeshWorld.TransformPosition(FVector(CarryShoulderOffset.X, -CarryShoulderOffset.Y, CarryShoulderOffset.Z));
+	// Never pull closer than the box is kept from the body (KeepHoldPointClearOfBody), or it is pushed back out of reach.
+	const FVector Extent = NetworkHeldComponent->CalcBounds(FTransform(FQuat::Identity, FVector::ZeroVector, NetworkHeldComponent->GetComponentScale())).BoxExtent;
+	const double MeshZ = MeshWorld.GetLocation().Z;
+	const float ClearDistance = GetBodyFrontBetween(TargetLocation.Z - Extent.Z - MeshZ, TargetLocation.Z + Extent.Z - MeshZ)
+		+ Extent.X + HeldPackageBodyClearance + GetVelocity().Size2D() * HeldPackageClearancePerSpeed;
+	// Below the shoulders the box is pulled toward a point in front of the belly; above them (looking up) toward the
+	// shoulders themselves, so it stays high and the arms reach up to it instead of the box dropping.
+	const FVector ShoulderMid = (ShoulderL + ShoulderR) * 0.5f;
+	const FVector Forward = FRotator(0.0f, GetActorRotation().Yaw, 0.0f).Vector();
+	const float Above = FMath::Clamp((TargetLocation.Z - ShoulderMid.Z) / 40.0f, 0.0f, 1.0f);
+	// The body clearance only matters at body height: looking up, the box goes up close over the head.
+	const FVector Pivot = ShoulderMid + Forward * FMath::Lerp(FMath::Max(CarryReachPivotForward, ClearDistance), CarryReachPivotForwardHigh, Above)
+		+ FVector(0.0f, 0.0f, FMath::Lerp(CarryReachPivotUp, 0.0f, Above));
+
+	// Pull toward the pivot and keep clear of the capsule in turns (the server applies the same clearance), so the
+	// result satisfies both: a box that cannot be that high in reach settles lower in front of the face.
+	FVector Out = KeepHoldPointClearOfBody(TargetLocation);
+	for (int32 Iteration = 0; Iteration < 10; ++Iteration)
+	{
+		const FVector A = Out + OffsetA;
+		const FVector B = Out + OffsetB;
+		const bool bAOnLeft = FVector::Dist(A, ShoulderL) + FVector::Dist(B, ShoulderR) <= FVector::Dist(A, ShoulderR) + FVector::Dist(B, ShoulderL);
+		const float Excess = FMath::Max(FVector::Dist(A, bAOnLeft ? ShoulderL : ShoulderR), FVector::Dist(B, bAOnLeft ? ShoulderR : ShoulderL)) - CarryReach;
+		if (Excess <= 0.5f)
+		{
+			break;
+		}
+		Out = KeepHoldPointClearOfBody(Out + (Pivot - Out).GetSafeNormal() * FMath::Min(Excess, FVector::Dist(Pivot, Out)));
+	}
+	return Out;
 }
 
 void AWeirdPackageCharacter::SetHeldPackageTarget(const FVector& TargetLocation, const FRotator& TargetRotation)
@@ -895,6 +1685,8 @@ void AWeirdPackageCharacter::ReleaseHeldPackage()
 	HoldTargetUpdateAccumulator = 0.0f;
 	bHasHeldTarget = false;
 	HeldPackageHoldTime = 0.0f;
+	ThrowWindupTime = -1.0f;
+	GetWorldTimerManager().ClearTimer(ThrowReleaseTimerHandle);
 }
 
 void AWeirdPackageCharacter::ServerRequestGrabPackage_Implementation(ADeliveryPackage* Package)
@@ -960,6 +1752,11 @@ void AWeirdPackageCharacter::ServerInteractWithActor_Implementation(AActor* Inte
 	if (IInteractable::Execute_CanInteract(InteractableActor, this))
 	{
 		IInteractable::Execute_Interact(InteractableActor, this);
+		// Getting into the truck hides the body anyway; every other device gets a reach-and-press.
+		if (!GetAttachParentActor())
+		{
+			PlayCourierAction(ECourierAction::Interact);
+		}
 	}
 }
 
@@ -980,6 +1777,7 @@ void AWeirdPackageCharacter::ServerStoreHeldPackageInCargo_Implementation(ADeliv
 
 	ReleaseHeldPackage();
 	Truck->StorePackageInCargoSlot(HeldPackage, SlotIndex);
+	PlayCourierAction(ECourierAction::Interact);
 }
 
 void AWeirdPackageCharacter::ServerSetSprinting_Implementation(bool bNewSprinting)
@@ -1035,20 +1833,68 @@ void AWeirdPackageCharacter::ApplyFlashlightState()
 
 void AWeirdPackageCharacter::ThrowHeldPackage(const FVector& ThrowDirection)
 {
-	if (!HasAuthority() || !HasHeldPackage())
+	if (!HasAuthority() || !HasHeldPackage() || ThrowWindupTime >= 0.0f)
+	{
+		return;
+	}
+
+	// The box goes up over the head with the arms, then forward, and leaves the hands at the release moment.
+	PendingThrowDirection = ThrowDirection.GetSafeNormal();
+	if (PendingThrowDirection.IsNearlyZero())
+	{
+		PendingThrowDirection = GetActorForwardVector();
+	}
+	ThrowWindupTime = 0.0f;
+	PlayCourierAction(ECourierAction::Throw);
+	GetWorldTimerManager().SetTimer(ThrowReleaseTimerHandle, this, &AWeirdPackageCharacter::ReleaseThrow, ThrowReleaseTime, false);
+}
+
+void AWeirdPackageCharacter::ReleaseThrow()
+{
+	ThrowWindupTime = -1.0f;
+	if (!HasAuthority() || !HasHeldPackage() || (HealthComponent && HealthComponent->bIsDowned))
 	{
 		return;
 	}
 
 	UPrimitiveComponent* ThrownComponent = NetworkHeldComponent;
 	ReleaseHeldPackage();
-	if (IsValid(ThrownComponent))
+	if (ADeliveryPackage* Thrown = IsValid(ThrownComponent) ? Cast<ADeliveryPackage>(ThrownComponent->GetOwner()) : nullptr)
 	{
+		Thrown->MarkThrownBy(this, PendingThrowDirection);
+	}
+	if (IsValid(ThrownComponent) && ThrownComponent->IsSimulatingPhysics())
+	{
+		// The swing itself adds no speed: the box leaves with the carrier's motion plus the throw, as before.
+		ThrownComponent->SetPhysicsLinearVelocity(GetVelocity());
 		/** Bigger boxes fly shorter. */
 		const ADeliveryPackage* ThrownPackage = Cast<ADeliveryPackage>(ThrownComponent->GetOwner());
 		const float ThrowScale = ThrownPackage ? ThrownPackage->GetThrowScale() : 1.0f;
-		ThrownComponent->AddImpulse(ThrowDirection.GetSafeNormal() * PackageThrowImpulse * ThrowScale, NAME_None, true);
+		ThrownComponent->AddImpulse(PendingThrowDirection * PackageThrowImpulse * ThrowScale, NAME_None, true);
 	}
+}
+
+FVector AWeirdPackageCharacter::GetThrowWindupOffset() const
+{
+	if (ThrowWindupTime < 0.0f)
+	{
+		return FVector::ZeroVector;
+	}
+	const float Windup = FMath::Max(ThrowWindupDuration, 0.01f);
+	const float Release = FMath::Max(ThrowReleaseTime, Windup + 0.01f);
+	FVector Local;
+	if (ThrowWindupTime <= Windup)
+	{
+		Local = FMath::InterpEaseInOut(FVector::ZeroVector, ThrowWindupOffset, ThrowWindupTime / Windup, 2.0f);
+	}
+	else
+	{
+		Local = FMath::InterpEaseIn(ThrowWindupOffset, ThrowReleaseOffset, FMath::Clamp((ThrowWindupTime - Windup) / (Release - Windup), 0.0f, 1.0f), 2.0f);
+	}
+	// Heavier boxes swing less far.
+	const ADeliveryPackage* Package = IsValid(NetworkHeldComponent) ? Cast<ADeliveryPackage>(NetworkHeldComponent->GetOwner()) : nullptr;
+	const float Reach = Package ? FMath::Lerp(0.5f, 1.0f, Package->GetThrowScale()) : 1.0f;
+	return FRotator(0.0f, GetActorRotation().Yaw, 0.0f).RotateVector(Local * Reach);
 }
 
 void AWeirdPackageCharacter::ApplyHeldPhysicsState(UPrimitiveComponent* HeldComponent)
@@ -1089,8 +1935,28 @@ void AWeirdPackageCharacter::GetLifetimeReplicatedProps(TArray<FLifetimeProperty
 	DOREPLIFETIME(AWeirdPackageCharacter, bFlashlightOn);
 }
 
+void AWeirdPackageCharacter::Landed(const FHitResult& Hit)
+{
+	Super::Landed(Hit);
+	if (bStopMovementOnLanding)
+	{
+		bStopMovementOnLanding = false;
+		GetCharacterMovement()->DisableMovement();
+	}
+}
+
 void AWeirdPackageCharacter::HandlePlayerDowned()
 {
+	// OnRep_Downed also fires when health is reset.
+	if (!HealthComponent || !HealthComponent->bIsDowned)
+	{
+		return;
+	}
+
+	// Down for good: the body goes limp where it is, on every machine (OnDowned runs on the server and in OnRep).
+	// The capsule then follows the body (StartCourierRagdoll), so movement is not switched off below.
+	const bool bLimp = StartCourierRagdoll(0.0f, GetVelocity());
+
 	// Server owns the held physics object, so a downed player can never keep a package suspended.
 	if (HasAuthority())
 	{
@@ -1102,7 +1968,18 @@ void AWeirdPackageCharacter::HandlePlayerDowned()
 		ForceNetUpdate();
 	}
 
-	GetCharacterMovement()->DisableMovement();
+	// Downed in the air: keep falling to the ground first, so the capsule (and the camera) do not hang in the air.
+	if (bLimp)
+	{
+	}
+	else if (GetCharacterMovement()->IsFalling())
+	{
+		bStopMovementOnLanding = true;
+	}
+	else
+	{
+		GetCharacterMovement()->DisableMovement();
+	}
 
 	if (APlayerController* PlayerController = Cast<APlayerController>(GetController()))
 	{

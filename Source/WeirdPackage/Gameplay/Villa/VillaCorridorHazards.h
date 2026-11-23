@@ -98,9 +98,12 @@ public:
 
 	// --- Tuning (per hazard level where it says so) ---
 
-	/** Slippery: horizontal speed that makes a player slip (walk 500, sprint 800). */
+	/**
+	 * Slippery: horizontal speed that makes a player slip (walk 300, sprint 500): from level 1 sprinting slips, at
+	 * level 3 walking does too. Was 680/600/480, above the sprint speed, so only jump landings slipped (진우, 2026-11-19).
+	 */
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Villa Hazard|Slippery Floor|Level")
-	FYardHazardLevelValue SlipSpeedByLevel = FYardHazardLevelValue(680.0f, 600.0f, 480.0f);
+	FYardHazardLevelValue SlipSpeedByLevel = FYardHazardLevelValue(430.0f, 380.0f, 270.0f);
 
 	/** Seconds of sliding out of control after a slip (barely any steering, almost no friction). */
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Villa Hazard|Slippery Floor|Level")
@@ -123,6 +126,14 @@ public:
 
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Villa Hazard|Slippery Floor|Level")
 	FYardHazardLevelValue SlipDamageByLevel = FYardHazardLevelValue(5.0f, 8.0f, 10.0f);
+
+	/** Falling through to the floor below: arrive this high above it (less under a low ceiling), already limp. */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Villa Hazard|Collapsed Floor", meta = (ClampMin = "100.0"))
+	float VillaFallArrivalHeight = 230.0f;
+
+	/** Downward speed (cm/s) of the limp body when it appears in the room below. */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Villa Hazard|Collapsed Floor", meta = (ClampMin = "0.0"))
+	float VillaFallRagdollSpeed = 450.0f;
 
 	/** Landing from a fall faster than this (cm/s, downward) on the wet stretch also slips. */
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Villa Hazard|Slippery Floor", meta = (ClampMin = "0.0"))
