@@ -4,15 +4,20 @@
 
 #include "CoreMinimal.h"
 #include "GameFramework/Character.h"
+#include "CourierAnimInstance.h"
 #include "WeirdPackageCharacter.generated.h"
 
 class UInputAction;
 class UInputMappingContext;
 class UPhysicsHandleComponent;
+class UPhysicsConstraintComponent;
 class UPrimitiveComponent;
 class USceneComponent;
 class USpotLightComponent;
 class UWidgetComponent;
+class USkeletalMeshComponent;
+class UMaterialInterface;
+class USkeletalMesh;
 class UPlayerHealthComponent;
 class ADeliveryPackage;
 class ADeliveryTruck;
@@ -33,7 +38,7 @@ class WEIRDPACKAGE_API AWeirdPackageCharacter : public ACharacter
 	friend class UWeirdPackageAutoTestSubsystem;
 
 public:
-	AWeirdPackageCharacter();
+	AWeirdPackageCharacter(const FObjectInitializer& ObjectInitializer);
 
 	virtual float TakeDamage(float DamageAmount, FDamageEvent const& DamageEvent, AController* EventInstigator, AActor* DamageCauser) override;
 	virtual void Tick(float DeltaSeconds) override;
@@ -79,9 +84,189 @@ public:
 	UFUNCTION(BlueprintPure, Category = "Interaction")
 	bool HasHeldPackage() const;
 
+	/** Server: plays a one-shot body animation (throw, interact, hit, stumble) on every machine. Cosmetic only. */
+	UFUNCTION(BlueprintCallable, BlueprintAuthorityOnly, Category = "Animation")
+	void PlayCourierAction(ECourierAction Action);
+
 	/** Game-thread query for an AnimInstance. Outputs are in this character's skeletal-mesh component space. */
 	UFUNCTION(BlueprintPure, Category = "Interaction|Carry Animation")
 	bool GetHeldPackageHandIKTargets(FTransform& LeftHandTarget, FTransform& RightHandTarget) const;
+
+	/**
+	 * Same, in the space of Space (the first-person arms use their own component). bFirstPersonGrips asks for the
+	 * first-person grips instead (GetFirstPersonGripWorldTransforms).
+	 */
+	bool GetHeldPackageHandIKTargetsInSpace(const USceneComponent* Space, FTransform& LeftHandTarget, FTransform& RightHandTarget,
+		bool bFirstPersonGrips = false) const;
+
+	/** Where the owner's first-person hands hold the carried box (world): the part of its sides the camera can see. */
+	bool GetFirstPersonGripWorldTransforms(FTransform& LeftGrip, FTransform& RightGrip) const;
+
+	/** True while the held box is hugged low with the hands on its sides (medium / large boxes, or a small one overhead). */
+	UFUNCTION(BlueprintPure, Category = "Interaction|Carry Animation")
+	bool IsCarryingLowSideGrip() const;
+
+	/** True from the throw press until the box leaves the hands (the wind-up carries it over the head first). */
+	UFUNCTION(BlueprintPure, Category = "Interaction")
+	bool IsThrowWindingUp() const { return ThrowWindupTime >= 0.0f; }
+
+	/**
+	 * Server: the body goes limp on every machine for Duration seconds (0 or less = until health is reset), starting
+	 * at the actor's current location with this velocity, then gets back up. Cosmetic only: the capsule is unaffected.
+	 */
+	UFUNCTION(BlueprintCallable, BlueprintAuthorityOnly, Category = "Animation|Ragdoll")
+	void PlayRagdoll(float Duration, FVector LaunchVelocity, bool bRollAlongGround = false);
+
+	/** Stumbles throw the body into a ragdoll for this long, then it blends back to the normal pose. Cosmetic only. */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Animation|Ragdoll")
+	bool bRagdollOnStumble = true;
+
+	/** Minimum ragdoll time of a stumble (it lasts until the body lies still, see RagdollRestSpeed). */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Animation|Ragdoll", meta = (ClampMin = "0.1"))
+	float StumbleRagdollTime = 0.8f;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Animation|Ragdoll", meta = (ClampMin = "0.05"))
+	float RagdollRecoverBlendTime = 0.5f;
+
+	/** Extra launch (cm/s) on top of the body's own velocity when it goes limp: a small hop so it tips over. */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Animation|Ragdoll")
+	FVector RagdollKick = FVector(0.0f, 0.0f, 100.0f);
+
+	/**
+	 * A ragdoll lasts at least its minimum time (StumbleRagdollTime, ImpactRagdollTime, ...), then ends once the body
+	 * has lain still (pelvis slower than RagdollRestSpeed for RagdollRestHold seconds), and never longer than
+	 * RagdollMaxTime. The player who owns the body decides; everybody gets up together.
+	 */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Animation|Ragdoll", meta = (ClampMin = "0.5"))
+	float RagdollMaxTime = 5.0f;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Animation|Ragdoll", meta = (ClampMin = "1.0"))
+	float RagdollRestSpeed = 40.0f;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Animation|Ragdoll", meta = (ClampMin = "0.0"))
+	float RagdollRestHold = 0.3f;
+
+	/** Weight: gravity on the limp body is this many times normal, and its swinging is damped, so it drops and settles heavily. */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Animation|Ragdoll", meta = (ClampMin = "1.0"))
+	float RagdollGravityScale = 1.35f;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Animation|Ragdoll", meta = (ClampMin = "0.0"))
+	float RagdollLinearDamping = 0.2f;
+
+	/** 8 stopped the body from rolling at all (out of a moving truck it just slid); 2 spun it like a ball. */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Animation|Ragdoll", meta = (ClampMin = "0.0"))
+	float RagdollAngularDamping = 3.0f;
+
+	/** A ragdoll launched along the ground faster than RagdollTumbleMinSpeed starts tumbling forward: rad/s per cm/s. */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Animation|Ragdoll", meta = (ClampMin = "0.0"))
+	float RagdollTumblePerSpeed = 0.008f;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Animation|Ragdoll", meta = (ClampMin = "0.0"))
+	float RagdollTumbleMinSpeed = 250.0f;
+
+	/**
+	 * A tumbling body (launched faster than RagdollTumbleMinSpeed) keeps rolling along the ground instead of stopping at
+	 * the second touch-down (friction and damping used to stop it there). While on the ground its rolling speed drops by
+	 * this much per second, so it rolls v^2 / (2 * this) far: 400 cm/s out of the truck rolls about 3 m, faster further.
+	 */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Animation|Ragdoll", meta = (ClampMin = "1.0"))
+	float RagdollRollDeceleration = 270.0f;
+
+	/** Off: the old behaviour (stops at the second touch-down). -WPNoRagdollRoll turns it off (autotest before/after). */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Animation|Ragdoll")
+	bool bRagdollKeepsRolling = true;
+
+	/** Rolling turns the body head over heels at speed / this radius (cm, about the round body's). */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Animation|Ragdoll", meta = (ClampMin = "1.0"))
+	float RagdollRollRadius = 35.0f;
+
+	/** Angular damping while rolling (RagdollAngularDamping again once it has slowed below RagdollRollStopSpeed). */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Animation|Ragdoll", meta = (ClampMin = "0.0"))
+	float RagdollRollAngularDamping = 0.3f;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Animation|Ragdoll", meta = (ClampMin = "0.0"))
+	float RagdollRollStopSpeed = 60.0f;
+
+	/** The pelvis counts as on the ground (rolling) within this height (cm) of the floor under it. */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Animation|Ragdoll", meta = (ClampMin = "1.0"))
+	float RagdollRollGroundGap = 60.0f;
+
+	/**
+	 * Other players' copy of a limp body is pulled toward the owner's capsule once it drifts further than the slack
+	 * (cm), with this acceleration per cm (1/s^2), so everybody sees it lie and get up in the same place.
+	 */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Animation|Ragdoll", meta = (ClampMin = "0.0"))
+	float RagdollSyncSlack = 10.0f;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Animation|Ragdoll", meta = (ClampMin = "0.0"))
+	float RagdollSyncStrength = 60.0f;
+
+	/**
+	 * The owner's own arms (first person, like an FPS view model): the body mesh again, attached to the camera so it
+	 * turns with the view, with its own AnimInstance (hand IK onto the carried box, or a ready pose low in the view)
+	 * and materials that hide everything but the arms. Seen only by the owning player; the full body stays hidden
+	 * from its owner.
+	 */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Animation|First Person")
+	TObjectPtr<USkeletalMeshComponent> FirstPersonArms;
+
+	/**
+	 * Where the arms' shoulders sit relative to the camera (cm, X forward, Z up). Like Big Walk: beside the camera and a
+	 * little below it, at about the same depth, so the arms come in from the sides of the screen (the shoulders' side
+	 * distance is the mesh's, 32 cm, times FirstPersonArmsScale).
+	 */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Animation|First Person")
+	FVector FirstPersonShoulderOffset = FVector(2.0f, 0.0f, -15.0f);
+
+	/** The first-person arms are drawn at this size: thinner and shorter, like a view model (the IK still reaches). */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Animation|First Person", meta = (ClampMin = "0.1", ClampMax = "2.0"))
+	float FirstPersonArmsScale = 0.7f;
+
+	/**
+	 * The first-person arms use the engine's first-person rendering: drawn squeezed towards the camera by this depth
+	 * factor, so the world (the held box's top, walls) never covers or cuts them. The hands grip the box sides, which a
+	 * camera above would otherwise see hidden behind the box's top face, as if they were inside it. 1 = off.
+	 * Too small pushes the arms inside the camera's near clip plane and they vanish (0.2 left only the fingertips).
+	 * Off by default: drawn over the box, hands on its sides looked like they floated in front of it, not holding it.
+	 */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Animation|First Person", meta = (ClampMin = "0.01", ClampMax = "1.0"))
+	float FirstPersonArmsDepthScale = 1.0f;
+
+	/**
+	 * First-person grips on the box sides. The camera is behind and above the box, between the hands, so the box hides
+	 * hands low or far back on its sides (they looked like they were inside it). The fingers point up along the
+	 * forearm, so with the wrists only 5 cm down they lay over the top face. The wrists sit TopInset cm below the
+	 * top edge and NearInset cm back from the near face (at most halfway), and never higher than BelowEye cm under the
+	 * camera (big boxes reach above the eyes). On boxes wider than the shoulders the hands wrap the near corners.
+	 */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Animation|First Person", meta = (ClampMin = "0.0"))
+	float FirstPersonGripTopInset = 12.0f;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Animation|First Person", meta = (ClampMin = "0.0"))
+	float FirstPersonGripNearInset = 10.0f;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Animation|First Person", meta = (ClampMin = "0.0"))
+	float FirstPersonGripBelowEye = 25.0f;
+
+	/**
+	 * Arms-only mesh cut from the body (blender_courier_fp_arms.py + run_courier_fp_arms_import_editor.py, on the body's
+	 * skeleton, cut ends capped). Without it the first-person arms stay hidden.
+	 */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Animation|First Person")
+	TObjectPtr<USkeletalMesh> FirstPersonArmsMesh;
+
+	/** Flashlight position relative to the camera: in front of the cap brim, so the bobbing head never shades it. */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Equipment|Flashlight")
+	FVector FlashlightOffset = FVector(42.0f, 0.0f, -10.0f);
+
+	/** Minimum ragdoll time after jumping or falling out of a moving truck, and after falling through a villa floor. */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Animation|Ragdoll", meta = (ClampMin = "0.1"))
+	float ImpactRagdollTime = 1.0f;
+
+	UFUNCTION(BlueprintPure, Category = "Animation|Ragdoll")
+	bool IsRagdolling() const { return bRagdolling; }
+
+	virtual void Landed(const FHitResult& Hit) override;
 
 	/** The held package currently under the local player's center-of-view inspection ray. */
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Interaction|Inspection")
@@ -135,9 +320,25 @@ protected:
 	void UpdateHeldPackageInspection();
 	void UpdateHeldPackageTarget(float DeltaSeconds);
 	void GetEffectiveCarryOffsets(float& HoldDistance, float& DownOffset) const;
+	/** View rotation used to place the held box: the real view, with the look-down limit for boxes held from below. */
+	FRotator GetCarryAimRotation(const FRotator& ViewRotation) const;
 	void SetHeldPackageTarget(const FVector& TargetLocation, const FRotator& TargetRotation);
 	bool CanServerGrabPackage(const ADeliveryPackage* Package) const;
 	void ReleaseHeldPackage();
+
+	UFUNCTION(NetMulticast, Unreliable)
+	void MulticastPlayCourierAction(ECourierAction Action);
+
+	/** At: where the server had the actor, so a client that has not received a teleport yet still drops the body there. */
+	UFUNCTION(NetMulticast, Reliable)
+	void MulticastPlayRagdoll(FVector_NetQuantize At, FVector_NetQuantize10 LaunchVelocity, float Duration, bool bRollAlongGround);
+
+	/** Everybody's copy of the body gets up (sent by the server when the owner reports the body lies still). */
+	UFUNCTION(NetMulticast, Reliable)
+	void MulticastEndRagdoll();
+
+	UFUNCTION(Server, Reliable)
+	void ServerRequestEndRagdoll();
 
 	UFUNCTION(Server, Reliable)
 	void ServerRequestGrabPackage(ADeliveryPackage* Package);
@@ -209,6 +410,54 @@ protected:
 	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "Interaction", meta = (ClampMin = "0.0"))
 	float PackageCarryDownOffset = 45.0f;
 
+	/** A box hugged low (medium / large) follows the view down only this far (degrees below level). */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "Interaction", meta = (ClampMin = "0.0", ClampMax = "89.0"))
+	float LowGripMaxLookDown = 10.0f;
+
+	/**
+	 * The hold point is pulled toward the shoulders until both grips are within this distance (cm) of them, so the
+	 * hands hold the box in the same place whatever the view pitch (looking up used to lift a small box out of reach).
+	 * The arm is about 62 cm; the hand reaches a few cm further. 0 = off.
+	 */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "Interaction|Carry", meta = (ClampMin = "0.0"))
+	float CarryReach = 62.0f;
+
+	/** Left shoulder joint in the body mesh's space (the right one is mirrored in Y). */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "Interaction|Carry")
+	FVector CarryShoulderOffset = FVector(0.0f, 32.0f, 119.5f);
+
+	/**
+	 * An out-of-reach hold point moves toward a point this far (cm) in front of the shoulders, at shoulder height, so a
+	 * box pulled in from below stays in front of the round belly instead of being pushed back out of reach by it.
+	 */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "Interaction|Carry", meta = (ClampMin = "0.0"))
+	float CarryReachPivotForward = 55.0f;
+
+	/** Height of that point relative to the shoulders (cm): a little lower keeps the box under the cap's brim. */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "Interaction|Carry")
+	float CarryReachPivotUp = -10.0f;
+
+	/** The same point for a box held above the shoulders (looking up): closer in, at shoulder height. */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "Interaction|Carry", meta = (ClampMin = "0.0"))
+	float CarryReachPivotForwardHigh = 15.0f;
+
+	/**
+	 * Throw: the box first goes up and back over the head with the arms (offset from the hold point, cm, X along the
+	 * view, Z up), then forward, and leaves the hands at ThrowReleaseTime, matching AN_A1_Throw.
+	 */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "Interaction|Throw")
+	FVector ThrowWindupOffset = FVector(-8.0f, 0.0f, 55.0f);
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "Interaction|Throw")
+	FVector ThrowReleaseOffset = FVector(22.0f, 0.0f, 22.0f);
+
+	/** Seconds to reach the wind-up offset, and the release moment (seconds after the press). */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "Interaction|Throw", meta = (ClampMin = "0.01"))
+	float ThrowWindupDuration = 0.18f;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "Interaction|Throw", meta = (ClampMin = "0.02"))
+	float ThrowReleaseTime = 0.30f;
+
 	/** Length of the center-of-view ray used to inspect a held package. */
 	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "Interaction|Inspection", meta = (ClampMin = "1.0"))
 	float PackageInspectionTraceDistance = 250.0f;
@@ -255,15 +504,60 @@ protected:
 	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "Interaction|Carry", meta = (ClampMin = "0.0"))
 	float HeldPackageBreakDistance = 100.0f;
 
-	/** Gap (cm) kept between the carrier's capsule and the hold point, so looking down never aims the box into the body. */
+	/**
+	 * Front of the courier's body (Y, cm from the capsule axis) by height in the mesh (X, cm from the feet), from its torso
+	 * outline (blender_courier_body_profile.py). The carried box stays in front of it instead of the round capsule, so
+	 * above the belly it comes in close to the chest and the arms can bend and lift it. The cap brim (34 cm at 151)
+	 * is left out: it is thin and would keep the box out of reach in front of the face.
+	 */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "Interaction|Carry")
+	TArray<FVector2D> BodyFrontProfile = {
+		FVector2D(0.0, 30.0), FVector2D(43.0, 30.0), FVector2D(49.0, 32.0), FVector2D(55.0, 35.0), FVector2D(61.0, 37.0),
+		FVector2D(67.0, 40.0), FVector2D(79.0, 40.0), FVector2D(85.0, 39.0), FVector2D(91.0, 38.0), FVector2D(97.0, 36.0),
+		FVector2D(103.0, 34.0), FVector2D(109.0, 32.0), FVector2D(115.0, 30.0), FVector2D(121.0, 26.0), FVector2D(127.0, 23.0),
+		FVector2D(133.0, 22.0), FVector2D(145.0, 20.0), FVector2D(151.0, 22.0), FVector2D(157.0, 18.0), FVector2D(163.0, 15.0),
+		FVector2D(170.0, 0.0) };
+
+	/** Gap (cm) kept between the carrier's body (BodyFrontProfile) and the box, so looking down never aims the box into the body. */
 	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "Interaction|Carry", meta = (ClampMin = "0.0"))
 	float HeldPackageBodyClearance = 5.0f;
 
+	/**
+	 * Extra gap per cm/s of walking speed: a moving box trails its hold point a little, and with the standing gap the
+	 * carrier kept bumping into it every step, which shook the view, the box and the hands (0.03 = +9 cm at 300).
+	 */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "Interaction|Carry", meta = (ClampMin = "0.0"))
+	float HeldPackageClearancePerSpeed = 0.03f;
+
+	/**
+	 * Walking into a wall with the box: the box does not collide with its carrier, so it would be pushed back into the body.
+	 * Instead, once it presses against something and is within this gap (cm) of the body front, the carrier cannot walk
+	 * toward it any more (UCourierMovementComponent). -WPNoCarryBodyStop turns it off (autotest before/after shots).
+	 */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "Interaction|Carry")
+	bool bStopWalkingIntoHeldBox = true;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "Interaction|Carry", meta = (ClampMin = "0.0"))
+	float HeldPackageBodyStopGap = 2.0f;
+
+public:
+	/**
+	 * How far (cm) the carried box has come into the carrier's body front (BodyFrontProfile, at the box's height), and
+	 * the horizontal direction from the carrier to it. Negative = still in front of the body. Returns false when nothing
+	 * is carried or the box is above the head.
+	 */
+	bool GetHeldPackageBodyDepth(float& OutDepth, FVector& OutDirection) const;
+	/** The carried box is held against something and back at the body front: no walking toward OutDirection (both machines). */
+	bool IsHeldPackageBlockingWalk(FVector& OutDirection) const;
+
+protected:
+
+	/** Short-legged courier: 300/500 matches AN_A1_Walk_Bouncy (84 cm/s at play rate 1) at a lively cadence (진우, 2026-11-19). */
 	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "Movement", meta = (ClampMin = "1.0"))
-	float WalkSpeed = 500.0f;
+	float WalkSpeed = 300.0f;
 
 	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "Movement", meta = (ClampMin = "1.0"))
-	float SprintSpeed = 800.0f;
+	float SprintSpeed = 500.0f;
 
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, ReplicatedUsing = OnRep_IsSprinting, Category = "Movement")
 	bool bIsSprinting = false;
@@ -278,15 +572,84 @@ protected:
 
 	float HoldTargetUpdateAccumulator = 0.0f;
 
+	/** Server: starts the throw wind-up; the box leaves the hands at ThrowReleaseTime (ReleaseThrow). */
 	void ThrowHeldPackage(const FVector& ThrowDirection);
+	void ReleaseThrow();
+	/** Server: wind-up offset (world) added to the hold point at this moment of the throw. */
+	FVector GetThrowWindupOffset() const;
 	void ApplyMovementSpeed();
 	void ApplyFlashlightState();
 	void ApplyHeldPhysicsState(UPrimitiveComponent* HeldComponent);
 	void RestoreHeldPhysicsState(UPrimitiveComponent* HeldComponent);
 	/** Server, every tick while carrying: drives the carried box toward the hold point with bounded force. */
 	void DriveHeldPackage(float DeltaSeconds);
-	/** Pushes a hold point out of the carrier's capsule so the box is never aimed into the body. */
+	/** Pushes a hold point out in front of the carrier's body (BodyFrontProfile) so the box is never aimed into it. */
 	FVector KeepHoldPointClearOfBody(const FVector& TargetLocation) const;
+	/** Carrier's own client: moves its copy of the carried box itself (see ADeliveryPackage::BeginLocalCarryPrediction). */
+	void UpdateCarryPrediction(float DeltaSeconds);
+	TWeakObjectPtr<ADeliveryPackage> PredictedPackage;
+
+	/** Pulls a hold point toward the shoulders until the box's grips are within CarryReach of them. */
+	FVector KeepHoldPointInReach(const FVector& TargetLocation, const FRotator& TargetRotation) const;
+
+	/** The carried box and its carrier's capsule do not collide (all machines): the box is kept out of the visible body instead (BodyFrontProfile). */
+	void UpdateHeldPackageBodyIgnore();
+	UPROPERTY(Transient)
+	TObjectPtr<UPhysicsConstraintComponent> HeldBodyIgnoreConstraint;
+	TWeakObjectPtr<UPrimitiveComponent> HeldBodyIgnoredComponent;
+	/** Last DriveHeldPackage on this machine found the carried box touching something (wall, truck, another box). */
+	bool bHeldPackagePressing = false;
+	/** How far (cm, from the capsule axis) the body sticks out in front between these mesh-space heights (BodyFrontProfile). */
+	float GetBodyFrontBetween(double LowZ, double HighZ) const;
+	/** Every tick while limp: heavier fall; the owner also moves the capsule along with the body and decides when it rests. */
+	void UpdateRagdoll(float DeltaSeconds);
+	/** Server: the owner never reported a rest (lost packets, left): get up anyway. */
+	void ForceEndRagdoll();
+	/** Server, a moment after a remote owner's body went limp: take the capsule position from that owner. */
+	void AcceptOwnerRagdollPosition();
+	void RestoreMovementAfterRagdoll();
+
+	/**
+	 * Cosmetic ragdoll on this machine (the capsule and gameplay are unaffected). Returns false without a physics asset.
+	 * Duration <= 0 keeps it limp until EndCourierRagdoll (downed).
+	 */
+	/** bRollAlongGround: keep rolling on along the ground afterwards (out of a moving truck, see RagdollRollDeceleration). */
+	bool StartCourierRagdoll(float Duration, const FVector& LaunchVelocity, bool bRollAlongGround = false);
+	void EndCourierRagdoll();
+
+	/** Every machine, while a tumbling ragdoll still rolls on: keeps its speed and spin (see RagdollRollDeceleration). */
+	void UpdateRagdollRoll(USkeletalMeshComponent* MeshComponent, float DeltaSeconds);
+	bool bRagdollRolling = false;
+	bool bRagdollRollGrounded = false;
+	float RagdollRollSpeed = 0.0f;
+	FVector RagdollRollDirection = FVector::ForwardVector;
+
+	float RagdollElapsed = 0.0f;
+	float RagdollMinTime = 0.0f;
+	float RagdollRestTimer = 0.0f;
+	bool bRagdollPersistent = false;
+	bool bRagdollEndRequested = false;
+	/** Movement was switched to the limp state (flying, no speed) on this machine. */
+	bool bRagdollMovementHeld = false;
+	float RagdollSavedMaxFlySpeed = 600.0f;
+	FTimerHandle RagdollAuthorityTimerHandle;
+	/** The first-person arms were set up (all materials found) and may be shown to the owner. */
+	bool bFirstPersonArmsReady = false;
+
+
+	/** Server: seconds since the throw was pressed, -1 when not throwing. */
+	float ThrowWindupTime = -1.0f;
+	FVector PendingThrowDirection = FVector::ForwardVector;
+	FTimerHandle ThrowReleaseTimerHandle;
+	/** Downed while in the air: movement stops on landing instead (the body must not hang in the air). */
+	bool bStopMovementOnLanding = false;
+
+	bool bRagdolling = false;
+	FTimerHandle RagdollTimerHandle;
+	FTransform RagdollSavedMeshRelative = FTransform::Identity;
+	FCollisionResponseContainer RagdollSavedResponses;
+	TEnumAsByte<ECollisionChannel> RagdollSavedObjectType = ECC_Pawn;
+	TEnumAsByte<ECollisionEnabled::Type> RagdollSavedCollisionEnabled = ECollisionEnabled::QueryOnly;
 
 	bool bHeldComponentHadGravity = true;
 	bool bHeldComponentWasSimulatingPhysics = true;

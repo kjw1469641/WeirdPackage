@@ -74,6 +74,63 @@ public:
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Package|Carry", meta = (ClampMin = "-50.0", ClampMax = "100.0"))
 	float CarryDownOffset = 0.0f;
 
+	/**
+	 * Medium and large boxes are hugged low, the way people carry a big parcel: each hand on a side face near the
+	 * bottom, toward the far end, elbows out. Small boxes keep the side grips at mid height.
+	 */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Package|Carry")
+	bool bLowSideGripForLargerSizes = true;
+
+	/** Low side grip: how far back from the near face the wrists sit, as a fraction of the box depth, capped in cm. */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Package|Carry", meta = (ClampMin = "0.0", ClampMax = "1.0"))
+	float LowGripDepthFraction = 0.4f;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Package|Carry", meta = (ClampMin = "0.0"))
+	float LowGripMaxDepth = 12.0f;
+
+	/**
+	 * Low side grip: wrist height above the bottom face (cm), capped at this fraction of the box height. 9 cm put the
+	 * hands at the bottom corner, arms hanging down to it in front of the belly (진우: "팔이 이상하다"); about a third up
+	 * the side brings them near shoulder height.
+	 */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Package|Carry", meta = (ClampMin = "0.0"))
+	float LowGripHeight = 28.0f;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Package|Carry", meta = (ClampMin = "0.0", ClampMax = "1.0"))
+	float LowGripMaxHeightFraction = 0.35f;
+
+	/** Low side grip: wrists this far outside the side faces (cm), so the palms rest on them instead of sinking in. */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Package|Carry")
+	float LowGripOutset = 3.0f;
+
+	/**
+	 * A thrown box that hits another player at ThrownHitMinSpeed or faster (within ThrownHitWindow seconds of the throw)
+	 * knocks them over: damage by size and a ragdoll launched along the box's path. Once per throw.
+	 */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Package|Throw Hit", meta = (ClampMin = "0.0"))
+	float ThrownHitWindow = 2.0f;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Package|Throw Hit", meta = (ClampMin = "0.0"))
+	float ThrownHitMinSpeed = 300.0f;
+
+	/** Damage for a small, medium and large box (X, Y, Z). */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Package|Throw Hit")
+	FVector ThrownHitDamage = FVector(8.0f, 14.0f, 20.0f);
+
+	/**
+	 * Ragdoll launch (cm/s) in the direction the box was thrown, plus this much up. 350/150 barely moved the victim
+	 * (진우: "거의 날아가지도 않는다").
+	 */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Package|Throw Hit", meta = (ClampMin = "0.0"))
+	float ThrownHitKnockback = 600.0f;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Package|Throw Hit", meta = (ClampMin = "0.0"))
+	float ThrownHitLift = 220.0f;
+
+	/** A box hugged low comes this much closer to the body (cm) so the short arms reach its sides. */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Package|Carry", meta = (ClampMin = "0.0"))
+	float LowHoldPullIn = 18.0f;
+
 	/** Box size (small, medium, large). Set before FinishSpawning on the server, or per instance in the editor. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, ReplicatedUsing = OnRep_PackageSize, Category = "Package|Size")
 	EPackageSize PackageSize = EPackageSize::Small;
@@ -131,9 +188,39 @@ public:
 	/** Server: grow back from the seated scale to full size after leaving a cargo slot. */
 	void StartCargoExitAnimation();
 
-	/** Current, visible package pose; hand IK must follow this instead of an unreplicated target anchor. */
+	/**
+	 * Current, visible package pose; hand IK must follow this instead of an unreplicated target anchor.
+	 * bForceLowSideGrip uses the low side grips on a small box too (held overhead).
+	 */
 	UFUNCTION(BlueprintPure, Category = "Package|Carry")
-	bool GetHandGripWorldTransforms(FTransform& LeftGrip, FTransform& RightGrip) const;
+	bool GetHandGripWorldTransforms(FTransform& LeftGrip, FTransform& RightGrip, bool bForceLowSideGrip = false) const;
+
+	/**
+	 * Side grips for the owner's first-person arms, where a camera behind and above the box can see them: TopInset cm
+	 * below the top face (but no higher than MaxWorldZ, for boxes reaching above the eyes) and NearInset cm back from
+	 * the near face (at most halfway), so on a box wider than the shoulders the hands wrap its near corners.
+	 */
+	bool GetTopSideGripWorldTransforms(float TopInset, float NearInset, double MaxWorldZ, FTransform& LeftGrip, FTransform& RightGrip) const;
+
+	/** Server: a player just threw this box; for ThrownHitWindow seconds it knocks over anyone else it hits. */
+	void MarkThrownBy(AWeirdPackageCharacter* Thrower, const FVector& Direction);
+
+	/**
+	 * Carrier's own client: while it carries this box it moves its copy itself (gravity off, driven to its hold
+	 * point exactly like the server does) and ignores the server's position updates unless they differ by more than
+	 * LocalCarryMaxError. The server stays authoritative; this only removes the stutter of network-rate updates (and
+	 * the sag of a client copy that still had gravity on) on the carrier's screen.
+	 */
+	void BeginLocalCarryPrediction();
+	void EndLocalCarryPrediction();
+	bool IsLocalCarryPredicted() const { return bLocalCarryPrediction; }
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Package|Carry", meta = (ClampMin = "1.0"))
+	float LocalCarryMaxError = 50.0f;
+
+	/** True when this box (medium / large) is hugged low with the hands on its sides near the bottom. */
+	UFUNCTION(BlueprintPure, Category = "Package|Carry")
+	bool UsesLowSideGrip() const;
 
 	/** Optional reusable data asset that configures this package's hidden rule. Replicated: restored packages set it at runtime. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Replicated, Category = "Package|Definition")
@@ -413,9 +500,19 @@ public:
 	UPROPERTY(BlueprintAssignable, Category = "Package|Events")
 	FDeliveryPackageWetnessChanged OnWetnessChanged;
 
+private:
+	/** Server: who threw this box and when (-1: not in flight from a throw). */
+	bool bLocalCarryPrediction = false;
+	bool bLocalCarryHadGravity = true;
+	TWeakObjectPtr<AWeirdPackageCharacter> ThrownBy;
+	float ThrownTime = -1.0f;
+	/** Horizontal throw direction: the victim flies this way (the box's own velocity at the hit has already bounced). */
+	FVector ThrownDirection = FVector::ZeroVector;
+
 protected:
 	virtual void BeginPlay() override;
 	virtual void Tick(float DeltaSeconds) override;
+	virtual void OnRep_ReplicatedMovement() override;
 	virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;
 
 	UFUNCTION()

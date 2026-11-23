@@ -745,6 +745,8 @@ void ADeliveryTruck::ApplyUnsafeExit(AWeirdPackageCharacter* ExitingCharacter, A
 		FDamageEvent ExitDamageEvent;
 		ExitingCharacter->TakeDamage(ExitDamage, ExitDamageEvent, ExitingController, this);
 	}
+	// Tumbling out of a moving truck: the body goes limp with the launch, then gets up.
+	ExitingCharacter->PlayRagdoll(ExitingCharacter->ImpactRagdollTime, LaunchVelocity, true);
 }
 
 bool ADeliveryTruck::FindExitLocation(const AWeirdPackageCharacter* ExitingCharacter, const USceneComponent* PreferredExitPoint, FVector& OutExitLocation) const

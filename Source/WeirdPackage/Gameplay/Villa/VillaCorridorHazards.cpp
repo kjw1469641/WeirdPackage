@@ -3,6 +3,7 @@
 #include "VillaCorridorHazards.h"
 
 #include "Components/BoxComponent.h"
+#include "Components/CapsuleComponent.h"
 #include "Components/PointLightComponent.h"
 #include "Components/PostProcessComponent.h"
 #include "Components/SceneComponent.h"
@@ -478,8 +479,11 @@ void AVillaCorridorHazards::Slip(AWeirdPackageCharacter* Character)
 	StunEndTimes.Add(Character, GetWorld()->GetTimeSeconds() + SlipStunByLevel.Get(HazardLevel));
 	StunnedCharacters.AddUnique(Character);
 	ApplyStunMovement();
-	// Feet go out: a little hop on in the running direction, then an almost frictionless slide.
-	Character->LaunchCharacter(FVector(Velocity.X, Velocity.Y, 0.0f) * SlipSlideBoost + FVector(0.0f, 0.0f, 120.0f), true, true);
+	// Feet go out: a little hop on in the running direction, then an almost frictionless slide. The body goes limp
+	// with it and gets up when the slide is over.
+	const FVector SlipLaunch = FVector(Velocity.X, Velocity.Y, 0.0f) * SlipSlideBoost + FVector(0.0f, 0.0f, 120.0f);
+	Character->LaunchCharacter(SlipLaunch, true, true);
+	Character->PlayRagdoll(FMath::Max(Character->StumbleRagdollTime, SlipStunByLevel.Get(HazardLevel) + 0.3f), SlipLaunch + Character->RagdollKick);
 	MulticastSlip(Character->GetActorLocation());
 	ForceNetUpdate();
 }
@@ -671,8 +675,21 @@ void AVillaCorridorHazards::FallThrough(AWeirdPackageCharacter* Character)
 	FVector Landing;
 	if (FindLandingPoint(Landing))
 	{
-		// Arrive a little above the floor below, still holding the package, then let it fall out of the hands.
-		Character->TeleportWithHeldPackage(FTransform(Character->GetActorRotation(), Landing + FVector(0.0f, 0.0f, 160.0f)));
+		// Arrive high in the room below (under its ceiling), still holding the package, then let it fall out of the
+		// hands. The body comes down limp and gets up after the impact.
+		float DropHeight = VillaFallArrivalHeight;
+		{
+			FHitResult CeilingHit;
+			FCollisionQueryParams CeilingParams(SCENE_QUERY_STAT(VillaFallCeiling), false, Character);
+			const FVector TraceStart = Landing + FVector(0.0f, 0.0f, 60.0f);
+			if (GetWorld()->LineTraceSingleByChannel(CeilingHit, TraceStart, Landing + FVector(0.0f, 0.0f, VillaFallArrivalHeight + 200.0f),
+				ECC_Visibility, CeilingParams))
+			{
+				const float HalfHeight = Character->GetCapsuleComponent() ? Character->GetCapsuleComponent()->GetScaledCapsuleHalfHeight() : 90.0f;
+				DropHeight = FMath::Clamp(CeilingHit.ImpactPoint.Z - Landing.Z - HalfHeight - 15.0f, 120.0f, VillaFallArrivalHeight);
+			}
+		}
+		Character->TeleportWithHeldPackage(FTransform(Character->GetActorRotation(), Landing + FVector(0.0f, 0.0f, DropHeight)));
 		if (IsValid(Package))
 		{
 			Character->ForceReleasePackage(Package);
@@ -683,6 +700,7 @@ void AVillaCorridorHazards::FallThrough(AWeirdPackageCharacter* Character)
 			}
 		}
 		UGameplayStatics::ApplyDamage(Character, FallDamageByLevel.Get(HazardLevel), nullptr, this, UDamageType::StaticClass());
+		Character->PlayRagdoll(Character->ImpactRagdollTime, FVector(0.0f, 0.0f, -VillaFallRagdollSpeed));
 		MulticastFall(From, Landing);
 		return;
 	}
