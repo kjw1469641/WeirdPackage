@@ -186,7 +186,6 @@ public:
 
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Animation|Ragdoll", meta = (ClampMin = "0.0"))
 	float RagdollRollStopSpeed = 60.0f;
-
 	/** The pelvis counts as on the ground (rolling) within this height (cm) of the floor under it. */
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Animation|Ragdoll", meta = (ClampMin = "1.0"))
 	float RagdollRollGroundGap = 60.0f;
@@ -481,15 +480,15 @@ protected:
 	 * boxes. How fast (1/s) the remaining distance to the hold point is closed.
 	 */
 	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "Interaction|Carry", meta = (ClampMin = "0.1"))
-	float HeldPackageFollowRate = 15.0f;
+	float HeldPackageFollowRate = 40.0f;  // 15 until 11-24: a fast mouse flick left the box behind (진우 PIE)
 
 	/** Top speed (cm/s) of a carried box moving toward the hold point. */
 	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "Interaction|Carry", meta = (ClampMin = "1.0"))
-	float HeldPackageMaxSpeed = 1500.0f;
+	float HeldPackageMaxSpeed = 4000.0f;  // 1500 until 11-24
 
 	/** Acceleration limit (cm/s^2) of the carry drive. */
 	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "Interaction|Carry", meta = (ClampMin = "1.0"))
-	float HeldPackageMaxAcceleration = 6000.0f;
+	float HeldPackageMaxAcceleration = 60000.0f;  // 6000 until 11-24 (free air only; pressing is still capped by HeldPackageMaxForce)
 
 	/**
 	 * Force limit (kg*cm/s^2, 100000 = 1000 N) while the carried box presses against something: how hard a player
@@ -500,11 +499,11 @@ protected:
 
 	/** How fast (1/s) a carried box turns back to the carry rotation. */
 	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "Interaction|Carry", meta = (ClampMin = "0.1"))
-	float HeldPackageRotationRate = 12.0f;
+	float HeldPackageRotationRate = 30.0f;  // 12 until 11-24
 
 	/** Angular acceleration limit (rad/s^2) of the carry drive. */
 	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "Interaction|Carry", meta = (ClampMin = "1.0"))
-	float HeldPackageMaxAngularAcceleration = 80.0f;
+	float HeldPackageMaxAngularAcceleration = 600.0f;  // 80 until 11-24
 
 	/** The box slips out of the hands once it is this much farther from the eyes than the hold point (snagged). 0 = never. */
 	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "Interaction|Carry", meta = (ClampMin = "0.0"))
@@ -574,7 +573,7 @@ protected:
 
 	/** Maximum client-to-server target updates per second while carrying. */
 	UPROPERTY(EditDefaultsOnly, Category = "Interaction", meta = (ClampMin = "1.0"))
-	float HoldTargetUpdateRate = 30.0f;
+	float HoldTargetUpdateRate = 60.0f;  // 30 until 11-24: the server copy (what others see) follows a flick more closely
 
 	float HoldTargetUpdateAccumulator = 0.0f;
 

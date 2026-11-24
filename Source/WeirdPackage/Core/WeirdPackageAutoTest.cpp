@@ -29,6 +29,9 @@
 #include "UnrealClient.h"
 #include "Misc/App.h"
 #include "Camera/CameraActor.h"
+#include "Camera/CameraComponent.h"
+#include "GameFramework/WorldSettings.h"
+#include "HAL/PlatformTime.h"
 
 namespace
 {
@@ -125,6 +128,13 @@ void UWeirdPackageAutoTestSubsystem::Tick(float DeltaTime)
 			Arms->VisibilityBasedAnimTickOption = EVisibilityBasedAnimTickOption::AlwaysTickPoseAndRefreshBones;
 		}
 	}
+	// "-WPAnimShowcase": instead of the test, the client walks, runs and carries in the warehouse while the host films it.
+	static const bool bShowcase = FParse::Param(FCommandLine::Get(), TEXT("WPAnimShowcase"));
+	if (bShowcase && MapKind == EMapKind::Warehouse)
+	{
+		bServer ? TickServerShowcase(DeltaTime) : TickClientShowcase(DeltaTime);
+		return;
+	}
 	if (MapKind == EMapKind::Warehouse)
 	{
 		bServer ? TickServerWarehouse(DeltaTime) : TickClientWarehouse(DeltaTime);
@@ -136,6 +146,153 @@ void UWeirdPackageAutoTestSubsystem::Tick(float DeltaTime)
 	if (bServer)
 	{
 		TickRagdollVideo(DeltaTime);
+	}
+}
+
+void UWeirdPackageAutoTestSubsystem::TickClientShowcase(float DeltaTime)
+{
+	AWeirdPackageCharacter* Me = GetLocalCharacter();
+	APlayerController* PlayerController = GetWorld()->GetFirstPlayerController();
+	if (!Me || !PlayerController)
+	{
+		return;
+	}
+	ShowcaseTime += DeltaTime;
+	const float T = ShowcaseTime - 3.0f;
+	if (T < 0.0f)
+	{
+		return;
+	}
+	// Empty-handed: stand, walk out, run out, run back. Then pick up the box the host laid at the start and walk and run
+	// with it. Times are game seconds (the host slows the game to a quarter while it films).
+	const bool bBack = T >= 7.0f && T < 11.0f;
+	const bool bWalk = (T >= 2.0f && T < 4.5f) || (T >= 12.5f && T < 15.0f);
+	const bool bRun = (T >= 4.5f && T < 7.0f) || bBack || (T >= 15.0f && T < 17.5f);
+	PlayerController->SetControlRotation(FRotator(0.0f, bBack ? 180.0f : 0.0f, 0.0f));
+	if (Me->bIsSprinting != bRun)
+	{
+		Me->SetSprinting(bRun);
+	}
+	if (bWalk || bRun)
+	{
+		Me->AddMovementInput(FRotator(0.0f, bBack ? 180.0f : 0.0f, 0.0f).Vector(), 1.0f);
+	}
+	ADeliveryPackage* Nearest = nullptr;
+	if (T >= 11.5f && !bShowcaseGrabbed && !Me->HasHeldPackage())
+	{
+		for (TActorIterator<ADeliveryPackage> It(GetWorld()); It; ++It)
+		{
+			if (!It->IsStoredInCargo() && (!Nearest || FVector::Dist(It->GetActorLocation(), Me->GetActorLocation()) < FVector::Dist(Nearest->GetActorLocation(), Me->GetActorLocation())))
+			{
+				Nearest = *It;
+			}
+		}
+	}
+	// Reach once the host has laid the box in front (within 300 cm), or give up waiting at T 13.
+	if (T >= 12.0f && !bShowcaseGrabbed && !Me->HasHeldPackage()
+		&& ((Nearest && FVector::Dist(Nearest->GetActorLocation(), Me->GetActorLocation()) < 300.0f) || T >= 13.0f))
+	{
+		bShowcaseGrabbed = true;
+		Log(FString::Printf(TEXT("SHOWCASE grab %s dist=%.0f"), *GetNameSafe(Nearest), Nearest ? FVector::Dist(Nearest->GetActorLocation(), Me->GetActorLocation()) : -1.0f));
+		if (Nearest)
+		{
+			Me->ServerRequestGrabPackage(Nearest);
+		}
+	}
+	if (T > 19.5f)
+	{
+		Log(TEXT("SHOWCASE client done"));
+		bActive = false;
+		FPlatformMisc::RequestExit(false);
+	}
+}
+
+void UWeirdPackageAutoTestSubsystem::TickServerShowcase(float DeltaTime)
+{
+	AWeirdPackageCharacter* Client = GetRemoteCharacter();
+	APlayerController* HostController = GetWorld()->GetFirstPlayerController();
+	ShowcaseTime += DeltaTime;
+	if (!Client || !HostController)
+	{
+		if (bShowcaseStarted || ShowcaseTime > 120.0f)
+		{
+			Log(FString::Printf(TEXT("SHOWCASE host done frames=%d"), ShowcaseFrame));
+			bActive = false;
+			FPlatformMisc::RequestExit(false);
+		}
+		return;
+	}
+	if (!bShowcaseStarted)
+	{
+		bShowcaseStarted = true;
+		ShowcaseStart = Client->GetActorLocation();
+		ShowcaseFacingYaw = Client->GetActorRotation().Yaw;
+		GetWorld()->GetWorldSettings()->SetTimeDilation(ShowcaseTimeDilation);
+		FActorSpawnParameters Params;
+		Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+		ShowcaseCamera = GetWorld()->SpawnActor<ACameraActor>(ShowcaseStart, FRotator::ZeroRotator, Params);
+		if (ShowcaseCamera.IsValid())
+		{
+			ShowcaseCamera->GetCameraComponent()->SetFieldOfView(40.0f);
+			HostController->SetViewTarget(ShowcaseCamera.Get());
+		}
+		Log(FString::Printf(TEXT("SHOWCASE start client=%s dilation=%.2f"), *Vec(ShowcaseStart), ShowcaseTimeDilation));
+	}
+	// Once the client has run back and stopped (it reaches for the box a second later), lay the box 110 cm in front of it
+	// wherever it stopped. Keyed to its motion, not a clock: the host's clock starts earlier than the client's
+	// (11-24 second take laid it at the very start and the client walked past it).
+	const float ClientT = ShowcaseTime - 3.0f;
+	const FVector ClientVelocity = Client->GetVelocity();
+	if (!bShowcaseSawRunBack && bShowcaseFacingFromMotion
+		&& FVector::DotProduct(ClientVelocity.GetSafeNormal2D(), FRotator(0.0f, ShowcaseFacingYaw, 0.0f).Vector()) < -0.7f
+		&& ClientVelocity.Size2D() > 300.0f)
+	{
+		bShowcaseSawRunBack = true;
+		Log(TEXT("SHOWCASE client running back"));
+	}
+	if (bShowcaseSawRunBack && ClientVelocity.Size2D() < 10.0f && !bShowcaseBoxMoved && !Client->HasHeldPackage())
+	{
+		bShowcaseBoxMoved = true;
+		ADeliveryPackage* Box = nullptr;
+		for (TActorIterator<ADeliveryPackage> It(GetWorld()); It; ++It)
+		{
+			if (!It->IsStoredInCargo() && !IsValid(It->HoldingCharacter) && (!Box || It->PackageSize < Box->PackageSize))
+			{
+				Box = *It;
+			}
+		}
+		// It faces the way it first walked out when it reaches for the box.
+		const FVector Ahead = FRotator(0.0f, ShowcaseFacingYaw, 0.0f).Vector();
+		PlacePackageOnFloor(Box, Client->GetActorLocation() + Ahead * 110.0f);
+		Log(FString::Printf(TEXT("SHOWCASE box %s laid in front of the client at %s"), *GetNameSafe(Box), *Vec(Client->GetActorLocation())));
+	}
+	// Once it walks out, the camera sides with the way it actually goes (the first take filmed its back all along).
+	if (!bShowcaseFacingFromMotion && ClientT > 2.5f && Client->GetVelocity().Size2D() > 50.0f)
+	{
+		bShowcaseFacingFromMotion = true;
+		ShowcaseFacingYaw = Client->GetVelocity().Rotation().Yaw;
+		Log(FString::Printf(TEXT("SHOWCASE walking out along yaw %.0f (actor yaw %.0f)"), ShowcaseFacingYaw, Client->GetActorRotation().Yaw));
+	}
+	if (ShowcaseCamera.IsValid())
+	{
+		// 600 cm off, 40 degrees right of the way the client faced at the start, following it (the front shows going
+		// out and carrying; the back shows running back).
+		const FVector Target = Client->GetActorLocation() + FVector(0.0f, 0.0f, 10.0f);
+		const FVector CameraLocation = Target + FRotator(0.0f, ShowcaseFacingYaw + 40.0f, 0.0f).Vector() * 600.0f + FVector(0.0f, 0.0f, 90.0f);
+		ShowcaseCamera->SetActorLocationAndRotation(CameraLocation, (Target - CameraLocation).Rotation());
+	}
+	if (ShowcaseTime - ShowcaseLastLog >= 1.0f)
+	{
+		ShowcaseLastLog = ShowcaseTime;
+		Log(FString::Printf(TEXT("SHOWCASE t=%.1f client=%s yaw=%.0f speed=%.0f holds=%d"), ClientT, *Vec(Client->GetActorLocation()),
+			Client->GetActorRotation().Yaw, Client->GetVelocity().Size2D(), Client->HasHeldPackage() ? 1 : 0));
+	}
+	// Frames on a real-time clock (the game runs at a quarter speed), numbered for ffmpeg.
+	const double Now = FPlatformTime::Seconds();
+	if (Now - ShowcaseLastShot >= 0.1 && ShowcaseFrame < 1500)
+	{
+		ShowcaseLastShot = Now;
+		Screenshot(*FString::Printf(TEXT("show_%04d"), ShowcaseFrame++));
 	}
 }
 
@@ -799,6 +956,15 @@ void UWeirdPackageAutoTestSubsystem::TickServerWarehouse(float DeltaTime)
 			bTrackedWasHeld = true;
 			TrackedPackage = Cast<ADeliveryPackage>(Held->GetOwner());
 			TickThirdPersonCarryShots(Client, DeltaTime);
+			// While the client flicks its view (over 300 deg/s): how far the real (server) box trails the hold point. Other
+			// players see this copy, and the carrier's arms reach for it (진우's PIE shot of an arm stuck out sideways).
+			const float ClientYaw = Client->GetBaseAimRotation().Yaw;
+			if (SrvLastClientYaw < 999.0f && DeltaTime > 0.0f
+				&& FMath::Abs(FRotator::NormalizeAxis(ClientYaw - SrvLastClientYaw)) / DeltaTime > 300.0f)
+			{
+				SrvFlickMaxGap = FMath::Max(SrvFlickMaxGap, static_cast<float>(FVector::Dist(Held->GetComponentLocation(), Client->HeldTargetLocation)));
+			}
+			SrvLastClientYaw = ClientYaw;
 			// Server's own view of how far the client's box comes into its body while pressing into something (the wall step).
 			float SrvDepth;
 			FVector SrvDirection;
@@ -852,6 +1018,7 @@ void UWeirdPackageAutoTestSubsystem::TickServerWarehouse(float DeltaTime)
 		{
 			Log(TEXT("SRV client released the box"));
 			Log(FString::Printf(TEXT("RESULT srv_wall_body_depth max=%.1f at_max(%s)"), SrvWallMaxBodyDepth, *SrvWallMaxDepthInfo));
+			Log(FString::Printf(TEXT("RESULT srv_carry_flick max_gap=%.1f (server box vs hold point while the client turns fast)"), SrvFlickMaxGap));
 			EndThirdPersonCarryShots();
 			SetStep(3);
 		}
@@ -1451,8 +1618,24 @@ void UWeirdPackageAutoTestSubsystem::TickClientWarehouse(float DeltaTime)
 				*M(GripA.GetLocation()), *M(GripB.GetLocation()),
 				*M(Me->GetMesh()->GetBoneLocation(TEXT("hand_L"))), *M(Me->GetMesh()->GetBoneLocation(TEXT("hand_R")))));
 		}
-		if (StepTime > 8.5f)
+		// Fast mouse flick (진우 PIE 11-24: "마우스를 빠르게 흔들면 상자가 잘 못 따라온다"): 720 deg/s of yaw for 0.5 s
+		// each way. How far the box trails the hold point here (the owner's own predicted copy); the host measures its copy.
+		if (StepTime > 8.5f && StepTime <= 9.8f)
 		{
+			FRotator Look = PlayerController->GetControlRotation();
+			Look.Pitch = 0.0f;
+			if (StepTime > 8.7f && StepTime <= 9.7f)
+			{
+				Look.Yaw += (StepTime <= 9.2f ? 720.0f : -720.0f) * DeltaTime;
+				FlickMaxGap = FMath::Max(FlickMaxGap, static_cast<float>(FVector::Dist(Held->GetComponentLocation(), Me->HeldTargetLocation)));
+				FlickMaxAngle = FMath::Max(FlickMaxAngle, static_cast<float>(FMath::Abs(FRotator::NormalizeAxis(Held->GetComponentRotation().Yaw - Look.Yaw))));
+			}
+			PlayerController->SetControlRotation(Look);
+		}
+		if (StepTime > 9.9f)
+		{
+			Log(FString::Printf(TEXT("RESULT carry_flick max_gap=%.1f max_yaw_behind=%.0f (box vs hold point while turning 720 deg/s, client copy)"),
+				FlickMaxGap, FlickMaxAngle));
 			FVector Mean = FVector::ZeroVector;
 			for (const FVector& Sample : StillSamples) { Mean += Sample; }
 			Mean /= FMath::Max(StillSamples.Num(), 1);

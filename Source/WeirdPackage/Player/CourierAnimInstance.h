@@ -272,11 +272,13 @@ public:
 	float FirstPersonShoulderSpread = 30.0f;
 
 	/**
-	 * Standing empty-handed (third person): the upper arms turn this many degrees down toward the body. The idle pose
-	 * keeps the arms off the round belly and they stuck out too far (진우: "어깨 각도 살짝만 내리자").
+	 * Empty-handed (third person; standing, walking and running, not while carrying): the upper arms turn by this many
+	 * degrees in component space. NEGATIVE brings them down toward the body: the 6 set on 11-22 ("어깨 각도 살짝만
+	 * 내리자") actually turned them out, which a 6/10/14 photo row showed on 11-24. 진우 chose -4 (2026-11-24) after
+	 * 0/-6 videos of idle, walk and run, and wanted it on walking and running too.
 	 */
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Courier|Idle")
-	float IdleArmLower = 6.0f;
+	float IdleArmLower = -4.0f;
 
 	/** First-person arms with empty hands: left wrist position relative to the camera (cm, X forward, Y right, Z up); the right one is mirrored. */
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Courier|First Person")
