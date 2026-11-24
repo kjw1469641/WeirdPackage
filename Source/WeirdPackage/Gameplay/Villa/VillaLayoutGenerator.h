@@ -270,9 +270,15 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Villa|Hazards", meta = (ClampMin = "0", ClampMax = "2"))
 	int32 DeepHazardLevelBonus = 1;
 
-	/** Floor trap hole length (cm): jumpable with a running jump, not with a walking one. */
+	/**
+	 * Floor trap hole length (cm): jumpable with a running jump, not with a walking one. A jump (JumpZVelocity 420,
+	 * gravity 1) stays 0.86 s in the air; with the capsule's width at take-off and landing (~70 cm) a walk (300) clears
+	 * about 325 cm and a run (500) about 500 cm. 520/560/600 were set for the old 500/800 speeds and could no longer be
+	 * jumped at all (진우 2026-11-24: fix only this one). Same place between the two limits as before, higher levels
+	 * nearer the running limit.
+	 */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Villa|Hazards")
-	FYardHazardLevelValue FloorTrapLengthByLevel = FYardHazardLevelValue(520.0f, 560.0f, 600.0f);
+	FYardHazardLevelValue FloorTrapLengthByLevel = FYardHazardLevelValue(340.0f, 365.0f, 395.0f);
 
 	/** Collapsed floor hole length (cm): beyond any jump, so the plank is the only way over. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Villa|Hazards")
