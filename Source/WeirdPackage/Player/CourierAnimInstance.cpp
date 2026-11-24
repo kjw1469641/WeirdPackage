@@ -4,6 +4,8 @@
 
 #include "GameFramework/CharacterMovementComponent.h"
 #include "UObject/ConstructorHelpers.h"
+#include "Misc/CommandLine.h"
+#include "Misc/Parse.h"
 #include "WeirdPackage/Player/PlayerHealthComponent.h"
 #include "WeirdPackage/Player/WeirdPackageCharacter.h"
 
@@ -316,7 +318,9 @@ void FCourierAnimInstanceProxy::PreUpdate(UAnimInstance* InAnimInstance, float D
 	LeftIdleArm.Alpha = IdleArmAlpha;
 	RightIdleArm.Alpha = IdleArmAlpha;
 	// First person: wide shoulders, fixed to the camera (the arms come in from the screen edges, outside the box).
-	ShoulderSpread = bFirstPerson ? Courier->FirstPersonShoulderSpread : 0.0f;
+	// Autotest: "-WPFpSpread=40" tries another width without a rebuild.
+	static const float SpreadOverride = []() { float Value = -1.0f; FParse::Value(FCommandLine::Get(), TEXT("WPFpSpread="), Value); return Value; }();
+	ShoulderSpread = bFirstPerson ? (SpreadOverride >= 0.0f ? SpreadOverride : Courier->FirstPersonShoulderSpread) : 0.0f;
 	LeftShoulderSpread.Translation = FVector(0.0, ShoulderSpread, 0.0);
 	RightShoulderSpread.Translation = FVector(0.0, -ShoulderSpread, 0.0);
 	LeftShoulderSpread.Alpha = ShoulderSpread > 0.01f ? 1.0f : 0.0f;

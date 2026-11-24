@@ -63,6 +63,7 @@ private:
 	float RagdollVideoAfter = 0.0f;
 	/** Server: puts the host's view on a camera looking at the client from YawOffset degrees off its facing. */
 	bool PlaceShotCamera(AWeirdPackageCharacter* Client, float YawOffset);
+	float LastShotFacingYaw = 1000.0f;
 
 	bool bActive = false;
 	TWeakObjectPtr<class ACameraActor> ShotCamera;
@@ -96,6 +97,8 @@ private:
 	bool bContestHostGrab1 = false;
 	bool bContestReport1 = false;
 	bool bContestReset = false;
+	/** The client was put back on its contest spot after the stumble ragdoll rolled it away. */
+	bool bContestRespot = false;
 	bool bContestHostGrab2 = false;
 	bool bContestReport2 = false;
 	bool bClientWasDriver = false;
@@ -118,6 +121,10 @@ private:
 	bool bExitRagdollSeen = false;
 	float ExitRagdollTravel = 0.0f;
 	float ExitRagdollMaxSpin = 0.0f;
+	/** Driving test: throttle up to this forward speed (cm/s) before coasting, and be at least this fast at the jump out
+	 *  (above the truck's safe exit speed of 300, so the tumble out is always tested). */
+	float DriveTargetSpeed = 480.0f;
+	float ExitTargetSpeed = 400.0f;
 	/** Truck speed at the jump, time limp, and when (s, travel cm) the roll handed over to the plain limp body. */
 	float ExitLaunchSpeed = 0.0f;
 	float ExitRagdollTime = 0.0f;

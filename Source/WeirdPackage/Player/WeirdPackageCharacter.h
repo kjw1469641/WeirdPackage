@@ -239,14 +239,20 @@ public:
 	 * top edge and NearInset cm back from the near face (at most halfway), and never higher than BelowEye cm under the
 	 * camera (big boxes reach above the eyes). On boxes wider than the shoulders the hands wrap the near corners.
 	 */
-	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Animation|First Person", meta = (ClampMin = "0.0"))
-	float FirstPersonGripTopInset = 12.0f;
+	/** Per box size (X small, Y medium, Z large; 진우 2026-11-24: "잡는 곳도 상자별로"). -WPFpTop=s,m,l overrides (autotest). */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Animation|First Person")
+	FVector FirstPersonGripTopInsetBySize = FVector(12.0, 12.0, 12.0);
 
-	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Animation|First Person", meta = (ClampMin = "0.0"))
-	float FirstPersonGripNearInset = 10.0f;
-
-	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Animation|First Person", meta = (ClampMin = "0.0"))
-	float FirstPersonGripBelowEye = 25.0f;
+	/** Per box size, like FirstPersonGripTopInsetBySize. -WPFpNear=s,m,l overrides (autotest). */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Animation|First Person")
+	FVector FirstPersonGripNearInsetBySize = FVector(10.0, 10.0, 10.0);
+	/**
+	 * Per box size (X small, Y medium, Z large): the wrists never higher than this many cm under the camera. -WPFpBelow=s,m,l
+	 * overrides. Large 60 (진우 chose "v2b", 2026-11-24): the large box is wider than the view, and at 25 the hands sat half
+	 * off the screen edge looking down; 35 cm lower they come fully into view beside the box.
+	 */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Animation|First Person")
+	FVector FirstPersonGripBelowEyeBySize = FVector(25.0, 25.0, 60.0);
 
 	/**
 	 * Arms-only mesh cut from the body (blender_courier_fp_arms.py + run_courier_fp_arms_import_editor.py, on the body's

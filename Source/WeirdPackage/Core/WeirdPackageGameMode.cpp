@@ -6,6 +6,8 @@
 #include "Engine/Engine.h"
 #include "Engine/OverlapResult.h"
 #include "Engine/World.h"
+#include "Misc/CommandLine.h"
+#include "Misc/Parse.h"
 #include "GameFramework/PlayerController.h"
 #include "GameFramework/PlayerState.h"
 #include "WeirdPackage/Gameplay/DeliveryPackage.h"
@@ -37,12 +39,15 @@ void AWeirdPackageGameMode::InitGame(const FString& MapName, const FString& Opti
 	Super::InitGame(MapName, Options, ErrorMessage);
 
 	UWeirdPackageGameInstance* PackageGameInstance = GetGameInstance<UWeirdPackageGameInstance>();
-	if (PackageGameInstance && PackageGameInstance->ApplyDebugStartRound(DebugStartRound))
+	// "-WPStartRound=5" does the same from the command line (autotest of later-round rules without editing the BP).
+	int32 StartRound = DebugStartRound;
+	FParse::Value(FCommandLine::Get(), TEXT("WPStartRound="), StartRound);
+	if (PackageGameInstance && PackageGameInstance->ApplyDebugStartRound(StartRound))
 	{
-		UE_LOG(LogTemp, Warning, TEXT("Debug start round: this run begins at round %d."), DebugStartRound);
+		UE_LOG(LogTemp, Warning, TEXT("Debug start round: this run begins at round %d."), StartRound);
 		if (GEngine)
 		{
-			GEngine->AddOnScreenDebugMessage(-1, 8.0f, FColor::Orange, FString::Printf(TEXT("DEBUG: round %d start"), DebugStartRound));
+			GEngine->AddOnScreenDebugMessage(-1, 8.0f, FColor::Orange, FString::Printf(TEXT("DEBUG: round %d start"), StartRound));
 		}
 	}
 	if (!PackageGameInstance || !PackageGameInstance->HasPendingDispatch())

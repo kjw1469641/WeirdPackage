@@ -8,6 +8,7 @@ Component-space rotation axes used by the pose ops:
   Z axis: yaw, + turns left.
 """
 import math
+import os
 import unreal
 
 PARENT = {
@@ -258,9 +259,16 @@ PROFILE_Z0 = 2.5
 ARM_RADIUS = {"upper": 3.0, "fore": 4.0, "hand": 4.0}
 
 
-def load_body_profile(path="E:/unreal/.wp-claude/scratch/body_profile.json"):
+BODY_PROFILE_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "data", "body_profile.json")
+
+
+def load_body_profile(path=BODY_PROFILE_PATH):
+    """The torso outline (blender_courier_body_profile.py output). Kept in the project (Content/Python/data) since
+    2026-11-24; it used to be read from the temporary E:/unreal/.wp-claude/scratch folder, so clearing that broke the
+    walk and arm scripts."""
     import json
-    return json.load(open(path))["profile"]
+    with open(path) as f:
+        return json.load(f)["profile"]
 
 
 def body_clearance(profile, p):

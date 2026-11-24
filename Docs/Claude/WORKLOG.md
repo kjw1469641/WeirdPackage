@@ -464,7 +464,18 @@
   - 테스트: `cli_exit_ragdoll`에 트럭 속도·시간·구르기 끝, 호스트 하차 영상 `rag_exit_###`. 테스트 트럭 하차 속도가 133~454로 들쭉날쭉(정해진 시간만 가속), 두 번은 300 미만이라 레그돌이 안 났다.
   - ffmpeg: `E:\unreal\.wp-claude\tools\ffmpeg\extract\ffmpeg-9.1-essentials_build\bin\ffmpeg.exe`(진우 승인).
   - 개발 일지: `Docs/DevLog/2026-11-24_gait-sway-ragdoll.md`.
-  - 진우(결과 영상 보고): "훨씬 낫긴 하다 … 여기까지만 해 놓고 넘어가자." 상자 맞음 구르기 적용 여부, 경사·계단 구르기, 테스트 트럭 속도 고정은 미정으로 남김.
+  - 진우(결과 영상 보고): "훨씬 낫긴 하다 … 여기까지만 해 놓고 넘어가자." (17차 결과는 커밋 `3b077d2`로 푸시)
+- **18차 (2026-11-24, 1인칭 손 재측정·대형 상자 손 위치, 빌드·자동 테스트·기본값 확인, PIE 미확인, 커밋 안 함)**:
+  - "손 4~6cm 모자람"은 `hand_to_grip`(손목~그립, 오프셋 섞임) 탓이었다. 손바닥~상자 면 1.2~5.0cm로 진우가 그대로 두기로 했다.
+  - 대형 "팔이 상자로 들어감": 팔은 상자 밖(1.5cm 이상)이고, 화면보다 넓은 상자 옆면을 잡은 손이 화면 끝에서 잘려 보였다. 어깨 40·46, 앞면 잡기(반려, 코드 삭제)를 거쳐 대형만 `FirstPersonGripBelowEyeBySize` Z 60(v2b)으로 정했다.
+  - 크기별 1인칭 그립 `FirstPersonGripTopInsetBySize`·`NearInsetBySize`·`BelowEyeBySize`, 테스트 인자 `-WPFpSpread/Top/Near/Below=`, 측정 `fp_hand_off_box`·`fp_arm_in_box`·`fp_hand_screen`.
+  - **미룸(진우)**: 화면에서 손목 부근이 상자와 겹쳐 보이는 것. 상자 크기·모양이 정해진 뒤 다시 한다.
+  - 개발 일지: `Docs/DevLog/2026-11-24_fp-hands-large-box.md`.
+- **19차 (2026-11-24, 테스트 트럭 하차 속도, 빌드·자동 테스트 4회, 커밋 안 함)**: 주행 단계를 1.5초 가속에서 480cm/s까지 가속(`DriveTargetSpeed`, 8초 넘으면 FAIL)으로, 하차 전 400 미만이면 다시 가속(`ExitTargetSpeed`)으로 바꿨다. 4회 모두 1.6초에 480 도달, 418~443cm/s에서 내림, 레그돌 4/4, 배송 2/2. 개발 일지 `Docs/DevLog/2026-11-24_test-truck-speed.md`.
+- **20차 (2026-11-24, 3인칭 들기 사진 카메라, 진우 지시로 Claude가 빌드 2회, 커밋 안 함)**: "왼쪽 뒤에서 찍힘"은 버그가 아니었다(로그상 보는 방향·몸통·메시·상자 방향 모두 같음, 70°가 거의 옆). 기준을 보는 방향으로 바꾸고 방향 로그(`SRV shot facing`)와 `-WPTpYaw=`를 넣었다. 35°는 상자가 얼굴·손을 가려 진우가 70°로 되돌리게 했다(되돌림은 다음 빌드부터). 개발 일지 `Docs/DevLog/2026-11-24_tp-shot-camera.md`.
+- **21차 (2026-11-24, body_profile 이동, 커밋 안 함)**: `body_profile.json`을 scratch에서 `Content/Python/data/`로 복사(SHA-1 같음), `courier_anim_lib.load_body_profile` 기본 경로를 거기로. `verify_body_profile.py`로 새 경로·대기 팔 몸 밖(0.00cm) 확인. 개발 일지 `Docs/DevLog/2026-11-24_body-profile-move.md`.
+- **22차 (2026-11-24, 동시 집기 테스트, 진우 지시로 Claude가 빌드 2회, 커밋 안 함)**: 2라운드(클라 먼저)를 늘 호스트가 이기던 원인은 시합 직전 넘어짐 레그돌로 클라가 약 2m 굴러가 집기 한도(225cm) 밖 270cm에 있던 것(`CONTEST_CHECK` 진단 로그로 확인). 일어선 뒤 제자리로 되돌림(`bContestRespot`), 시합 일정 +2초(서버·클라), 판정 `first_asker_wins` 추가. 2회 모두 2라운드 클라 승. 개발 일지 `Docs/DevLog/2026-11-24_contest-grab-test.md`.
+- **23차 (2026-11-24, 빌라 호수·층 규칙, 진우 지시로 Claude가 빌드, DA 수정, 커밋 안 함)**: 진우 결정 "기본 일치 + 가끔 어긋남, 어느 층이든". `FDeliveryWorldBand`·`UVillaGenerationDefinition`에 `MisplacedUnitChance`, `AssignDeliveryAddresses`에서 주문마다 확률로 다른 층 문(0이면 난수 안 씀, 예전과 동일). `DA_Round_Test` 구간 0/0.15/0.30…(`configure_misplaced_unit_chance.py`). 검증 `verify_villa_misplaced_units.py`: 0→0/270, 0.3→67/270, 1→270/270, 디코이 0, 결정론 0; 기존 determinism 60/0, door_capacity 실패 0. 실제 경로는 `-WPStartRound=5`(GameMode 명령줄, 새로 추가) 자동 테스트 2회로 확인: 마지막 배치 기준 4/9, 0/8 다른 층(합 24%), 배송 4/4·3/3, 복귀 후 라운드 6. 개발 일지 `Docs/DevLog/2026-11-24_villa-unit-floor-rule.md`. 상자 맞음 구르기 적용 여부, 경사·계단 구르기, 테스트 트럭 속도 고정은 미정으로 남김.
 
 ### 2인 멀티 자동 테스트 (빌드·실행 완료, 커밋 안 함, 2026-11-18)
 - **실행 방법**: `Scripts/run_autotest.ps1`. 에디터를 끄고 실행한다. 창 없는 리슨 서버(DeliveryTestMap, 포트 7787)와 클라이언트 프로세스를 띄우고, 로그는 `Saved/Logs/AutoTest_Server.log`, `AutoTest_Client.log`에 남는다. 결과 줄은 `[WPAutoTest]`이고 `RESULT`, `FAIL`로 찾는다. 한 번에 약 2분 걸린다.

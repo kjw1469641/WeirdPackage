@@ -201,7 +201,6 @@ public:
 	 * the near face (at most halfway), so on a box wider than the shoulders the hands wrap its near corners.
 	 */
 	bool GetTopSideGripWorldTransforms(float TopInset, float NearInset, double MaxWorldZ, FTransform& LeftGrip, FTransform& RightGrip) const;
-
 	/** Server: a player just threw this box; for ThrownHitWindow seconds it knocks over anyone else it hits. */
 	void MarkThrownBy(AWeirdPackageCharacter* Thrower, const FVector& Direction);
 

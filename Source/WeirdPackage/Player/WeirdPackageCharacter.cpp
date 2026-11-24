@@ -1079,6 +1079,19 @@ void AWeirdPackageCharacter::BeginPlay()
 	{
 		bRagdollKeepsRolling = false;
 	}
+	// Autotest: try first-person grips per box size without a rebuild ("-WPFpTop=12,12,8 -WPFpNear=10,10,4").
+	for (const TPair<const TCHAR*, FVector*>& Override : { TPair<const TCHAR*, FVector*>(TEXT("WPFpTop="), &FirstPersonGripTopInsetBySize),
+		TPair<const TCHAR*, FVector*>(TEXT("WPFpNear="), &FirstPersonGripNearInsetBySize),
+		TPair<const TCHAR*, FVector*>(TEXT("WPFpBelow="), &FirstPersonGripBelowEyeBySize) })
+	{
+		FString Value;
+		TArray<FString> Parts;
+		// false: read past the commas (by default FParse::Value stops at the first one, "12,12,6" became "12").
+		if (FParse::Value(FCommandLine::Get(), Override.Key, Value, false) && Value.ParseIntoArray(Parts, TEXT(","), true) == 3)
+		{
+			*Override.Value = FVector(FCString::Atof(*Parts[0]), FCString::Atof(*Parts[1]), FCString::Atof(*Parts[2]));
+		}
+	}
 	// The body's physics asset exists for the stumble ragdoll only. Outside it the mesh has no collision, as before
 	// it had one: traces and held-box checks only ever see the capsule.
 	if (GetMesh() && GetMesh()->GetPhysicsAsset())
@@ -1463,8 +1476,9 @@ bool AWeirdPackageCharacter::GetFirstPersonGripWorldTransforms(FTransform& LeftG
 	{
 		return false;
 	}
-	return Package->GetTopSideGripWorldTransforms(FirstPersonGripTopInset, FirstPersonGripNearInset,
-		Camera->GetComponentLocation().Z - FirstPersonGripBelowEye, LeftGrip, RightGrip);
+	const int32 Size = FMath::Clamp(static_cast<int32>(Package->PackageSize), 0, 2);
+	return Package->GetTopSideGripWorldTransforms(FirstPersonGripTopInsetBySize[Size], FirstPersonGripNearInsetBySize[Size],
+		Camera->GetComponentLocation().Z - FirstPersonGripBelowEyeBySize[Size], LeftGrip, RightGrip);
 }
 
 bool AWeirdPackageCharacter::IsCarryingLowSideGrip() const

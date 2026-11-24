@@ -141,6 +141,13 @@ public:
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Villa|Delivery", meta = (ClampMin = "0.0"))
 	float MinDoorSpacing = 400.0f;
 
+	/**
+	 * Chance per order door that its unit number names another floor than the door's own (the round's world band sets
+	 * it, FDeliveryWorldBand::MisplacedUnitChance). Any other floor of this villa. 0 = always the named floor.
+	 */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Villa|Delivery", meta = (ClampMin = "0.0", ClampMax = "1.0"))
+	float MisplacedUnitChance = 0.0f;
+
 	/** Modules (in any pool above) that stay out of rounds before their MinimumRound (long corridor, half floor). */
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Villa|Modules")
 	TArray<FVillaRoundGatedModule> RoundGatedModules;
