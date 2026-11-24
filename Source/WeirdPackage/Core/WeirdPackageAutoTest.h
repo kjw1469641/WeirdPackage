@@ -54,6 +54,23 @@ private:
 	/** Server (rendering, run_autotest.ps1 -RenderServer): the host's view of the client holding the box at each look pitch. */
 	void TickThirdPersonCarryShots(AWeirdPackageCharacter* Client, float DeltaTime);
 	void EndThirdPersonCarryShots();
+	/** "-WPAnimShowcase": the client stands, walks, runs, then carries a box walking and running; the host films it
+	 *  slowed down (show_####, about 40 game frames per second). Replaces the test. */
+	void TickClientShowcase(float DeltaTime);
+	void TickServerShowcase(float DeltaTime);
+	float ShowcaseTime = 0.0f;
+	bool bShowcaseStarted = false;
+	bool bShowcaseGrabbed = false;
+	FVector ShowcaseStart = FVector::ZeroVector;
+	int32 ShowcaseFrame = 0;
+	double ShowcaseLastShot = 0.0;
+	float ShowcaseTimeDilation = 0.25f;
+	float ShowcaseFacingYaw = 0.0f;
+	float ShowcaseLastLog = 0.0f;
+	bool bShowcaseBoxMoved = false;
+	bool bShowcaseFacingFromMotion = false;
+	bool bShowcaseSawRunBack = false;
+	TWeakObjectPtr<class ACameraActor> ShowcaseCamera;
 	/** Rendering host: films the client's tumble out of the moving truck as rag_exit_### (made into a video afterwards). */
 	void TickRagdollVideo(float DeltaTime);
 	TWeakObjectPtr<class ACameraActor> RagdollVideoCamera;
@@ -131,6 +148,11 @@ private:
 	float ExitRollEndTime = -1.0f;
 	float ExitRollEndTravel = -1.0f;
 	bool bIdleShotTaken = false;
+	/** Fast mouse flick while carrying: largest gap (cm) / yaw lag (deg) of the box behind its hold point, client and host. */
+	float FlickMaxGap = 0.0f;
+	float FlickMaxAngle = 0.0f;
+	float SrvFlickMaxGap = 0.0f;
+	float SrvLastClientYaw = 1000.0f;
 	/** Wall step: deepest / last reach of the held box into its carrier's body front (cm), and the shots of it. */
 	float WallMaxBodyDepth = -1000.0f;
 	float WallEndBodyDepth = -1000.0f;

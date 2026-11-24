@@ -934,7 +934,8 @@ void AWeirdPackageCharacter::UpdateRagdollRoll(USkeletalMeshComponent* MeshCompo
 		}
 		const float Along = MeshComponent->GetPhysicsLinearVelocity(PelvisBone) | RagdollRollDirection;
 		// The body moves along at exactly the roll speed: friction may not stop it sooner, and the spin (which pushes it
-		// on) may not carry it further. Left faster, it went 7.5-10 m instead of about 4.
+		// on) may not carry it further. Left faster, it went 7.5-10 m instead of about 4. Every body is driven: driving
+		// only the trunk (tried 11-24) was rejected by 진우 ("구르기는 몸 전체 구동으로").
 		const float Missing = RagdollRollSpeed - Along;
 		const FVector TargetSpin = FVector::CrossProduct(FVector::UpVector, RagdollRollDirection) * (RagdollRollSpeed / RagdollRollRadius);
 		const float SpinBlend = FMath::Min(8.0f * DeltaSeconds, 1.0f);
@@ -1079,6 +1080,16 @@ void AWeirdPackageCharacter::BeginPlay()
 	{
 		bRagdollKeepsRolling = false;
 	}
+	if (FParse::Param(FCommandLine::Get(), TEXT("WPOldCarryDrive")))
+	{
+		// Autotest before/after: the carry drive as it was until 2026-11-24.
+		HeldPackageFollowRate = 15.0f;
+		HeldPackageMaxSpeed = 1500.0f;
+		HeldPackageMaxAcceleration = 6000.0f;
+		HeldPackageRotationRate = 12.0f;
+		HeldPackageMaxAngularAcceleration = 80.0f;
+		HoldTargetUpdateRate = 30.0f;
+	}
 	// Autotest: try first-person grips per box size without a rebuild ("-WPFpTop=12,12,8 -WPFpNear=10,10,4").
 	for (const TPair<const TCHAR*, FVector*>& Override : { TPair<const TCHAR*, FVector*>(TEXT("WPFpTop="), &FirstPersonGripTopInsetBySize),
 		TPair<const TCHAR*, FVector*>(TEXT("WPFpNear="), &FirstPersonGripNearInsetBySize),
@@ -1221,6 +1232,11 @@ void AWeirdPackageCharacter::UpdatePackageFocus()
 			ADeliveryPackage* Package = Cast<ADeliveryPackage>(Overlap.GetActor());
 			UPrimitiveComponent* Primitive = Overlap.GetComponent();
 			if (!Package || !Primitive || Package->bIsDelivered || Package->bIsDetonated)
+			{
+				continue;
+			}
+			// Someone else is carrying it: the server would refuse the grab anyway (TryClaim), so no "잡기" prompt (진우 PIE 11-24).
+			if (IsValid(Package->HoldingCharacter) && Package->HoldingCharacter != this)
 			{
 				continue;
 			}

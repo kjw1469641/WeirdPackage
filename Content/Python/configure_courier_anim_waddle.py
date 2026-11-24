@@ -18,6 +18,8 @@ import courier_anim_lib as lib
 # 몸 흔드는 것 좀 많이 줄여야" (the quick little steps stay). Previews: WP_WADDLE_MOTION / WP_WADDLE_OUT / WP_WADDLE_ONLY
 # (env) write a scaled copy elsewhere, e.g. only the forward clips, without touching the game's clips.
 BODY_MOTION = float(os.environ.get("WP_WADDLE_MOTION", "0.5"))  # 진우 chose 50% from the preview videos (2026-11-24)
+# The side-to-side tilt alone, on top of BODY_MOTION (진우 PIE 2026-11-24: "흔들거리는 각도도 좀만 줄이자").
+ROLL_SHARE = float(os.environ.get("WP_WADDLE_ROLL", "0.5"))  # 진우 chose 50% (2026-11-24): walk tilt 3.5 -> 1.75 deg
 ONLY = [d for d in os.environ.get("WP_WADDLE_ONLY", "").split(",") if d]
 OUT = os.environ.get("WP_WADDLE_OUT", "/Game/Character/CourierA1/V03/Preview/")
 SRC_IDLE_SOFT = "/Game/Character/CourierA1/V03/AN_A1_Idle_Soft"
@@ -237,7 +239,7 @@ def make_cycle(rest, rest_comp, ground, gait, angle):
         # Weight over the standing foot: +1 = left.
         shift = math.cos(2.0 * math.pi * (t - g["duty"] * cycle * 0.5) / cycle)
         lx, rx = left[0] * fwd, right[0] * fwd
-        roll, sway, twist = g["roll"] * motion, g["sway"] * motion, g["twist"] * motion
+        roll, sway, twist = g["roll"] * motion * ROLL_SHARE, g["sway"] * motion, g["twist"] * motion
         params = {
             "root:dy": sway * shift,
             "pelvis:Z": -twist * (lx - rx) / max(g["stride"], 1.0),
@@ -284,7 +286,7 @@ def main():
     ground = min(rest_comp["foot_L"][0][2], rest_comp["foot_R"][0][2])
     unreal.EditorAssetLibrary.make_directory(OUT)
     ok = True
-    log("body_motion={:.2f} out={} only={}".format(BODY_MOTION, OUT, ONLY or "all"))
+    log("body_motion={:.2f} roll_share={:.2f} out={} only={}".format(BODY_MOTION, ROLL_SHARE, OUT, ONLY or "all"))
     for gait in ("Waddle", "Scurry"):
         for name, angle in DIRECTIONS:
             if ONLY and name not in ONLY:

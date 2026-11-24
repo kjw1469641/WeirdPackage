@@ -15,8 +15,16 @@ FPS = 60.0
 GAIT_SETS = [("orig", "/Game/Character/CourierA1/V03/Preview/"),
              ("calm50", "/Game/Character/CourierA1/V03/PreviewCalm50/"),
              ("calm30", "/Game/Character/CourierA1/V03/PreviewCalm30/")]
+# Override: WP_GAIT_SETS="label=/Game/path/;label2=/Game/path2/" (ExecCmds runs in the editor's own environment).
+if os.environ.get("WP_GAIT_SETS"):
+    GAIT_SETS = [tuple(part.split("=", 1)) for part in os.environ["WP_GAIT_SETS"].split(";") if "=" in part]
 GAITS = ["Waddle_F", "Scurry_F"]
 VIEWS = [("front", 0.0), ("side", 90.0)]
+# Overrides: WP_GAITS="Idle,Waddle_F" (clip names after AN_A1_), WP_GAIT_VIEWS="front" (front and/or side).
+if os.environ.get("WP_GAITS"):
+    GAITS = [g for g in os.environ["WP_GAITS"].split(",") if g]
+if os.environ.get("WP_GAIT_VIEWS"):
+    VIEWS = [v for v in VIEWS if v[0] in os.environ["WP_GAIT_VIEWS"].split(",")]
 
 
 def log(message):

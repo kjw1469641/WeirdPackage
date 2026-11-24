@@ -312,9 +312,13 @@ void FCourierAnimInstanceProxy::PreUpdate(UAnimInstance* InAnimInstance, float D
 		RightHandIK.EffectorLocation += FVector(RightGrip - Middle).GetSafeNormal2D() * SurfaceOffset;
 	}
 	// Standing empty-handed: upper arms a little closer to the body (about the forward axis; +Y is the left side).
-	const float IdleArmAlpha = bFirstPerson ? 0.0f : (1.0f - MoveAlpha) * (1.0f - CarryAlpha) * (1.0f - DownedAlpha);
-	LeftIdleArm.Rotation = FRotator(0.0f, 0.0f, -Courier->IdleArmLower);
-	RightIdleArm.Rotation = FRotator(0.0f, 0.0f, Courier->IdleArmLower);
+	// Standing, walking and running alike (진우 11-24); not while carrying (the hands are on the box) or downed.
+	const float IdleArmAlpha = bFirstPerson ? 0.0f : (1.0f - CarryAlpha) * (1.0f - DownedAlpha);
+	// Autotest: "-WPIdleArm=12" tries another angle without a rebuild (tp_idle shots).
+	static const float IdleArmOverride = []() { float Value = -1000.0f; FParse::Value(FCommandLine::Get(), TEXT("WPIdleArm="), Value); return Value; }();
+	const float IdleArmLowerDeg = IdleArmOverride > -999.0f ? IdleArmOverride : Courier->IdleArmLower;
+	LeftIdleArm.Rotation = FRotator(0.0f, 0.0f, -IdleArmLowerDeg);
+	RightIdleArm.Rotation = FRotator(0.0f, 0.0f, IdleArmLowerDeg);
 	LeftIdleArm.Alpha = IdleArmAlpha;
 	RightIdleArm.Alpha = IdleArmAlpha;
 	// First person: wide shoulders, fixed to the camera (the arms come in from the screen edges, outside the box).
