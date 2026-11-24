@@ -15,8 +15,12 @@ CASES = (
     ("R9-10", 32, 40, 3, 4, 5, 3, 2),
     ("R11+", 32, 40, 3, 4, 6, 4, 3),
 )
-# Longest gap a running jump clears (PIE 2026-11-16: a collapsed floor of 720 was cleared from the edge).
-JUMP_REACH = 780.0
+# Longest gap a running jump clears. PIE 2026-11-16 (running 800): a collapsed floor of 720 was cleared from the edge,
+# hence 780 then. Since 2026-11-19 the run is 500: 500 cm/s x 0.86 s in the air (JumpZVelocity 420) + ~70 cm of
+# capsule width at take-off and landing = about 500 (audit_jump_and_trap_lengths.py, 2026-11-24).
+JUMP_REACH = 500.0
+# A walking jump (300 cm/s): about 325. A floor trap has to be longer than this (only a running jump clears it).
+WALK_JUMP_REACH = 325.0
 DOOR_MARGIN = 110.0
 
 
@@ -113,6 +117,8 @@ def main():
                     gap = end - start
                     if "FLOOR_TRAP" in kind.upper() and gap >= JUMP_REACH:
                         problems.append("floor trap too long to jump ({:.0f})".format(gap))
+                    if "FLOOR_TRAP" in kind.upper() and gap <= WALK_JUMP_REACH:
+                        problems.append("floor trap jumpable from a walk ({:.0f})".format(gap))
                     if "COLLAPSED" in kind.upper() and gap <= JUMP_REACH + 80.0:
                         problems.append("collapsed floor jumpable ({:.0f})".format(gap))
                 if problems:
