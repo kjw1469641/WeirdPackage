@@ -282,7 +282,15 @@ void UWeirdPackageAutoTestSubsystem::LogFirstPersonHandsInBox(const TCHAR* Label
 		const float DZ = FMath::Min(L.Z - Min.Z, Max.Z - L.Z) * Scale.Z;
 		return FMath::Max(0.0f, FMath::Min3(DX, DY, DZ));
 	};
+	// Distance (cm) of a point outside the box to its nearest face, 0 when inside: how far a hand floats off the box.
+	auto Outside = [&](const FVector& World)
+	{
+		const FVector L = BoxWorld.InverseTransformPosition(World);
+		const FVector Clamped(FMath::Clamp(L.X, Min.X, Max.X), FMath::Clamp(L.Y, Min.Y, Max.Y), FMath::Clamp(L.Z, Min.Z, Max.Z));
+		return static_cast<float>(((L - Clamped) * Scale).Size());
+	};
 	FString Out;
+	FString Gaps;
 	for (const TCHAR* Side : { TEXT("L"), TEXT("R") })
 	{
 		const FVector Elbow = Arms->GetSocketLocation(*FString::Printf(TEXT("forearm_%s"), Side));
@@ -297,8 +305,61 @@ void UWeirdPackageAutoTestSubsystem::LogFirstPersonHandsInBox(const TCHAR* Label
 		}
 		Out += FString::Printf(TEXT(" %s=%.1f(wrist %.1f, mid %.1f, tip %.1f, thumb %.1f)"), Side, Worst, Depth(Wrist),
 			Depth(Wrist + Along * HandLength * 0.5f), Depth(Wrist + Along * HandLength), Depth(Thumb));
+		// Off the box: a hand resting on a side has its palm about half a hand's thickness (2-3 cm here) off the face.
+		Gaps += FString::Printf(TEXT(" %s(wrist %.1f, palm %.1f, tip %.1f, thumb %.1f)"), Side, Outside(Wrist),
+			Outside(Wrist + Along * HandLength * 0.5f), Outside(Wrist + Along * HandLength), Outside(Thumb));
 	}
 	Log(FString::Printf(TEXT("RESULT fp_hand_in_box_%s%s"), Label, *Out));
+	Log(FString::Printf(TEXT("RESULT fp_hand_off_box_%s%s"), Label, *Gaps));
+
+	// The arms on the way to the hands (large boxes are wider than the shoulders): how deep the upper arm and forearm
+	// centre lines go into the box, and how close they come to it from outside (arm radius about 2-3 cm here).
+	FString ArmOut;
+	for (const TCHAR* Side : { TEXT("L"), TEXT("R") })
+	{
+		const FVector Shoulder = Arms->GetSocketLocation(*FString::Printf(TEXT("upperarm_%s"), Side));
+		const FVector Elbow = Arms->GetSocketLocation(*FString::Printf(TEXT("forearm_%s"), Side));
+		const FVector Wrist = Arms->GetSocketLocation(*FString::Printf(TEXT("hand_%s"), Side));
+		float UpperIn = 0.0f, ForeIn = 0.0f, UpperNear = 1000.0f, ForeNear = 1000.0f;
+		for (int32 Sample = 0; Sample <= 20; ++Sample)
+		{
+			const float T = Sample / 20.0f;
+			const FVector U = FMath::Lerp(Shoulder, Elbow, T);
+			const FVector F = FMath::Lerp(Elbow, Wrist, FMath::Min(T, 0.85f));
+			UpperIn = FMath::Max(UpperIn, Depth(U));
+			ForeIn = FMath::Max(ForeIn, Depth(F));
+			UpperNear = FMath::Min(UpperNear, Outside(U));
+			ForeNear = FMath::Min(ForeNear, Outside(F));
+		}
+		ArmOut += FString::Printf(TEXT(" %s(upper_in %.1f near %.1f, fore_in %.1f near %.1f)"), Side, UpperIn, UpperNear, ForeIn, ForeNear);
+	}
+	Log(FString::Printf(TEXT("RESULT fp_arm_in_box_%s%s box_cm=%s grip_top=%s grip_near=%s"), Label, *ArmOut, *Vec((Max - Min) * Scale),
+		*Vec(Me->FirstPersonGripTopInsetBySize), *Vec(Me->FirstPersonGripNearInsetBySize))
+		+ FString::Printf(TEXT(" below_eye=%s"), *Vec(Me->FirstPersonGripBelowEyeBySize)));
+
+	// Where the hands land on screen (0..1 across and down; outside that range = off screen): a hand half on the edge
+	// looked cut off by the screen and the box (large box, 진우 2026-11-24).
+	if (const APlayerController* PC = Me->GetController<APlayerController>())
+	{
+		int32 SizeX = 0, SizeY = 0;
+		PC->GetViewportSize(SizeX, SizeY);
+		FString Screen;
+		for (const TCHAR* Side : { TEXT("L"), TEXT("R") })
+		{
+			const FVector Elbow = Arms->GetSocketLocation(*FString::Printf(TEXT("forearm_%s"), Side));
+			const FVector Wrist = Arms->GetSocketLocation(*FString::Printf(TEXT("hand_%s"), Side));
+			const FVector Along = (Wrist - Elbow).GetSafeNormal();
+			const float HandLength = 12.0f * Arms->GetComponentScale().X;
+			Screen += FString::Printf(TEXT(" %s"), Side);
+			for (const FVector& P : { Wrist, Wrist + Along * HandLength })
+			{
+				FVector2D At;
+				const bool bFront = PC->ProjectWorldLocationToScreen(P, At);
+				Screen += FString::Printf(TEXT("(%.2f,%.2f)%s"), SizeX > 0 ? At.X / SizeX : -1.0f, SizeY > 0 ? At.Y / SizeY : -1.0f, bFront ? TEXT("") : TEXT("behind"));
+			}
+		}
+		Log(FString::Printf(TEXT("RESULT fp_hand_screen_%s wrist,tip%s"), Label, *Screen));
+	}
 }
 
 void UWeirdPackageAutoTestSubsystem::Screenshot(const TCHAR* Name) const
@@ -332,10 +393,21 @@ bool UWeirdPackageAutoTestSubsystem::PlaceShotCamera(AWeirdPackageCharacter* Cli
 	{
 		return false;
 	}
-	// 300 cm away at YawOffset from the client's facing, 60 cm up, looking at its chest.
+	// 300 cm away at YawOffset from the client's facing, 60 cm up, looking at its chest. The facing is the way it looks
+	// (where it holds the box): the capsule's own yaw on the host did not follow the client's turns while it stood still,
+	// so a shot meant to be from the front-left came out from behind.
+	const float FacingYaw = Client->GetBaseAimRotation().Yaw;
 	const FVector Target = Client->GetActorLocation() + FVector(0.0f, 0.0f, 45.0f);
-	const FVector CameraLocation = Client->GetActorLocation() + FRotator(0.0f, Client->GetActorRotation().Yaw + YawOffset, 0.0f).Vector() * 300.0f
+	const FVector CameraLocation = Client->GetActorLocation() + FRotator(0.0f, FacingYaw + YawOffset, 0.0f).Vector() * 300.0f
 		+ FVector(0.0f, 0.0f, 60.0f);
+	if (FMath::Abs(FRotator::NormalizeAxis(FacingYaw - LastShotFacingYaw)) > 1.0f)
+	{
+		// Each new facing once: view yaw vs the capsule's and the mesh's own yaw (were these apart?).
+		LastShotFacingYaw = FacingYaw;
+		Log(FString::Printf(TEXT("SRV shot facing view_yaw=%.0f actor_yaw=%.0f mesh_yaw=%.0f box_yaw=%s"), FacingYaw, Client->GetActorRotation().Yaw,
+			Client->GetMesh() ? Client->GetMesh()->GetComponentRotation().Yaw : 0.0f,
+			Client->NetworkHeldComponent ? *FString::Printf(TEXT("%.0f"), (Client->NetworkHeldComponent->GetComponentLocation() - Client->GetActorLocation()).Rotation().Yaw) : TEXT("-")));
+	}
 	ShotCamera->SetActorLocationAndRotation(CameraLocation, (Target - CameraLocation).Rotation());
 	if (HostController->GetViewTarget() != ShotCamera.Get())
 	{
@@ -368,7 +440,11 @@ void UWeirdPackageAutoTestSubsystem::TickThirdPersonCarryShots(AWeirdPackageChar
 		}
 		return;
 	}
-	if (!PlaceShotCamera(Client, 70.0f))
+	// 70 degrees off the front, to the carrier's right (UE yaw turns toward +Y, the right): nearly a side view of the round
+	// body, which read as "from behind" but shows the arms and the hands on the box best. 35 was tried: the box in front
+	// then hid the face and the hands (진우 kept 70, 2026-11-24). -WPTpYaw= tries another angle.
+	static const float CarryShotYaw = []() { float Value = 70.0f; FParse::Value(FCommandLine::Get(), TEXT("WPTpYaw="), Value); return Value; }();
+	if (!PlaceShotCamera(Client, CarryShotYaw))
 	{
 		return;
 	}
@@ -969,30 +1045,65 @@ void UWeirdPackageAutoTestSubsystem::TickServerWarehouse(float DeltaTime)
 		{
 			const bool bHostHolds = Host && Host->NetworkHeldComponent && Host->NetworkHeldComponent->GetOwner() == Box;
 			const bool bClientHolds = Client && Client->NetworkHeldComponent && Client->NetworkHeldComponent->GetOwner() == Box;
-			Log(FString::Printf(TEXT("RESULT contest_round=%d host_holds=%d client_holds=%d holder=%s exactly_one=%d"), Round,
+			// The one who asked first in that frame must get it (round 1 the host, round 2 the client). "Exactly one" alone
+			// passed for days while the client, out of reach, could never win.
+			const bool bFirstWins = Round == 1 ? (bHostHolds && !bClientHolds) : (bClientHolds && !bHostHolds);
+			Log(FString::Printf(TEXT("RESULT contest_round=%d host_holds=%d client_holds=%d holder=%s exactly_one=%d first_asker_wins=%d"), Round,
 				bHostHolds ? 1 : 0, bClientHolds ? 1 : 0, Box && Box->HoldingCharacter ? *Box->HoldingCharacter->GetName() : TEXT("-"),
-				(bHostHolds != bClientHolds) ? 1 : 0));
+				(bHostHolds != bClientHolds) ? 1 : 0, bFirstWins ? 1 : 0));
+			if (!bFirstWins)
+			{
+				Log(FString::Printf(TEXT("FAIL contest round %d: the first to ask did not get the box"), Round));
+			}
+		};
+		// Right before each round: everything the server checks before it lets a player grab (since about 11-19 the
+		// client never won round 2, where it asks first).
+		auto LogGrabChecks = [&](int32 Round)
+		{
+			for (AWeirdPackageCharacter* Who : { Client, Host })
+			{
+				if (!Who || !Box)
+				{
+					continue;
+				}
+				Log(FString::Printf(TEXT("CONTEST_CHECK round=%d who=%s holds=%d can_grab=%d dist=%.0f max=%.0f box_sim=%d box_holder=%s ragdoll=%d pawn=%s box=%s"),
+					Round, Who == Client ? TEXT("client") : TEXT("host"), Who->HasHeldPackage() ? 1 : 0, Who->CanServerGrabPackage(Box) ? 1 : 0,
+					FVector::Dist(Who->GetActorLocation(), Box->GetActorLocation()), Who->PackageFocusDistance + 75.0f,
+					Box->PackageMesh && Box->PackageMesh->IsSimulatingPhysics() ? 1 : 0, *GetNameSafe(Box->HoldingCharacter),
+					Who->IsRagdolling() ? 1 : 0, *Vec(Who->GetActorLocation()), *Vec(Box->GetActorLocation())));
+			}
 		};
 		auto ReleaseAll = [&]()
 		{
 			if (Host && Host->HasHeldPackage()) { Host->ReleaseHeldPackage(); }
 			if (Client && Box && Client->NetworkHeldComponent && Client->NetworkHeldComponent->GetOwner() == Box) { Client->ForceReleasePackage(Box); }
 		};
+		// The stumble check above throws the client's body down, and since the livelier ragdoll (11-21/22) it rolls about
+		// 1.8 m away and gets up there, out of grab reach (225 cm): from then on the client never won round 2. Once it
+		// is up, put it back on its spot, then start the rounds (all 2 s later than before; the client side matches).
+		if (!bContestRespot && StepTime > 3.0f && Client && !Client->IsRagdolling())
+		{
+			bContestRespot = true;
+			Log(FString::Printf(TEXT("CONTEST client back to its spot from %s (%.0f cm off)"), *Vec(Client->GetActorLocation()),
+				FVector::Dist2D(Client->GetActorLocation(), FVector(ContestSpot.X, ContestSpot.Y, 0.0f))));
+			TeleportCharacter(Client, FVector(ContestSpot.X, ContestSpot.Y, Client->GetActorLocation().Z), FRotator::ZeroRotator);
+		}
 		// Both requests are handled in the same server frame, which is what "at the same time" means to the server:
 		// round 1 host first, round 2 client first. The client process only watches what replicates to it.
-		if (!bContestHostGrab1 && StepTime > 2.0f && Host && Box && Client)
+		if (!bContestHostGrab1 && bContestRespot && StepTime > 4.0f && Host && Box && Client)
 		{
 			bContestHostGrab1 = true;
 			Log(TEXT("CONTEST round 1: host then client, same frame"));
+			LogGrabChecks(1);
 			Host->ServerRequestGrabPackage_Implementation(Box);
 			Client->ServerRequestGrabPackage_Implementation(Box);
 		}
-		if (!bContestReport1 && StepTime > 3.0f)
+		if (!bContestReport1 && StepTime > 5.0f)
 		{
 			bContestReport1 = true;
 			Report(1);
 		}
-		if (!bContestReset && StepTime > 4.0f)
+		if (!bContestReset && StepTime > 6.0f)
 		{
 			bContestReset = true;
 			ReleaseAll();
@@ -1001,27 +1112,29 @@ void UWeirdPackageAutoTestSubsystem::TickServerWarehouse(float DeltaTime)
 				PlacePackageOnFloor(Box, FVector(ContestSpot.X + 80.0f, ContestSpot.Y, Client->GetActorLocation().Z));
 			}
 		}
-		if (!bContestHostGrab2 && StepTime > 6.0f && Host && Box && Client)
+		if (!bContestHostGrab2 && StepTime > 8.0f && Host && Box && Client)
 		{
 			bContestHostGrab2 = true;
 			Log(TEXT("CONTEST round 2: client then host, same frame"));
+			LogGrabChecks(2);
 			Client->ServerRequestGrabPackage_Implementation(Box);
+			Log(FString::Printf(TEXT("CONTEST round 2 client got it right after its own request=%d"), Client->HasHeldPackage() ? 1 : 0));
 			Host->ServerRequestGrabPackage_Implementation(Box);
 		}
-		if (!bContestReport2 && StepTime > 7.0f)
+		if (!bContestReport2 && StepTime > 9.0f)
 		{
 			bContestReport2 = true;
 			Report(2);
 		}
 		// Trolling: the host throws the box at the client standing 160 cm away; it should knock the client over.
-		if (!bThrowHitGrab && StepTime > 8.0f && Host && Box && Client)
+		if (!bThrowHitGrab && StepTime > 10.0f && Host && Box && Client)
 		{
 			bThrowHitGrab = true;
 			ReleaseAll();
 			Host->ServerRequestGrabPackage_Implementation(Box);
 			ThrowHitHealthBefore = Client->HealthComponent ? Client->HealthComponent->CurrentHealth : 0.0f;
 		}
-		if (!bThrowHitThrow && StepTime > 8.8f && Host && Client)
+		if (!bThrowHitThrow && StepTime > 10.8f && Host && Client)
 		{
 			bThrowHitThrow = true;
 			const FVector ToClient = (Client->GetActorLocation() - Host->GetActorLocation()).GetSafeNormal2D();
@@ -1051,7 +1164,7 @@ void UWeirdPackageAutoTestSubsystem::TickServerWarehouse(float DeltaTime)
 			RagdollMaxSpin = FMath::Max(RagdollMaxSpin, FMath::RadiansToDegrees(Client->GetMesh()->GetPhysicsAngularVelocityInRadians(TEXT("pelvis")).Size()));
 			ThrowHitRolled = FVector::Dist2D(Client->GetActorLocation(), ThrowHitStart);
 		}
-		if (!bThrowHitReport && StepTime > 11.0f)
+		if (!bThrowHitReport && StepTime > 13.0f)
 		{
 			bThrowHitReport = true;
 			Log(FString::Printf(TEXT("RESULT throw_hit_motion reversals=%d max_spin_deg_s=%.0f"), RagdollReversals, RagdollMaxSpin));
@@ -1062,7 +1175,7 @@ void UWeirdPackageAutoTestSubsystem::TickServerWarehouse(float DeltaTime)
 				ThrowHitHealthBefore - (Client && Client->HealthComponent ? Client->HealthComponent->CurrentHealth : 0.0f),
 				ThrowHitRolled, Travel.IsNearlyZero() ? 0.0f : FVector::DotProduct(Travel.GetSafeNormal(), ThrowHitDir), ThrowHitLastGap));
 		}
-		if (StepTime > 14.0f)
+		if (StepTime > 16.0f)
 		{
 			ReleaseAll();
 			SetStep(8);
@@ -1287,6 +1400,7 @@ void UWeirdPackageAutoTestSubsystem::TickClientWarehouse(float DeltaTime)
 		if (StepTime > 3.0f && StepTime - DeltaTime <= 3.0f)
 		{
 			Screenshot(TEXT("fp_carry_level"));
+			LogFirstPersonHandsInBox(TEXT("level"));
 		}
 		if (StepTime > 5.0f && StepTime - DeltaTime <= 5.0f)
 		{
@@ -1297,6 +1411,7 @@ void UWeirdPackageAutoTestSubsystem::TickClientWarehouse(float DeltaTime)
 		if (StepTime > 6.5f && StepTime - DeltaTime <= 6.5f)
 		{
 			Screenshot(TEXT("fp_carry_up25"));
+			LogFirstPersonHandsInBox(TEXT("up25"));
 		}
 		if (StepTime > 1.0f && StepTime <= 4.0f)
 		{
@@ -1680,17 +1795,17 @@ void UWeirdPackageAutoTestSubsystem::TickClientWarehouse(float DeltaTime)
 			Log(FString::Printf(TEXT("RESULT cli_contest_view round=%d i_hold=%d holder=%s"), Round, Held ? 1 : 0,
 				!Holder ? TEXT("none") : (Holder == Me ? TEXT("me") : TEXT("other"))));
 		};
-		if (ClientMark < 1.0f && StepTime > 2.8f)
+		if (ClientMark < 1.0f && StepTime > 4.8f)
 		{
 			ClientMark = 1.0f;
 			ReportView(1);
 		}
-		if (ClientMark < 2.0f && StepTime > 6.8f)
+		if (ClientMark < 2.0f && StepTime > 8.8f)
 		{
 			ClientMark = 2.0f;
 			ReportView(2);
 		}
-		if (StepTime > 8.5f)
+		if (StepTime > 10.5f)
 		{
 			ClientMark = 0.0f;
 			SetStep(30);
@@ -1747,13 +1862,18 @@ void UWeirdPackageAutoTestSubsystem::TickClientDriving(float DeltaTime)
 		}
 		break;
 
-	case 32: // Full throttle for 2.5 s.
+	case 32: // Full throttle up to a set speed (a fixed 1.5 s gave anything from 133 to 454 cm/s, so the jump out was
+		// sometimes under the safe exit speed and no ragdoll was tested at all).
 		Movement->SetSteeringInput(0.0f);
 		Movement->SetBrakeInput(0.0f);
 		Movement->SetThrottleInput(1.0f);
-		if (StepTime > 1.5f)
+		if (Movement->GetForwardSpeed() >= DriveTargetSpeed || StepTime > 8.0f)
 		{
-			Log(FString::Printf(TEXT("CLI throttle end fwd=%.0f"), Movement->GetForwardSpeed()));
+			if (Movement->GetForwardSpeed() < DriveTargetSpeed)
+			{
+				Log(FString::Printf(TEXT("FAIL CLI truck only reached %.0f cm/s in 8 s"), Movement->GetForwardSpeed()));
+			}
+			Log(FString::Printf(TEXT("CLI throttle end fwd=%.0f after %.2fs"), Movement->GetForwardSpeed(), StepTime));
 			CoastSpeeds.Reset();
 			SetStep(33);
 		}
@@ -1779,10 +1899,16 @@ void UWeirdPackageAutoTestSubsystem::TickClientDriving(float DeltaTime)
 		break;
 
 	case 34: // Jump out while still rolling (about 400 cm/s, above the safe exit speed): the body should tumble away.
-		Movement->SetThrottleInput(0.0f);
 		Movement->SetBrakeInput(0.0f);
+		// Coasting may have slowed it below the jump speed: speed up again first (at most 4 s).
+		if (Movement->GetForwardSpeed() < ExitTargetSpeed && StepTime < 4.0f)
+		{
+			Movement->SetThrottleInput(1.0f);
+			break;
+		}
+		Movement->SetThrottleInput(0.0f);
 		Truck->ServerRequestExitVehicle();
-		Log(FString::Printf(TEXT("CLI exit truck fwd=%.0f (rolling)"), Movement->GetForwardSpeed()));
+		Log(FString::Printf(TEXT("CLI exit truck fwd=%.0f (rolling) after %.2fs of speeding up again"), Movement->GetForwardSpeed(), StepTime));
 		bExitRagdollSeen = false;
 		ExitRagdollTravel = ExitRagdollMaxSpin = ExitRagdollTime = 0.0f;
 		ExitRollEndTime = ExitRollEndTravel = -1.0f;

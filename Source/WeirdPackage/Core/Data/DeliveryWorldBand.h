@@ -160,6 +160,14 @@ struct FDeliveryWorldBand
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "World Band|Villa", meta = (ClampMin = "1", ClampMax = "10"))
 	int32 MaximumVillaFloors = 2;
 
+	/**
+	 * Chance (per villa order) that its unit number goes on a door of another floor than the one it names (304 is
+	 * normally on floor 3): the villa is twisted, but only now and then (진우, 2026-11-24: "기본 일치 + 가끔 어긋남",
+	 * any other floor). 0 keeps every number on its own floor and leaves the generation exactly as before.
+	 */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "World Band|Villa", meta = (ClampMin = "0.0", ClampMax = "1.0"))
+	float MisplacedUnitChance = 0.0f;
+
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "World Band|Villa", meta = (ClampMin = "0", ClampMax = "50"))
 	int32 MinimumVillaAnomalies = 0;
 

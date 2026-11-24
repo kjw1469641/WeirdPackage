@@ -36,17 +36,17 @@ VILLA_HAZARD_NAMES = {V.BLACKOUT: "Blackout", V.SLIPPERY_FLOOR: "SlipperyFloor",
 # 12-16 modules 11, 16-22 14, 22-30 20, 28-40 20-22). Houses are sized so the addresses fit:
 # villa_addresses + (fewest houses - 1) / 2 >= orders (R7+ shares up to 2 packages per address).
 BANDS = (
-    dict(min_round=1, villa_hazards=(0, 0), villa_per_corridor=1, villa_weights=NONE, max_round=2, houses=(3, 4), road=(6, 8), alley=0.0, villa=(12, 16), floors=(1, 2),
+    dict(min_round=1, misplaced=0.0, villa_hazards=(0, 0), villa_per_corridor=1, villa_weights=NONE, max_round=2, houses=(3, 4), road=(6, 8), alley=0.0, villa=(12, 16), floors=(1, 2),
          villa_addresses=3, anomalies=(0, 1), hazards=(0, 1), per_house=1, level=1, weights=EASY),
-    dict(min_round=3, villa_hazards=(1, 2), villa_per_corridor=1, villa_weights=V_EARLY, max_round=4, houses=(5, 6), road=(10, 13), alley=0.2, villa=(16, 22), floors=(2, 2),
+    dict(min_round=3, misplaced=0.15, villa_hazards=(1, 2), villa_per_corridor=1, villa_weights=V_EARLY, max_round=4, houses=(5, 6), road=(10, 13), alley=0.2, villa=(16, 22), floors=(2, 2),
          villa_addresses=6, anomalies=(1, 1), hazards=(1, 2), per_house=1, level=1, weights=MID),
-    dict(min_round=5, villa_hazards=(2, 3), villa_per_corridor=2, villa_weights=V_MID, max_round=6, houses=(7, 8), road=(14, 17), alley=0.3, villa=(22, 30), floors=(2, 3),
+    dict(min_round=5, misplaced=0.3, villa_hazards=(2, 3), villa_per_corridor=2, villa_weights=V_MID, max_round=6, houses=(7, 8), road=(14, 17), alley=0.3, villa=(22, 30), floors=(2, 3),
          villa_addresses=9, anomalies=(1, 2), hazards=(2, 3), per_house=1, level=2, weights=ALL_NEW),
-    dict(min_round=7, villa_hazards=(3, 4), villa_per_corridor=2, villa_weights=V_ALL, max_round=8, houses=(7, 8), road=(14, 17), alley=0.35, villa=(28, 36), floors=(3, 4),
+    dict(min_round=7, misplaced=0.3, villa_hazards=(3, 4), villa_per_corridor=2, villa_weights=V_ALL, max_round=8, houses=(7, 8), road=(14, 17), alley=0.35, villa=(28, 36), floors=(3, 4),
          villa_addresses=9, anomalies=(1, 2), hazards=(3, 4), per_house=2, level=2, weights=ALL),
-    dict(min_round=9, villa_hazards=(4, 5), villa_per_corridor=3, villa_weights=V_ALL, max_round=10, houses=(8, 9), road=(16, 20), alley=0.4, villa=(32, 40), floors=(3, 4),
+    dict(min_round=9, misplaced=0.3, villa_hazards=(4, 5), villa_per_corridor=3, villa_weights=V_ALL, max_round=10, houses=(8, 9), road=(16, 20), alley=0.4, villa=(32, 40), floors=(3, 4),
          villa_addresses=10, anomalies=(2, 3), hazards=(4, 5), per_house=2, level=2, weights=ALL),
-    dict(min_round=11, villa_hazards=(5, 6), villa_per_corridor=4, villa_weights=V_ALL, max_round=0, houses=(8, 9), road=(16, 20), alley=0.4, villa=(32, 40), floors=(3, 4),
+    dict(min_round=11, misplaced=0.3, villa_hazards=(5, 6), villa_per_corridor=4, villa_weights=V_ALL, max_round=0, houses=(8, 9), road=(16, 20), alley=0.4, villa=(32, 40), floors=(3, 4),
          villa_addresses=10, anomalies=(2, 3), hazards=(5, 6), per_house=2, level=3, weights=ALL),
 )
 
@@ -76,11 +76,11 @@ def make_band(spec):
     weights = ",".join("(Hazard={},Weight={:.3f})".format(HAZARD_NAMES[h], w) for h, w in spec["weights"].items())
     text = ("(MinimumRoundNumber={},MaximumRoundNumber={},MinimumHouseCount={},MaximumHouseCount={},"
             "MinimumRoadCells={},MaximumRoadCells={},AlleyChance={:.3f},MinimumVillaModules={},MaximumVillaModules={},"
-            "MinimumVillaFloors={},MaximumVillaFloors={},MaximumVillaAddresses={},MinimumVillaAnomalies={},MaximumVillaAnomalies={},"
+            "MinimumVillaFloors={},MaximumVillaFloors={},MaximumVillaAddresses={},MisplacedUnitChance={:.3f},MinimumVillaAnomalies={},MaximumVillaAnomalies={},"
             "MinimumYardHazards={},MaximumYardHazards={},MaximumHazardsPerHouse={},HazardLevel={},HazardWeights=({}),"
             "MinimumVillaHazards={},MaximumVillaHazards={},MaximumVillaHazardsPerCorridor={},VillaHazardWeights=({}))").format(
         spec["min_round"], spec["max_round"], spec["houses"][0], spec["houses"][1], spec["road"][0], spec["road"][1],
-        spec["alley"], spec["villa"][0], spec["villa"][1], spec["floors"][0], spec["floors"][1], spec["villa_addresses"],
+        spec["alley"], spec["villa"][0], spec["villa"][1], spec["floors"][0], spec["floors"][1], spec["villa_addresses"], spec["misplaced"],
         spec["anomalies"][0], spec["anomalies"][1], spec["hazards"][0], spec["hazards"][1], spec["per_house"], spec["level"], weights,
         spec["villa_hazards"][0], spec["villa_hazards"][1], spec["villa_per_corridor"],
         ",".join("(Hazard={},Weight={:.3f})".format(VILLA_HAZARD_NAMES[h], w) for h, w in spec["villa_weights"].items()))

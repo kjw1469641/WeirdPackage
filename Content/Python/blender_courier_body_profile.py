@@ -1,4 +1,5 @@
 """Blender (D:\\Blender\\blender.exe -b -P this -- body.fbx out.json): the CourierA1 torso's outline per height.
+Write out.json to Content/Python/data/body_profile.json: courier_anim_lib.load_body_profile reads it from there.
 
 Takes the vertices that do not belong to the arms (arm-bone weight < 0.2), slices them every 2 cm of height and stores,
 for 36 directions around the slice centre, the furthest distance: a star-shaped outline of the body at that height.

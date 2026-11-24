@@ -250,6 +250,7 @@ UVillaGenerationDefinition* AVillaLayoutGenerator::MakeRoundDefinition(UVillaGen
 	RoundDefinition->MaxFloors = FMath::Max(RoundDefinition->MinFloors, Band->MaximumVillaFloors);
 	RoundDefinition->MinAnomalyModules = FMath::Max(0, Band->MinimumVillaAnomalies);
 	RoundDefinition->MaxAnomalyModules = FMath::Max(RoundDefinition->MinAnomalyModules, Band->MaximumVillaAnomalies);
+	RoundDefinition->MisplacedUnitChance = FMath::Clamp(Band->MisplacedUnitChance, 0.0f, 1.0f);
 	// Order labels were printed in the warehouse; the villa must reach the highest floor they name.
 	if (PackageGameInstance)
 	{
@@ -1416,6 +1417,28 @@ bool AVillaLayoutGenerator::AssignDeliveryAddresses(FRandomStream& RandomStream,
 		? PackageGameInstance->GetRoundAddressMaxRoomNumber()
 		: FMath::Max(PackageGameInstance ? PackageGameInstance->GetRoundAddressMaxRoomNumber() : 8, MinRoomNumber + 19);
 
+	// Now and then (MisplacedUnitChance, by round band) an order number goes on another floor than it names: any floor
+	// that still has a free door. The roll only happens when the chance is above 0, so villas of rounds without it
+	// come out exactly as before for the same seed.
+	const float MisplacedChance = FMath::Clamp(ActiveDefinition->MisplacedUnitChance, 0.0f, 1.0f);
+	auto RollMisplacedFloor = [&FreeDoors, &RandomStream, MisplacedChance](int32 NamedFloor) -> int32
+	{
+		if (MisplacedChance <= 0.0f || RandomStream.FRand() >= MisplacedChance)
+		{
+			return INDEX_NONE;
+		}
+		TArray<int32> OtherFloors;
+		for (const FDoorCandidate& Free : FreeDoors)
+		{
+			if (!Free.IsOnFloor(NamedFloor))
+			{
+				OtherFloors.AddUnique(Free.Floor);
+			}
+		}
+		OtherFloors.Sort();
+		return OtherFloors.IsEmpty() ? INDEX_NONE : OtherFloors[RandomStream.RandRange(0, OtherFloors.Num() - 1)];
+	};
+
 	// Order addresses go to a door on the floor their warehouse label names ("304호" -> floor 3).
 	for (int32 AddressIndex = 0; AddressIndex < ActiveDefinition->DeliveryAddresses.Num(); ++AddressIndex)
 	{
@@ -1432,16 +1455,37 @@ bool AVillaLayoutGenerator::AssignDeliveryAddresses(FRandomStream& RandomStream,
 			&& PackageGameInstance->FindRoundDisplayAddress(Address.AddressId, Label)
 			&& PackageGameInstance->FindRoundDisplayUnitNumber(Address.AddressId, UnitNumber);
 		FDoorCandidate Door;
-		TakeDoor(bHasRoundLabel ? UnitNumber / 100 : INDEX_NONE, false, Door);
+		const int32 MisplacedFloor = bHasRoundLabel ? RollMisplacedFloor(UnitNumber / 100) : INDEX_NONE;
+		TakeDoor(MisplacedFloor != INDEX_NONE ? MisplacedFloor : bHasRoundLabel ? UnitNumber / 100 : INDEX_NONE, false, Door);
+		const bool bMisplaced = MisplacedFloor != INDEX_NONE && !Door.IsOnFloor(UnitNumber / 100);
+		if (bMisplaced)
+		{
+			UE_LOG(LogTemp, Log, TEXT("Villa: %s placed on floor %d on purpose (twisted villa, chance %.2f)."), *Label.ToString(), Door.Floor, MisplacedChance);
+		}
 		if (!bHasRoundLabel)
 		{
-			// No warehouse label (villa played on its own): the plate still shows a number of the door's floor.
+			// No warehouse label (villa played on its own): the plate shows a number of the door's floor, or now and
+			// then (MisplacedUnitChance) of another floor of the villa.
+			int32 PlateFloor = Door.Floor;
+			if (MisplacedChance > 0.0f && RandomStream.FRand() < MisplacedChance)
+			{
+				TArray<int32> OtherFloors;
+				for (const FVillaModulePlacement& Placement : GeneratedLayout)
+				{
+					if (Placement.FloorIndex + 1 != Door.Floor && Placement.FloorIndex + 1 != Door.AltFloor)
+					{
+						OtherFloors.AddUnique(Placement.FloorIndex + 1);
+					}
+				}
+				OtherFloors.Sort();
+				PlateFloor = OtherFloors.IsEmpty() ? Door.Floor : OtherFloors[RandomStream.RandRange(0, OtherFloors.Num() - 1)];
+			}
 			TArray<int32> FreeUnitNumbers;
 			for (int32 RoomNumber = MinRoomNumber; RoomNumber <= MaxRoomNumber; ++RoomNumber)
 			{
-				if (!UsedUnitNumbers.Contains(Door.Floor * 100 + RoomNumber))
+				if (!UsedUnitNumbers.Contains(PlateFloor * 100 + RoomNumber))
 				{
-					FreeUnitNumbers.Add(Door.Floor * 100 + RoomNumber);
+					FreeUnitNumbers.Add(PlateFloor * 100 + RoomNumber);
 				}
 			}
 			const int32 PlateNumber = FreeUnitNumbers.IsEmpty() ? 0 : FreeUnitNumbers[RandomStream.RandRange(0, FreeUnitNumbers.Num() - 1)];
@@ -1449,7 +1493,7 @@ bool AVillaLayoutGenerator::AssignDeliveryAddresses(FRandomStream& RandomStream,
 			AddDoor(Door, Address.AddressId, Label, PlateNumber);
 			continue;
 		}
-		if (bHasRoundLabel && !Door.IsOnFloor(UnitNumber / 100))
+		if (bHasRoundLabel && !bMisplaced && !Door.IsOnFloor(UnitNumber / 100))
 		{
 			// The label names a floor this layout has no free door on: try another layout. Only the last-resort pass
 			// accepts a door on another floor.
@@ -1464,6 +1508,8 @@ bool AVillaLayoutGenerator::AssignDeliveryAddresses(FRandomStream& RandomStream,
 		if (bHasRoundLabel)
 		{
 			UsedUnitNumbers.Add(UnitNumber);
+			UE_LOG(LogTemp, Log, TEXT("Villa unit %d (%s): door on floor %d%s"), UnitNumber, *Address.AddressId.ToString(), Door.Floor,
+				Door.IsOnFloor(UnitNumber / 100) ? TEXT("") : TEXT(" [other floor]"));
 		}
 		AddDoor(Door, Address.AddressId, Label, bHasRoundLabel ? UnitNumber : 0);
 	}
