@@ -195,6 +195,10 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Neighborhood|Lights", meta = (ClampMin = "100.0"))
 	float StreetLightHeight = 620.0f;
 
+	/** The small light at each lamp head that makes the fog glow round it (off: only the lamp's own spot scatters). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Neighborhood|Lights")
+	bool bStreetLightGlow = true;
+
 	/** The small light at each lamp head that makes the fog glow round it. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Neighborhood|Lights", meta = (ClampMin = "0.0"))
 	float StreetLightGlowCandela = 30.0f;

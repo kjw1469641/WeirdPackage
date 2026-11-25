@@ -532,7 +532,15 @@
     - 고침: 배치 해시와 0.5초 지연 한 번 심기(빌드 전).
   - 옵션: 자동 테스트 `-WPGrassPerf`, `-WPNoGrass`, `-WPGrassSpacing=` 등. 측정 스크립트 `scratch/run_grass_perf.ps1`.
   - 쓰지 않는 `M_NeighborhoodMeadow` 삭제.
-  - 커밋 전에 할 일: `Docs/ThirdPartyCredits.md`에 Cozy Nature(ATRV Studio, Fab 무료) 추가.
+  - 커밋 전에 할 일: `Docs/ThirdPartyCredits.md`에 Cozy Nature(ATRV Studio, Fab 무료) 추가. (했음, 커밋 d5d12a9)
+
+  맵 적용(진우 "좋아, 맵에 적용", 커밋 d5d12a9 뒤):
+  - 생성기 가로등·현관등(`bNightLights`, 끄는 옵션 `-WPNoNightLights`, `-WPNoLampGlow`, `-WPLampGlowRadius=`).
+  - 빌라 천장등(색, ×3, ×1.6)과 실내 단색(`bInteriorColors`).
+  - 맵 `L_Neighborhood` 새벽 조명·안개·PPV(`configure_neighborhood_dawn_look.py`).
+  - 사양: 다 켜고 10.5ms(풀만 9.2ms). 측정 스크립트 `scratch/run_light_perf.ps1`.
+  - 커밋 안 함: 맵, VillaModule 실내색, 조명 옵션.
+  - 남은 것: 창고 실내(벽 없음), 라운드별 변화, 빌라 겉모습(타워) 안쪽 입구 연결 확인, PIE로 실제 플레이 느낌.
 
 ### 2인 멀티 자동 테스트 (빌드·실행 완료, 커밋 안 함, 2026-11-18)
 - **실행 방법**: `Scripts/run_autotest.ps1`. 에디터를 끄고 실행한다. 창 없는 리슨 서버(DeliveryTestMap, 포트 7787)와 클라이언트 프로세스를 띄우고, 로그는 `Saved/Logs/AutoTest_Server.log`, `AutoTest_Client.log`에 남는다. 결과 줄은 `[WPAutoTest]`이고 `RESULT`, `FAIL`로 찾는다. 한 번에 약 2분 걸린다.

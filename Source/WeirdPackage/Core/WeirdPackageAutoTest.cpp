@@ -2336,6 +2336,11 @@ void UWeirdPackageAutoTestSubsystem::TickClientDelivery(float DeltaTime)
 				{
 					bUncapped = true;
 					GEngine->Exec(GetWorld(), TEXT("t.MaxFPS 0"));
+					// "-WPNoVolFog": the same without volumetric fog (its cost with many lights).
+					if (FParse::Param(FCommandLine::Get(), TEXT("WPNoVolFog")))
+					{
+						GEngine->Exec(GetWorld(), TEXT("r.VolumetricFog 0"));
+					}
 				}
 				if (APlayerController* Controller = Cast<APlayerController>(Me->GetController()))
 				{

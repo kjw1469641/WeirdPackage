@@ -90,7 +90,7 @@ if villa:
     inside.set_editor_property("priority", 10.0)
     inside_settings = inside.get_editor_property("settings")
     for prop, value in (("override_auto_exposure_method", True), ("auto_exposure_method", unreal.AutoExposureMethod.AEM_MANUAL),
-                        ("override_auto_exposure_bias", True), ("auto_exposure_bias", 4.0),
+                        ("override_auto_exposure_bias", True), ("auto_exposure_bias", 3.0),
                         ("override_color_gain", True), ("color_gain", unreal.Vector4(1.08, 1.0, 0.72, 1.0))):
         inside_settings.set_editor_property(prop, value)
     inside.set_editor_property("settings", inside_settings)

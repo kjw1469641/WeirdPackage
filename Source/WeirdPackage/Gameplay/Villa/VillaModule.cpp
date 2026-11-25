@@ -311,9 +311,9 @@ void AVillaModule::UpdateBlockoutGeometry()
 	StairStepsMesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 	StairStepsMesh->SetCastShadow(false);
 	StairStepsMesh->SetMobility(EComponentMobility::Static);
-	if (BlockoutMaterial)
+	if (UMaterialInterface* Surface = GetSurfaceMaterial(StairStepsMesh))
 	{
-		StairStepsMesh->SetMaterial(0, BlockoutMaterial);
+		StairStepsMesh->SetMaterial(0, Surface);
 	}
 	FixedShellMesh->ClearInstances();
 	FixedShellMesh->SetVisibility(bBuildConnectorShell);
@@ -322,9 +322,9 @@ void AVillaModule::UpdateBlockoutGeometry()
 	FixedShellMesh->SetCollisionResponseToAllChannels(ECR_Block);
 	FixedShellMesh->SetCastShadow(false);
 	FixedShellMesh->SetMobility(EComponentMobility::Static);
-	if (BlockoutMaterial)
+	if (UMaterialInterface* Surface = GetSurfaceMaterial(FixedShellMesh))
 	{
-		FixedShellMesh->SetMaterial(0, BlockoutMaterial);
+		FixedShellMesh->SetMaterial(0, Surface);
 	}
 	ConfigureBlockoutMesh(StairDividerMesh, false);
 	auto ConfigureHiddenRamp = [](UStaticMeshComponent* RampComponent, bool bEnabled, const FVector& Location,
@@ -719,8 +719,26 @@ void AVillaModule::ConfigureBlockoutMesh(UStaticMeshComponent* MeshComponent, bo
 	MeshComponent->SetCollisionResponseToAllChannels(ECR_Block);
 	MeshComponent->SetCastShadow(false);
 	MeshComponent->SetMobility(EComponentMobility::Static);
-	if (BlockoutMaterial)
+	if (UMaterialInterface* Surface = GetSurfaceMaterial(MeshComponent))
 	{
-		MeshComponent->SetMaterial(0, BlockoutMaterial);
+		MeshComponent->SetMaterial(0, Surface);
 	}
+}
+
+UMaterialInterface* AVillaModule::GetSurfaceMaterial(const UStaticMeshComponent* MeshComponent) const
+{
+	if (!bInteriorColors)
+	{
+		return BlockoutMaterial;
+	}
+	UMaterialInterface* Base = LoadObject<UMaterialInterface>(nullptr, TEXT("/Engine/BasicShapes/BasicShapeMaterial.BasicShapeMaterial"));
+	if (!Base)
+	{
+		return BlockoutMaterial;
+	}
+	const bool bFloor = MeshComponent == FloorMesh || MeshComponent == StairStepsMesh;
+	const bool bCeiling = MeshComponent == CeilingMesh;
+	UMaterialInstanceDynamic* Surface = UMaterialInstanceDynamic::Create(Base, const_cast<AVillaModule*>(this));
+	Surface->SetVectorParameterValue(TEXT("Color"), bFloor ? InteriorFloorColor : bCeiling ? InteriorCeilingColor : InteriorWallColor);
+	return Surface;
 }
