@@ -98,12 +98,25 @@ def reimport_truck_mesh():
     data.set_editor_property("convert_scene", True)
     data.set_editor_property("convert_scene_unit", True)
     data.set_editor_property("update_skeleton_reference_pose", True)
+    # Blender exports sharp edges over 30 degrees (build_delivery_truck.py fix_box_shading); keep those normals.
+    data.set_editor_property("normal_import_method", unreal.FBXNormalImportMethod.FBXNIM_IMPORT_NORMALS)
     unreal.AssetToolsHelpers.get_asset_tools().import_asset_tasks(
         [make_task(SOURCE_DIR + r"\SK_DeliveryTruck.fbx", "SK_DeliveryTruck", options)])
 
     mesh = require(MESH_PATH)
     if mesh.get_editor_property("physics_asset") != physics_asset:
         mesh.set_editor_property("physics_asset", physics_asset)
+
+    # The LOD build recomputed (smooth) normals and threw away Blender's sharp 30 degree edges: dark triangular
+    # wedges on the flat cargo sides (2026-11-26). Keep the imported normals; tangents are still built (MikkTSpace).
+    mesh_subsystem = unreal.get_editor_subsystem(unreal.SkeletalMeshEditorSubsystem)
+    build = mesh_subsystem.get_lod_build_settings(mesh, 0)
+    build.set_editor_property("recompute_normals", False)
+    build.set_editor_property("recompute_tangents", True)
+    mesh_subsystem.set_lod_build_settings(mesh, 0, build)
+    if mesh_subsystem.get_lod_build_settings(mesh, 0).get_editor_property("recompute_normals"):
+        raise RuntimeError("LOD0 still recomputes normals")
+    log("LOD0 build: imported normals kept")
 
     modifier = unreal.SkeletonModifier()
     modifier.set_skeletal_mesh(mesh)
