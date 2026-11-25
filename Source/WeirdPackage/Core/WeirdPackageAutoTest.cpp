@@ -955,6 +955,14 @@ void UWeirdPackageAutoTestSubsystem::TickServerWarehouse(float DeltaTime)
 		{
 			bTrackedWasHeld = true;
 			TrackedPackage = Cast<ADeliveryPackage>(Held->GetOwner());
+			// "-WPFlickFrames": the client films its flick slowed down (see the client carry step).
+			static const bool bFlickFrames = FParse::Param(FCommandLine::Get(), TEXT("WPFlickFrames"));
+			if (bFlickFrames && !bFlickSlowed)
+			{
+				bFlickSlowed = true;
+				GetWorld()->GetWorldSettings()->SetTimeDilation(0.25f);
+				Log(TEXT("SRV flick video: game slowed to 0.25 while the client carries"));
+			}
 			TickThirdPersonCarryShots(Client, DeltaTime);
 			// While the client flicks its view (over 300 deg/s): how far the real (server) box trails the hold point. Other
 			// players see this copy, and the carrier's arms reach for it (진우's PIE shot of an arm stuck out sideways).
@@ -963,6 +971,7 @@ void UWeirdPackageAutoTestSubsystem::TickServerWarehouse(float DeltaTime)
 				&& FMath::Abs(FRotator::NormalizeAxis(ClientYaw - SrvLastClientYaw)) / DeltaTime > 300.0f)
 			{
 				SrvFlickMaxGap = FMath::Max(SrvFlickMaxGap, static_cast<float>(FVector::Dist(Held->GetComponentLocation(), Client->HeldTargetLocation)));
+				SrvFlickMaxAngle = FMath::Max(SrvFlickMaxAngle, FMath::RadiansToDegrees(static_cast<float>(Held->GetComponentQuat().AngularDistance(Client->HeldTargetRotation.Quaternion()))));
 			}
 			SrvLastClientYaw = ClientYaw;
 			// Server's own view of how far the client's box comes into its body while pressing into something (the wall step).
@@ -1017,8 +1026,12 @@ void UWeirdPackageAutoTestSubsystem::TickServerWarehouse(float DeltaTime)
 		else if (bTrackedWasHeld)
 		{
 			Log(TEXT("SRV client released the box"));
+			if (bFlickSlowed)
+			{
+				GetWorld()->GetWorldSettings()->SetTimeDilation(1.0f);
+			}
 			Log(FString::Printf(TEXT("RESULT srv_wall_body_depth max=%.1f at_max(%s)"), SrvWallMaxBodyDepth, *SrvWallMaxDepthInfo));
-			Log(FString::Printf(TEXT("RESULT srv_carry_flick max_gap=%.1f (server box vs hold point while the client turns fast)"), SrvFlickMaxGap));
+			Log(FString::Printf(TEXT("RESULT srv_carry_flick max_gap=%.1f max_turn_behind=%.0f (server box vs carry pose while the client turns fast)"), SrvFlickMaxGap, SrvFlickMaxAngle));
 			EndThirdPersonCarryShots();
 			SetStep(3);
 		}
@@ -1628,14 +1641,30 @@ void UWeirdPackageAutoTestSubsystem::TickClientWarehouse(float DeltaTime)
 			{
 				Look.Yaw += (StepTime <= 9.2f ? 720.0f : -720.0f) * DeltaTime;
 				FlickMaxGap = FMath::Max(FlickMaxGap, static_cast<float>(FVector::Dist(Held->GetComponentLocation(), Me->HeldTargetLocation)));
-				FlickMaxAngle = FMath::Max(FlickMaxAngle, static_cast<float>(FMath::Abs(FRotator::NormalizeAxis(Held->GetComponentRotation().Yaw - Look.Yaw))));
+				// The box's facing against the carry rotation it is driven to (not the view yaw: they differ by the carry offset).
+				FlickMaxAngle = FMath::Max(FlickMaxAngle, FMath::RadiansToDegrees(static_cast<float>(Held->GetComponentQuat().AngularDistance(Me->HeldTargetRotation.Quaternion()))));
+			}
+			else if (StepTime > 9.7f && FlickStopAngle < 0.0f)
+			{
+				// The view has stopped: what is still off now, the box turns afterwards on its own (진우 PIE 11-25).
+				FlickStopAngle = FMath::RadiansToDegrees(static_cast<float>(Held->GetComponentQuat().AngularDistance(Me->HeldTargetRotation.Quaternion())));
 			}
 			PlayerController->SetControlRotation(Look);
+			// "-WPFlickFrames" with -RenderClient: the flick from the carrier's eyes. The host slows the game to a quarter
+			// while the client carries, and a shot every 0.1 real s is 40 game frames a second (a shot every frame made the
+			// client run at 5 fps, which changed the very result being filmed).
+			static const bool bFlickFrames = FParse::Param(FCommandLine::Get(), TEXT("WPFlickFrames"));
+			const double Now = FPlatformTime::Seconds();
+			if (bFlickFrames && FlickFrame < 400 && Now - FlickLastShot >= 0.1)
+			{
+				FlickLastShot = Now;
+				Screenshot(*FString::Printf(TEXT("flick_%03d"), FlickFrame++));
+			}
 		}
 		if (StepTime > 9.9f)
 		{
-			Log(FString::Printf(TEXT("RESULT carry_flick max_gap=%.1f max_yaw_behind=%.0f (box vs hold point while turning 720 deg/s, client copy)"),
-				FlickMaxGap, FlickMaxAngle));
+			Log(FString::Printf(TEXT("RESULT carry_flick max_gap=%.1f max_turn_behind=%.0f turn_left_at_stop=%.0f (box vs carry pose while turning 720 deg/s, client copy)"),
+				FlickMaxGap, FlickMaxAngle, FlickStopAngle));
 			FVector Mean = FVector::ZeroVector;
 			for (const FVector& Sample : StillSamples) { Mean += Sample; }
 			Mean /= FMath::Max(StillSamples.Num(), 1);
@@ -2293,6 +2322,38 @@ void UWeirdPackageAutoTestSubsystem::TickClientDelivery(float DeltaTime)
 			Log(FString::Printf(TEXT("CLI first pawn at %s after %.2fs"), *Vec(Me->GetActorLocation()), WorldTime));
 		}
 		MinPawnZ = FMath::Min(MinPawnZ, Me->GetActorLocation().Z);
+		// Frame time in the neighbourhood (grass, fog, lights): 4-12 s after arrival. Meaningful with -RenderClient;
+		// "-WPGrassPerf" also turns the view slowly all the way round so every direction is sampled.
+		if (WorldTime >= 4.0f && WorldTime < 12.0f)
+		{
+			DeliveryFrameMs.Add(FApp::GetDeltaTime() * 1000.0f);
+			static const bool bSweep = FParse::Param(FCommandLine::Get(), TEXT("WPGrassPerf"));
+			if (bSweep)
+			{
+				// Uncapped while measuring (the test runs at t.MaxFPS 60, which would hide the headroom).
+				static bool bUncapped = false;
+				if (!bUncapped && GEngine)
+				{
+					bUncapped = true;
+					GEngine->Exec(GetWorld(), TEXT("t.MaxFPS 0"));
+				}
+				if (APlayerController* Controller = Cast<APlayerController>(Me->GetController()))
+				{
+					Controller->SetControlRotation(FRotator(-5.0f, (WorldTime - 4.0f) * 45.0f, 0.0f));
+				}
+			}
+		}
+		else if (WorldTime >= 12.0f && !bDeliveryPerfLogged && DeliveryFrameMs.Num() > 10)
+		{
+			bDeliveryPerfLogged = true;
+			TArray<float> Sorted = DeliveryFrameMs;
+			Sorted.Sort();
+			float Sum = 0.0f;
+			for (const float Ms : Sorted) { Sum += Ms; }
+			Log(FString::Printf(TEXT("RESULT cli_delivery_frame avg_ms=%.1f p95_ms=%.1f max_ms=%.1f frames=%d (rendering=%d)"),
+				Sum / Sorted.Num(), Sorted[FMath::Min(Sorted.Num() - 1, FMath::FloorToInt(Sorted.Num() * 0.95f))], Sorted.Last(),
+				Sorted.Num(), FApp::CanEverRender() ? 1 : 0));
+		}
 		if (!bReportedFall && Me->GetActorLocation().Z < ArrivalZ - 400.0f)
 		{
 			bReportedFall = true;

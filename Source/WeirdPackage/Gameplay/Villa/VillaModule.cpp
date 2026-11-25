@@ -560,8 +560,9 @@ void AVillaModule::UpdateBlockoutGeometry()
 	}
 
 	CeilingLight->SetVisibility(bHasCeilingLight);
-	CeilingLight->SetIntensity(bHasCeilingLight ? CeilingLightIntensity : 0.0f);
-	CeilingLight->SetAttenuationRadius(FMath::Max(SafeLength, SafeWidth) * 0.9f);
+	CeilingLight->SetLightColor(CeilingLightColor);
+	CeilingLight->SetIntensity(bHasCeilingLight ? CeilingLightIntensity * CeilingLightBrightness : 0.0f);
+	CeilingLight->SetAttenuationRadius(FMath::Max(SafeLength, SafeWidth) * 0.9f * CeilingLightReach);
 	CeilingLight->SetRelativeLocation(FVector(SafeLength * 0.5f, 0.0f, VerticalRise * 0.5f + SafeHeight - 35.0f));
 }
 

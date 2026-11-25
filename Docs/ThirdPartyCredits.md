@@ -17,4 +17,5 @@ No attribution is required by the licence; listed here so their origin is known.
 | Asset in project | Original work | Creator | Source | Changes |
 |---|---|---|---|---|
 | `Content/AdvancedGlassPack/` (+ `Content/Vehicles/DeliveryTruck/MI_DeliveryTruck_Glass`) | Advanced Glass Material Pack | UB | https://www.fab.com/listings/aa73c72c-0eb9-4745-88ff-34e82e32551d | `M_Glass_CleanMaster` set Used With Skeletal Mesh; truck window instance added |
+| `Content/CozyNature/` (only `Meshes/Foliage/SM_Grass1`, `SM_Grass2` and their materials are used) | Cozy Nature – Foliage Pack | ATRV Studio | https://www.fab.com/listings/d6f25a58-a0ed-4491-be48-e764cb26cef6 | Unchanged; the neighbourhood generator plants the two grass meshes and overrides `Color_Top` / `Color_Bottom` at runtime |
 | `Content/Vehicles/DeliveryTruck/SM_DeliveryTruck_Dashboard` | Car-Dash | Abhiraj Pratap Singh | https://www.fab.com/listings/0886e61f-da70-443b-9bdc-9e762fb3c7a0 | Complete half mirrored, recoloured with the truck texture (`build_delivery_truck_dashboard.py`) |

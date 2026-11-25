@@ -291,6 +291,17 @@ public:
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Villa Module|Lighting", meta = (ClampMin = "0.0"))
 	float CeilingLightIntensity = 1800.0f;
 
+	/** Old yellowish fluorescent tubes (진우 2026-11-25, Docs/Claude/DREAMCORE_LOOK.md: villa "3b"). */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Villa Module|Lighting")
+	FLinearColor CeilingLightColor = FLinearColor(1.0f, 0.86f, 0.52f);
+
+	/** Multiplies CeilingLightIntensity and the reach, so a corridor reads evenly lit rather than a pool under each lamp. */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Villa Module|Lighting", meta = (ClampMin = "0.0"))
+	float CeilingLightBrightness = 3.0f;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Villa Module|Lighting", meta = (ClampMin = "0.1"))
+	float CeilingLightReach = 1.6f;
+
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Villa Module|Blockout")
 	TObjectPtr<UMaterialInterface> BlockoutMaterial;
 

@@ -289,7 +289,9 @@ void AWeirdPackageCharacter::DriveHeldPackage(float DeltaSeconds)
 	float Angle;
 	Delta.ToAxisAndAngle(Axis, Angle);
 	const float RotationRate = FMath::Min(HeldPackageRotationRate, 1.0f / DeltaSeconds);
-	const FVector DesiredAngularVelocity = (Axis * Angle * RotationRate).GetClampedToMaxSize(4.0f * UE_PI);
+	// Up to 6 turns a second: the old cap of 2 (720 deg/s) is slower than a fast mouse flick, and the box then turned
+	// on by itself after the view stopped (진우 PIE 11-25).
+	const FVector DesiredAngularVelocity = (Axis * Angle * RotationRate).GetClampedToMaxSize(12.0f * UE_PI);
 	const FVector AngularVelocity = HeldComponent->GetPhysicsAngularVelocityInRadians();
 	HeldComponent->AddAngularImpulseInRadians(
 		(DesiredAngularVelocity - AngularVelocity).GetClampedToMaxSize(HeldPackageMaxAngularAcceleration * DeltaSeconds), NAME_None, true);
@@ -1090,6 +1092,8 @@ void AWeirdPackageCharacter::BeginPlay()
 		HeldPackageMaxAngularAcceleration = 80.0f;
 		HoldTargetUpdateRate = 30.0f;
 	}
+	// Autotest: the box's turn rate without a rebuild ("-WPCarryTurnRate=30" is the drive until 2026-11-25).
+	FParse::Value(FCommandLine::Get(), TEXT("WPCarryTurnRate="), HeldPackageRotationRate);
 	// Autotest: try first-person grips per box size without a rebuild ("-WPFpTop=12,12,8 -WPFpNear=10,10,4").
 	for (const TPair<const TCHAR*, FVector*>& Override : { TPair<const TCHAR*, FVector*>(TEXT("WPFpTop="), &FirstPersonGripTopInsetBySize),
 		TPair<const TCHAR*, FVector*>(TEXT("WPFpNear="), &FirstPersonGripNearInsetBySize),
