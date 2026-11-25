@@ -152,6 +152,13 @@ private:
 	float FlickMaxGap = 0.0f;
 	float FlickMaxAngle = 0.0f;
 	float SrvFlickMaxGap = 0.0f;
+	float SrvFlickMaxAngle = 0.0f;
+	/** Box facing still off its carry pose (deg) the moment the flick stops: it turns that much afterwards by itself. */
+	float FlickStopAngle = -1.0f;
+	int32 FlickFrame = 0;
+	double FlickLastShot = 0.0;
+	/** Host: slowed the game for the client's flick video (-WPFlickFrames). */
+	bool bFlickSlowed = false;
 	float SrvLastClientYaw = 1000.0f;
 	/** Wall step: deepest / last reach of the held box into its carrier's body front (cm), and the shots of it. */
 	float WallMaxBodyDepth = -1000.0f;
@@ -216,5 +223,8 @@ private:
 	bool bTruckTestWasHeld = false;
 	float ArrivalZ = 0.0f;
 	bool bReportedFall = false;
+	/** Client frame times (ms) 4-12 s into the delivery map, logged once as RESULT cli_delivery_frame. */
+	TArray<float> DeliveryFrameMs;
+	bool bDeliveryPerfLogged = false;
 	float MinPawnZ = TNumericLimits<float>::Max();
 };

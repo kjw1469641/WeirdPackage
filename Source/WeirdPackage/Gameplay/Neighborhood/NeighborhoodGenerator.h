@@ -144,6 +144,132 @@ public:
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Neighborhood|Blockout")
 	TObjectPtr<UInstancedStaticMeshComponent> VillaWallMesh;
 
+	/** House walls in the other pastel colours (HouseWallMesh holds HouseWallColors[0]; these hold [1..]). */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Neighborhood|Blockout")
+	TArray<TObjectPtr<UInstancedStaticMeshComponent>> HouseWallVariantMeshes;
+
+	/** Window panes of houses and the villa tower (no collision). M_NeighborhoodWindow: per-instance custom data 0 is
+	 *  the light behind the pane (0 off, 1 on), switched on and off over time by UpdateWindowLights. */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Neighborhood|Blockout")
+	TObjectPtr<UInstancedStaticMeshComponent> WindowMesh;
+
+	/** White picket fences round the yards (no collision; FenceCollisionMesh blocks). */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Neighborhood|Blockout")
+	TObjectPtr<UInstancedStaticMeshComponent> PicketMesh;
+
+	/** Invisible solid fence lines behind the pickets. */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Neighborhood|Blockout")
+	TObjectPtr<UInstancedStaticMeshComponent> FenceCollisionMesh;
+
+	/** Meadow ground under the whole neighbourhood off the roads (no collision; the map floor holds the players). */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Neighborhood|Blockout")
+	TObjectPtr<UInstancedStaticMeshComponent> MeadowMesh;
+
+	/** Street lamp poles and heads (no collision). The lights themselves are runtime components (NightLights). */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Neighborhood|Blockout")
+	TObjectPtr<UInstancedStaticMeshComponent> LampPoleMesh;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Neighborhood|Blockout")
+	TObjectPtr<UInstancedStaticMeshComponent> LampHeadMesh;
+
+	/**
+	 * Pre-dawn lighting (진우 2026-11-25, DREAMCORE_LOOK.md): orange sodium street lamps along the roads (two per road
+	 * cell, alternating sides; one in an alley) and a warm porch light over every front door. Values from the
+	 * look previews: dim lamp heads, wide glow in the fog.
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Neighborhood|Lights")
+	bool bNightLights = true;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Neighborhood|Lights")
+	FLinearColor StreetLightColor = FLinearColor(1.0f, 0.52f, 0.18f);
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Neighborhood|Lights", meta = (ClampMin = "0.0"))
+	float StreetLightCandela = 380.0f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Neighborhood|Lights", meta = (ClampMin = "0.0"))
+	float StreetLightRadius = 3200.0f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Neighborhood|Lights", meta = (ClampMin = "1.0", ClampMax = "89.0"))
+	float StreetLightConeAngle = 75.0f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Neighborhood|Lights", meta = (ClampMin = "100.0"))
+	float StreetLightHeight = 620.0f;
+
+	/** The small light at each lamp head that makes the fog glow round it. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Neighborhood|Lights", meta = (ClampMin = "0.0"))
+	float StreetLightGlowCandela = 30.0f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Neighborhood|Lights", meta = (ClampMin = "0.0"))
+	float StreetLightGlowRadius = 1900.0f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Neighborhood|Lights")
+	FLinearColor PorchLightColor = FLinearColor(1.0f, 0.7f, 0.4f);
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Neighborhood|Lights", meta = (ClampMin = "0.0"))
+	float PorchLightCandela = 35.0f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Neighborhood|Lights", meta = (ClampMin = "0.0"))
+	float PorchLightRadius = 900.0f;
+
+	/** Grass clumps planted over the meadow and yards, off roads, paths and buildings (no collision), one
+	 *  instanced component per clump mesh in GrassClumpMeshes. */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Neighborhood|Blockout")
+	TArray<TObjectPtr<class UHierarchicalInstancedStaticMeshComponent>> GrassMeshes;
+
+	/** Far grass: the same clumps, bigger and sparse, drawn only from GrassFarStartDistance out, always at their
+	 *  cheapest LOD, so the field reads as grass to the horizon (진우 2026-11-25: not a ground texture). */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Neighborhood|Blockout")
+	TArray<TObjectPtr<class UHierarchicalInstancedStaticMeshComponent>> GrassFarMeshes;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Neighborhood|Grass", meta = (ClampMin = "40.0"))
+	float GrassFarSpacing = 90.0f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Neighborhood|Grass")
+	FVector2D GrassFarScale = FVector2D(1.1f, 1.6f);
+
+	/** The far layer starts a little inside the near layer's cull distance, so there is no gap. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Neighborhood|Grass", meta = (ClampMin = "0.0"))
+	float GrassFarStartDistance = 5500.0f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Neighborhood|Grass", meta = (ClampMin = "0.0"))
+	float GrassFarCullDistance = 25000.0f;
+
+	/** How far past the outermost lots the far layer is planted (cm). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Neighborhood|Grass", meta = (ClampMin = "0.0"))
+	float GrassFarMargin = 25000.0f;
+
+	/** Grass clump meshes, mixed at random (up to 3). Empty: the home-made /Game/Neighborhood/Grass/SM_GrassClump.
+	 *  진우 2026-11-25: the grass of the Cozy Nature pack (Fab), grass only, no flowers. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Neighborhood|Grass")
+	TArray<TSoftObjectPtr<UStaticMesh>> GrassClumpMeshes;
+
+	/** Grass: about one clump per GrassSpacing square (cm), as far as GrassMargin past the outermost lots. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Neighborhood|Grass", meta = (ClampMin = "40.0"))
+	float GrassSpacing = 28.0f;  // 진우 2026-11-25 picked "C": small pastel clumps, close together
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Neighborhood|Grass", meta = (ClampMin = "0.0"))
+	float GrassMargin = 2400.0f;
+
+	/** Grass colours (the clump material's Color_Top / Color_Bottom): plain green, without the pack's yellow-orange
+	 *  tips (진우 2026-11-25: "노란끼 빼 주고"). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Neighborhood|Grass")
+	FLinearColor GrassTopColor = FLinearColor(0.46f, 0.72f, 0.3f);
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Neighborhood|Grass")
+	FLinearColor GrassBottomColor = FLinearColor(0.16f, 0.46f, 0.12f);
+
+	/** Random clump scale (min, max). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Neighborhood|Grass")
+	FVector2D GrassScale = FVector2D(0.45f, 0.7f);
+
+	/** Clumps fade out beyond this distance (cm); the fog hides them well before. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Neighborhood|Grass", meta = (ClampMin = "0.0"))
+	float GrassCullDistance = 6000.0f;  // the far layer takes over from GrassFarStartDistance
+
+	/** Floor ledges around the villa tower. */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Neighborhood|Blockout")
+	TObjectPtr<UInstancedStaticMeshComponent> VillaLedgeMesh;
+
 	/** Lot number plates (house gates, villa entrance): a blue face inside a white frame, numbers only. */
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Neighborhood|Blockout")
 	TObjectPtr<UInstancedStaticMeshComponent> AddressPlateMesh;
@@ -194,7 +320,7 @@ public:
 	float FenceInset = 60.0f;
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Neighborhood|Houses", meta = (ClampMin = "50.0"))
-	float FenceHeight = 130.0f;
+	float FenceHeight = 180.0f;  // 130 until 2026-11-25 (진우: bigger picket fences)
 
 	/** Front gate gap: people walk through, the 3.3 m truck does not fit. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Neighborhood|Houses", meta = (ClampMin = "100.0"))
@@ -242,11 +368,11 @@ public:
 
 	/** Villa footprint: width along the road (X) and depth away from it (Y). Height follows the floor count. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Neighborhood|Villa")
-	FVector2D VillaSize = FVector2D(1600.0f, 1400.0f);
+	FVector2D VillaSize = FVector2D(2200.0f, 2000.0f);  // 1600 x 1400 until 2026-11-25 (진우: bigger tower)
 
 	/** Distance from the lot centre to the villa's front wall, toward the road. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Neighborhood|Villa")
-	float VillaFrontOffset = 400.0f;
+	float VillaFrontOffset = 900.0f;  // 400 until 2026-11-25: the deeper tower keeps its back inside the lot
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Neighborhood|Villa", meta = (ClampMin = "100.0"))
 	float VillaFloorHeight = 420.0f;
@@ -255,26 +381,78 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Neighborhood|Villa", meta = (ClampMin = "1"))
 	int32 FallbackVillaFloors = 3;
 
+	/** Concrete tower (진우 2026-11-25, Docs/Claude/DREAMCORE_LOOK.md: V2 concrete apartment block). */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Neighborhood|Blockout")
-	FLinearColor VillaWallColor = FLinearColor(0.55f, 0.57f, 0.6f);
+	FLinearColor VillaWallColor = FLinearColor(0.36f, 0.36f, 0.35f);
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Neighborhood|Blockout")
+	FLinearColor VillaLedgeColor = FLinearColor(0.5f, 0.5f, 0.48f);
+
+	/** The villa exterior is at least this many floors tall, whatever the interior has. 60 x 4.2 m: its top is
+	 *  lost in the fog and the sky (진우 2026-11-25: "높이를 최대로 키워서 시야에 끝이 안 보이게"). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Neighborhood|Villa", meta = (ClampMin = "1"))
+	int32 VillaExteriorMinFloors = 60;
+
+	/** House walls, one picked per house: pale creams and a light sage, as in the dreamcore village 진우 picked (H2). Up to 5. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Neighborhood|Blockout")
+	TArray<FLinearColor> HouseWallColors = {
+		FLinearColor(0.78f, 0.74f, 0.55f), FLinearColor(0.68f, 0.72f, 0.56f), FLinearColor(0.84f, 0.82f, 0.7f),
+		FLinearColor(0.8f, 0.7f, 0.56f), FLinearColor(0.74f, 0.76f, 0.64f)};
+
+	/** Window pane, dark when its light is off. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Neighborhood|Blockout")
+	FLinearColor WindowColor = FLinearColor(0.025f, 0.03f, 0.045f);
+
+	/** Warm light of a lit window (M_NeighborhoodWindow). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Neighborhood|Windows")
+	FLinearColor LitWindowColor = FLinearColor(1.0f, 0.55f, 0.22f);
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Neighborhood|Windows", meta = (ClampMin = "0.0"))
+	float LitWindowIntensity = 2.5f;
+
+	/** Any window's light goes on and off by itself during play; on average this share of all windows is lit. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Neighborhood|Windows", meta = (ClampMin = "0.0", ClampMax = "1.0"))
+	float LitWindowShare = 0.1f;
+
+	/** Limits: at most this many lit windows per house, and at most this share of the tower's windows at once. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Neighborhood|Windows", meta = (ClampMin = "0"))
+	int32 HouseMaxLitWindows = 2;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Neighborhood|Windows", meta = (ClampMin = "0.0", ClampMax = "1.0"))
+	float TowerMaxLitShare = 0.12f;
+
+	/** A window keeps its light on or off for a random time in this range (s) before it may change. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Neighborhood|Windows", meta = (ClampMin = "0.5"))
+	FVector2D WindowLightHoldSeconds = FVector2D(8.0f, 40.0f);
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Neighborhood|Blockout")
 	FLinearColor HouseWallColor = FLinearColor(0.72f, 0.66f, 0.56f);
 
+	/** Coral roofs of the dreamcore village (진우 H2). Dark red-brown until 2026-11-25. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Neighborhood|Blockout")
-	FLinearColor HouseRoofColor = FLinearColor(0.32f, 0.12f, 0.09f);
+	FLinearColor HouseRoofColor = FLinearColor(0.78f, 0.27f, 0.18f);
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Neighborhood|Blockout")
 	FLinearColor HouseDoorColor = FLinearColor(0.25f, 0.14f, 0.07f);
 
+	/** White picket fences and gates. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Neighborhood|Blockout")
-	FLinearColor FenceColor = FLinearColor(0.85f, 0.85f, 0.82f);
+	FLinearColor FenceColor = FLinearColor(0.88f, 0.88f, 0.85f);
+
+	/** Pale footpaths, like the white winding paths of the village. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Neighborhood|Blockout")
+	FLinearColor PathColor = FLinearColor(0.78f, 0.77f, 0.72f);
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Neighborhood|Blockout")
-	FLinearColor PathColor = FLinearColor(0.45f, 0.44f, 0.42f);
+	FLinearColor YardColor = FLinearColor(0.2f, 0.42f, 0.1f);
 
+	/** Meadow off the roads (진우 2026-11-25: "길이 아닌 곳에는 드림코어처럼 초원밭 같은 느낌으로"). */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Neighborhood|Blockout")
-	FLinearColor YardColor = FLinearColor(0.16f, 0.3f, 0.12f);
+	FLinearColor MeadowColor = FLinearColor(0.12f, 0.36f, 0.08f);  // under the grass, close to its root colour
+
+	/** How far the meadow reaches past the outermost lots (cm). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Neighborhood|Blockout", meta = (ClampMin = "0.0"))
+	float MeadowMargin = 30000.0f;
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Neighborhood|Blockout")
 	FLinearColor AddressPlateColor = FLinearColor(0.01f, 0.08f, 0.32f);
@@ -392,6 +570,36 @@ private:
 	FTransform GetLotLocalFrame(FIntPoint Cell, int32 FacingDirection) const;
 	void RebuildRoadMeshes();
 	void RebuildHouseMeshes();
+
+	/**
+	 * Switches window lights on and off. Each window keeps its state for a random hold time and then draws again
+	 * (LitWindowShare), within the limits (HouseMaxLitWindows, TowerMaxLitShare). Everything is a function of the
+	 * window, the hold slot and the synced server time, so every machine shows the same windows lit.
+	 */
+	void UpdateWindowLights();
+
+	/** Plants the grass clumps (seeded by the cells, the same on every machine). Needs the roads and the lots. */
+	void RebuildGrass();
+
+	/** Per WindowMesh instance: the house it belongs to (INDEX_NONE for the villa tower), and its current light. */
+	TArray<int32> WindowOwners;
+	TArray<uint8> WindowLit;
+
+	/** The road and lot plan the grass was last planted for: unchanged, RebuildGrass does nothing (clients rebuild
+	 *  roads and houses several times while the plan replicates, and planting costs about half a second). */
+	uint32 GrassPlanHash = 0;
+	FTimerHandle WindowLightTimer;
+
+	/** Plants the grass once the plan has settled: in play, half a second after the last road or house rebuild
+	 *  (clients rebuild several times while the plan replicates); in the editor at once. */
+	void RequestGrassRebuild();
+	FTimerHandle GrassRebuildTimer;
+
+	/** Street lamps and porch lights for the current plan (every machine; cosmetic). */
+	void RebuildNightLights();
+
+	UPROPERTY(Transient)
+	TArray<TObjectPtr<class ULocalLightComponent>> NightLights;
 	void SpawnHouseDropoffZones();
 	void ClearHouseDropoffZones();
 	/** Lot-local frame of a house: origin at the lot centre, X toward the road, Y along it. */

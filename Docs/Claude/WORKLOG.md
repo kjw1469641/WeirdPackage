@@ -478,7 +478,61 @@
 - **23차 (2026-11-24, 빌라 호수·층 규칙, 진우 지시로 Claude가 빌드, DA 수정, 커밋 안 함)**: 진우 결정 "기본 일치 + 가끔 어긋남, 어느 층이든". `FDeliveryWorldBand`·`UVillaGenerationDefinition`에 `MisplacedUnitChance`, `AssignDeliveryAddresses`에서 주문마다 확률로 다른 층 문(0이면 난수 안 씀, 예전과 동일). `DA_Round_Test` 구간 0/0.15/0.30…(`configure_misplaced_unit_chance.py`). 검증 `verify_villa_misplaced_units.py`: 0→0/270, 0.3→67/270, 1→270/270, 디코이 0, 결정론 0; 기존 determinism 60/0, door_capacity 실패 0. 실제 경로는 `-WPStartRound=5`(GameMode 명령줄, 새로 추가) 자동 테스트 2회로 확인: 마지막 배치 기준 4/9, 0/8 다른 층(합 24%), 배송 4/4·3/3, 복귀 후 라운드 6. 커밋 `085db0b` 푸시. 개발 일지 `Docs/DevLog/2026-11-24_villa-unit-floor-rule.md`.
 - **24차 (2026-11-24, PIE 미확인 항목 정리, 문서만)**: `Docs/Claude/PIE_CHECKLIST.md`. 진우 확인이 기록된 것은 빼고 영역별(캐릭터·빌라·동네·뒤쪽 라운드·2인)로 묶음. **발견: 걷기·달리기 300/500으로 바꾼 뒤 방해 값을 다시 맞추지 않음**. 잔디깎이 400/540/660(달리기보다 빠름), 바닥 함정 520~600cm(점프로 못 넘을 수 있음), 경비견 280/340. 고칠지는 PIE 뒤 진우 결정.
 - **25차 (2026-11-24, 바닥 함정 길이, 진우 지시로 Claude가 빌드, 커밋 안 함)**: 진우 "바닥 함정 길이만, 나머지 둘(잔디깎이·경비견)은 괜찮아". 점프 0.86초(420/중력 1), 넘는 구멍 걸어서 약 325·달려서 약 500cm(`audit_jump_and_trap_lengths.py`). `FloorTrapLengthByLevel` 520/560/600 → 340/365/395. `verify_villa_hazards.py` `JUMP_REACH` 780 → 500, `WALK_JUMP_REACH` 325 추가. BP·맵 2곳 새 값 확인, 방해 검증 오류 0. 개발 일지 `Docs/DevLog/2026-11-24_floor-trap-length.md`.
-- **26차 (2026-11-24, 진우 PIE 피드백 1, 빌드 3회(Claude 1·진우 2), 커밋 안 함)**: 걸음 좌우 기울기만 50%(`ROLL_SHARE`, 클립 16개 재생성). 팔 내림 `IdleArmLower` 6 → -4(음수가 몸 쪽, 6은 실제로 바깥이었음), 대기·걷기·달리기 모두(들기·1인칭 제외). 남이 든 택배 잡기 표시 제거(`UpdatePackageFocus`). 들기 힘: 따라오기 15→40, 속도 1500→4000, 가속 6000→60000, 회전 12→30/80→600, 목표 전송 30→60Hz(닿을 때 힘 제한 그대로). 빠른 회전 지연 199→14~31cm(서버 196→8~51). 구르기 몸통만 구동은 진우 반려 → 몸 전체로 되돌림. 테스트: `carry_flick`, `-WPOldCarryDrive`, `-WPIdleArm=`. 개발 일지 `Docs/DevLog/2026-11-24_pie-feedback-1.md`. 상자 맞음 구르기 적용 여부, 경사·계단 구르기, 테스트 트럭 속도 고정은 미정으로 남김. 이어서 팔 -4° 게임 속 영상용 `-WPAnimShowcase`(자동 테스트, 호스트가 1/4 속도로 촬영, 상자는 클라이언트가 돌아와 멈추면 앞에 놓음)와 `scratch/run_showcase.ps1` 추가. 3번 찍어 대기·걷기·달리기·들고 걷기·들고 달리기 영상 완성(빌드는 진우 2회).
+- **26차 (2026-11-24, 진우 PIE 피드백 1, 빌드 3회(Claude 1·진우 2), 커밋 안 함)**: 걸음 좌우 기울기만 50%(`ROLL_SHARE`, 클립 16개 재생성). 팔 내림 `IdleArmLower` 6 → -4(음수가 몸 쪽, 6은 실제로 바깥이었음), 대기·걷기·달리기 모두(들기·1인칭 제외). 남이 든 택배 잡기 표시 제거(`UpdatePackageFocus`). 들기 힘: 따라오기 15→40, 속도 1500→4000, 가속 6000→60000, 회전 12→30/80→600, 목표 전송 30→60Hz(닿을 때 힘 제한 그대로). 빠른 회전 지연 199→14~31cm(서버 196→8~51). 구르기 몸통만 구동은 진우 반려 → 몸 전체로 되돌림. 테스트: `carry_flick`, `-WPOldCarryDrive`, `-WPIdleArm=`. 개발 일지 `Docs/DevLog/2026-11-24_pie-feedback-1.md`. 상자 맞음 구르기 적용 여부, 경사·계단 구르기, 테스트 트럭 속도 고정은 미정으로 남김. 이어서 팔 -4° 게임 속 영상용 `-WPAnimShowcase`(자동 테스트, 호스트가 1/4 속도로 촬영, 상자는 클라이언트가 돌아와 멈추면 앞에 놓음)와 `scratch/run_showcase.ps1` 추가. 3번 찍어 대기·걷기·달리기·들고 걷기·들고 달리기 영상 완성(빌드는 진우 2회). 커밋 9c0d77e.
+- **27차 (2026-11-25, 빠른 회전 때 상자가 나중에 혼자 돎, 빌드 3회(Claude), 커밋 안 함)**: 진우 PIE "상자 자체가 돌아버린다"(잡기 표시는 "안 뜬다. 좋다"). 원인: 회전 구동 속도 상한 720°/s라 빠른 휘두르기에 방향이 뒤처지고 멈춘 뒤 따라잡음. `HeldPackageRotationRate` 30→60, 회전 속도 상한 4π→12π. 대형 2회: 멈춘 뒤 남는 각도 3~12°→0°. 몸 회전 속도 미리 더하기(+다듬기)는 더 나빠서 버림(코드 지움). 테스트: `carry_flick`이 목표 방향 기준 `max_turn_behind`, `turn_left_at_stop`, 서버 `max_turn_behind`; `-WPCarryTurnRate=`, `-WPFlickFrames`(호스트 1/4 속도, 1인칭 0.1초마다). 개발 일지 `2026-11-25_carry-flick-turn.md`. PIE로 볼 것: 실제 마우스 느낌, 벽에 대고 돌릴 때 뻣뻣함, 2인 서버 쪽 어긋남.
+- **28차 (2026-11-25, 드림코어 룩 조사, 코드 변경 없음)**: 진우 "이제 맵 때깔 좀 맞추자… 드림코어 느낌 보고 학습해봐". Steam 게임 7개(Dreamcore, Rabbit Hole, POOLS, Millennium Dream 등)와 YouTube 영상 2개를 보고 `Docs/Claude/DREAMCORE_LOOK.md`에 정리(정의, 빛·색·공간·소품·효과, 작품별 메모, 맵별 후보). 다음: 지금 맵 기준 사진 → 룩 미리보기 2~3개 → 진우 선택. 진우 요청: **선택지를 줄 때는 사진을 몇 장씩 붙여서**. 결정: 밖은 B(바랜 파스텔)지만 새벽 어둠 + 주황 가로등·안개, 실내(빌라·창고)는 D(형광등·타일·꽃무늬 벽지·긴 복도), 눈·문구 가끔. 추가 결정:
+  - 동네는 미국식 교외(똑같은 집 반복)
+  - 짙은 안개
+  - 형광등: 빌라는 노르스름하고 오래된 빛, 창고는 하얗고 차가운 빛
+  - 항상 같은 새벽(시간 흐름 없음)
+
+  라운드별 변화와 빌라 겉모습은 미정.
+
+  미리보기 1차(진우 "미리보기부터"): `Content/Python/run_look_preview_editor.py` 추가(실행 래퍼 `scratch/run_look_preview.ps1`, 저장 없음).
+  - 동네: 해를 지평선 아래로, 하늘빛 0.06, 짙은 볼류메트릭 안개 0.15, 도로 칸마다 주황 가로등, 수동 EV 2.
+  - 빌라: 노르스름한 등(×3, 반경 ×1.6), 실내는 하늘빛 0·안개 거의 0, 색 보정, 임시 단색 벽·붉은 카펫.
+
+  사진은 `Saved/CarryShots/look/`와 개발 일지에 있다. 창고는 벽이 없어서 미리보기를 못 했고, 파스텔 집색도 아직이다.
+
+  미리보기 2차(진우 선택: EV 2, 안개 0.3 + 빛 번짐 크게, 집 H2, 빌라 V2):
+  - `NeighborhoodGenerator`
+    - 집: 박공 상자집(큐브 45° 박공 + 지붕판 2장), 파스텔 5색(칸 해시로 고름), 창 7개, 60%는 창 하나가 켜짐.
+    - 빌라 겉: 최소 6층 콘크리트 타워, 같은 창 반복, 층마다 턱, 켜진 창 8%.
+    - 새 컴포넌트: `HouseWallVariantMeshes`, `WindowMesh`, `LitWindowMesh`, `WindowTrimMesh`, `VillaLedgeMesh`.
+  - `M_NeighborhoodEmissive` 머티리얼 생성.
+  - 현관등은 미리보기에만 있다. 빌드는 진우 2회.
+  - 남은 것: 실제 맵 조명 적용(가로등·안개·PPV·현관등), 빌라 실내 재질, 창고 실내, 라운드별 변화.
+
+  미리보기 3차(진우 요청 6가지):
+  - 집: 크림·세이지 벽, 산호 지붕, 작은 어두운 창, 흰 길.
+  - 빌라 타워: 2200×2000, 앞 900, 최소 60층.
+  - 창 불빛: 모든 창이 무작위로 켜지고 꺼짐(`M_NeighborhoodWindow`, `UpdateWindowLights`, 평균 10%, 집당 최대 2, 타워 최대 12%, 8~40초, 서버 시간 기준).
+  - 흰 피켓 울타리와 뾰족 아치 대문. 막는 판정은 `FenceCollisionMesh`.
+  - 초원 `MeadowMesh`.
+  - 가로등 미리보기 값: 머리 50cd, 퍼짐 넓게.
+  - 빌드 오류 C4458(`Owner`)을 고쳐서 진우가 다시 빌드했다.
+
+  PIE로 볼 것: 울타리 판정, 대문 통과, 60층 타워 프레임.
+
+  미리보기 4차:
+  - 반영: 풀(블렌더 풀 포기, `M_NeighborhoodGrass`, HISM 1.2m 간격), 울타리 180, 흰 아치 대문(번지판 매달기, `GetHousePlateLocation` 맞춤), 가로등 380cd, 안개 3가지 비교.
+  - 진우 결정: 안개 3(옅게), 대문·울타리 OK, 풀은 Fab 무료 Cozy Nature(ATRV Studio)의 풀만.
+  - 진우가 할 일: Fab 라이브러리 추가 → 프로젝트에 넣기.
+  - 그다음 나: 풀 메시를 `GrassClumpMeshes`에 연결(생성기는 최대 3종을 섞어 심도록 이미 고쳤음, 빌드 전).
+  - 고친 것: 대문 밖 길 위 풀(빌드 전).
+
+  미리보기 5~9차 (풀):
+  - Cozy Nature 풀 연결(`GrassClumpMeshes`). 노란 끝은 MID로 초록(팩 원본은 그대로).
+  - 먼 풀: 바닥 텍스처 방식은 진우가 반려("이런 방식 말고") → 두 겹 풀로.
+    - 가까운 풀: 60m까지.
+    - 먼 풀: 55~250m, 마지막 LOD 고정, `MinDrawDistance`.
+  - 진우 선택 **C**: 파스텔 초록, 0.45~0.7배, 28cm / 먼 풀 1.1~1.6배, 90cm.
+  - 사양(렌더 클라이언트 720p 3070Ti): 풀 없음 9.0ms → C 9.2ms(평균).
+    - 끊김은 도착 직후 다시 심기 때문이다(0.4~1.4초).
+    - 고침: 배치 해시와 0.5초 지연 한 번 심기(빌드 전).
+  - 옵션: 자동 테스트 `-WPGrassPerf`, `-WPNoGrass`, `-WPGrassSpacing=` 등. 측정 스크립트 `scratch/run_grass_perf.ps1`.
+  - 쓰지 않는 `M_NeighborhoodMeadow` 삭제.
+  - 커밋 전에 할 일: `Docs/ThirdPartyCredits.md`에 Cozy Nature(ATRV Studio, Fab 무료) 추가.
 
 ### 2인 멀티 자동 테스트 (빌드·실행 완료, 커밋 안 함, 2026-11-18)
 - **실행 방법**: `Scripts/run_autotest.ps1`. 에디터를 끄고 실행한다. 창 없는 리슨 서버(DeliveryTestMap, 포트 7787)와 클라이언트 프로세스를 띄우고, 로그는 `Saved/Logs/AutoTest_Server.log`, `AutoTest_Client.log`에 남는다. 결과 줄은 `[WPAutoTest]`이고 `RESULT`, `FAIL`로 찾는다. 한 번에 약 2분 걸린다.

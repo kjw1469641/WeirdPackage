@@ -3,11 +3,16 @@
 #include "NeighborhoodGenerator.h"
 
 #include "Components/InstancedStaticMeshComponent.h"
+#include "Components/HierarchicalInstancedStaticMeshComponent.h"
+#include "Components/PointLightComponent.h"
+#include "Components/SpotLightComponent.h"
 #include "Components/SceneComponent.h"
 #include "Components/TextRenderComponent.h"
 #include "Engine/CollisionProfile.h"
 #include "Engine/StaticMesh.h"
 #include "Engine/World.h"
+#include "GameFramework/GameStateBase.h"
+#include "TimerManager.h"
 #include "Materials/MaterialInstanceDynamic.h"
 #include "Net/UnrealNetwork.h"
 #include "UObject/ConstructorHelpers.h"
@@ -44,8 +49,12 @@ namespace
 	constexpr float FenceThickness = 15.0f;
 	constexpr float GatePostSize = 25.0f;
 	/** Gate posts and the number board above the gate clear a walking player. */
-	constexpr float GatePostHeight = 260.0f;
-	constexpr float GateBoardHeight = 45.0f;
+	constexpr float GatePostHeight = 240.0f;
+	/** Picket arbour over the gate (진우 2026-11-25): a white arch from post to post, the number plate hanging under it. */
+	constexpr float GateArchRise = 80.0f;
+	constexpr float GateArchDepth = 40.0f;
+	constexpr float GatePlateHeight = 262.0f;
+	constexpr float GatePlateFront = GateArchDepth * 0.5f + 2.0f;
 	constexpr float PorchDepth = 200.0f;
 	constexpr float PorchWidth = 300.0f;
 	constexpr float PorchHeight = 15.0f;
@@ -70,6 +79,15 @@ namespace
 	{
 		Mesh->AddInstance(FTransform(FRotator::ZeroRotator, Center, Size / 100.0f) * Frame);
 	}
+
+	/** Same, rolled about the lot-local X axis (positive roll tips local +Y down). */
+	void AddRolledBox(UInstancedStaticMeshComponent* Mesh, const FTransform& Frame, const FVector& Center, const FVector& Size, float Roll)
+	{
+		Mesh->AddInstance(FTransform(FRotator(0.0f, 0.0f, Roll), Center, Size / 100.0f) * Frame);
+	}
+
+	/** Number of pastel house wall colours (HouseWallMesh + HouseWallVariantMeshes). */
+	constexpr int32 HouseWallColorCount = 5;
 
 	int32 CountConnections(uint8 Connections)
 	{
@@ -105,6 +123,50 @@ ANeighborhoodGenerator::ANeighborhoodGenerator()
 	VillaWallMesh = MakeBlockout(TEXT("VillaWallMesh"));
 	AddressPlateMesh = MakeBlockout(TEXT("AddressPlateMesh"));
 	AddressPlateFrameMesh = MakeBlockout(TEXT("AddressPlateFrameMesh"));
+	for (int32 Index = 1; Index < HouseWallColorCount; ++Index)
+	{
+		HouseWallVariantMeshes.Add(MakeBlockout(*FString::Printf(TEXT("HouseWallMesh%d"), Index)));
+	}
+	WindowMesh = MakeBlockout(TEXT("WindowMesh"));
+	VillaLedgeMesh = MakeBlockout(TEXT("VillaLedgeMesh"));
+	PicketMesh = MakeBlockout(TEXT("PicketMesh"));
+	FenceCollisionMesh = MakeBlockout(TEXT("FenceCollisionMesh"));
+	MeadowMesh = MakeBlockout(TEXT("MeadowMesh"));
+	WindowMesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	WindowMesh->SetCastShadow(false);
+	WindowMesh->NumCustomDataFloats = 1;  // the window light (M_NeighborhoodWindow)
+	PicketMesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	FenceCollisionMesh->SetVisibility(false);  // blocks, never drawn
+	MeadowMesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	MeadowMesh->SetCastShadow(false);
+	LampPoleMesh = MakeBlockout(TEXT("LampPoleMesh"));
+	LampHeadMesh = MakeBlockout(TEXT("LampHeadMesh"));
+	LampPoleMesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	LampHeadMesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	LampHeadMesh->SetCastShadow(false);
+	for (int32 Index = 0; Index < 3; ++Index)
+	{
+		UHierarchicalInstancedStaticMeshComponent* Grass =
+			CreateDefaultSubobject<UHierarchicalInstancedStaticMeshComponent>(*FString::Printf(TEXT("GrassMesh%d"), Index));
+		Grass->SetupAttachment(GeneratorRoot);
+		Grass->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+		Grass->SetCastShadow(false);
+		GrassMeshes.Add(Grass);
+		UHierarchicalInstancedStaticMeshComponent* Far =
+			CreateDefaultSubobject<UHierarchicalInstancedStaticMeshComponent>(*FString::Printf(TEXT("GrassFarMesh%d"), Index));
+		Far->SetupAttachment(GeneratorRoot);
+		Far->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+		Far->SetCastShadow(false);
+		GrassFarMeshes.Add(Far);
+	}
+	static ConstructorHelpers::FObjectFinder<UStaticMesh> GrassClump(TEXT("/Game/Neighborhood/Grass/SM_GrassClump.SM_GrassClump"));
+	if (GrassClump.Succeeded())
+	{
+		GrassMeshes[0]->SetStaticMesh(GrassClump.Object);
+	}
+	// The grass of the Cozy Nature pack (Fab, ATRV Studio; 진우 2026-11-25: grass only, no flowers).
+	GrassClumpMeshes.Add(TSoftObjectPtr<UStaticMesh>(FSoftObjectPath(TEXT("/Game/CozyNature/Meshes/Foliage/SM_Grass1.SM_Grass1"))));
+	GrassClumpMeshes.Add(TSoftObjectPtr<UStaticMesh>(FSoftObjectPath(TEXT("/Game/CozyNature/Meshes/Foliage/SM_Grass2.SM_Grass2"))));
 	AddressPlateMesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 	AddressPlateFrameMesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 	YardMesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
@@ -140,7 +202,11 @@ ANeighborhoodGenerator::ANeighborhoodGenerator()
 	if (CubeMesh.Succeeded())
 	{
 		for (UInstancedStaticMeshComponent* Mesh : {RoadMesh, AlleyMesh, HouseWallMesh, HouseRoofMesh, HouseDoorMesh, FenceMesh, PathMesh, YardMesh, VillaWallMesh,
-			AddressPlateMesh, AddressPlateFrameMesh})
+			AddressPlateMesh, AddressPlateFrameMesh, WindowMesh, VillaLedgeMesh, PicketMesh, FenceCollisionMesh, MeadowMesh})
+		{
+			Mesh->SetStaticMesh(CubeMesh.Object);
+		}
+		for (UInstancedStaticMeshComponent* Mesh : HouseWallVariantMeshes)
 		{
 			Mesh->SetStaticMesh(CubeMesh.Object);
 		}
@@ -149,12 +215,35 @@ ANeighborhoodGenerator::ANeighborhoodGenerator()
 	if (CylinderMesh.Succeeded())
 	{
 		BollardMesh->SetStaticMesh(CylinderMesh.Object);
+		LampPoleMesh->SetStaticMesh(CylinderMesh.Object);
+	}
+	static ConstructorHelpers::FObjectFinder<UStaticMesh> SphereMesh(TEXT("/Engine/BasicShapes/Sphere.Sphere"));
+	if (SphereMesh.Succeeded())
+	{
+		LampHeadMesh->SetStaticMesh(SphereMesh.Object);
 	}
 }
 
 void ANeighborhoodGenerator::BeginPlay()
 {
 	Super::BeginPlay();
+
+	// Autotest / profiling: grass settings without a rebuild ("-WPNoGrass", "-WPGrassSpacing=35",
+	// "-WPGrassFarSpacing=140", "-WPGrassFarMargin=12000").
+	if (FParse::Param(FCommandLine::Get(), TEXT("WPNoGrass")))
+	{
+		GrassClumpMeshes.Reset();
+		for (UHierarchicalInstancedStaticMeshComponent* Grass : GrassMeshes)
+		{
+			if (IsValid(Grass))
+			{
+				Grass->SetStaticMesh(nullptr);
+			}
+		}
+	}
+	FParse::Value(FCommandLine::Get(), TEXT("WPGrassSpacing="), GrassSpacing);
+	FParse::Value(FCommandLine::Get(), TEXT("WPGrassFarSpacing="), GrassFarSpacing);
+	FParse::Value(FCommandLine::Get(), TEXT("WPGrassFarMargin="), GrassFarMargin);
 
 	if (HasAuthority() && bGenerateOnBeginPlay)
 	{
@@ -177,10 +266,14 @@ void ANeighborhoodGenerator::BeginPlay()
 			RebuildHouseMeshes();
 		}
 	}
+	// Window lights change on every machine by the same clock (cosmetic, nothing replicates).
+	GetWorldTimerManager().SetTimer(WindowLightTimer, this, &ANeighborhoodGenerator::UpdateWindowLights, 0.5f, true, 0.5f);
 }
 
 void ANeighborhoodGenerator::EndPlay(const EEndPlayReason::Type EndPlayReason)
 {
+	GetWorldTimerManager().ClearTimer(WindowLightTimer);
+	GetWorldTimerManager().ClearTimer(GrassRebuildTimer);
 	if (EndPlayReason == EEndPlayReason::Destroyed)
 	{
 		ClearHouseDropoffZones();
@@ -667,10 +760,95 @@ FTransform ANeighborhoodGenerator::GetLotLocalFrame(FIntPoint Cell, int32 Facing
 void ANeighborhoodGenerator::RebuildHouseMeshes()
 {
 	for (UInstancedStaticMeshComponent* Mesh : {HouseWallMesh, HouseRoofMesh, HouseDoorMesh, FenceMesh, PathMesh, YardMesh, VillaWallMesh,
-		AddressPlateMesh, AddressPlateFrameMesh})
+		AddressPlateMesh, AddressPlateFrameMesh, WindowMesh, VillaLedgeMesh, PicketMesh, FenceCollisionMesh, MeadowMesh})
 	{
 		Mesh->ClearInstances();
 	}
+	WindowOwners.Reset();
+	WindowLit.Reset();
+	// Pastel wall colours: HouseWallMesh takes the first, the variant meshes the rest.
+	TArray<UInstancedStaticMeshComponent*, TInlineAllocator<HouseWallColorCount>> WallMeshes;
+	WallMeshes.Add(HouseWallMesh);
+	for (UInstancedStaticMeshComponent* Mesh : HouseWallVariantMeshes)
+	{
+		if (IsValid(Mesh))
+		{
+			Mesh->ClearInstances();
+			WallMeshes.Add(Mesh);
+		}
+	}
+	const int32 WallColorCount = FMath::Clamp(HouseWallColors.Num(), 1, WallMeshes.Num());
+	for (int32 Index = 0; Index < WallMeshes.Num(); ++Index)
+	{
+		WallMeshes[Index]->SetMaterial(0, MakeColorMaterial(HouseWallColors.IsValidIndex(Index) ? HouseWallColors[Index] : HouseWallColor));
+	}
+	VillaLedgeMesh->SetMaterial(0, MakeColorMaterial(VillaLedgeColor));
+	PicketMesh->SetMaterial(0, MakeColorMaterial(FenceColor));
+	// Meadow: a flat dark grass colour under the grass (진우 2026-11-25: real grass far away, not a ground texture).
+	MeadowMesh->SetMaterial(0, MakeColorMaterial(MeadowColor));
+	// Window panes: dark, or lit per instance (custom data 0) by M_NeighborhoodWindow; a flat dark pane without it.
+	if (UMaterialInterface* WindowBase = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Neighborhood/Materials/M_NeighborhoodWindow.M_NeighborhoodWindow")))
+	{
+		UMaterialInstanceDynamic* WindowMaterial = UMaterialInstanceDynamic::Create(WindowBase, this);
+		WindowMaterial->SetVectorParameterValue(TEXT("PaneColor"), WindowColor);
+		WindowMaterial->SetVectorParameterValue(TEXT("LitColor"), LitWindowColor);
+		WindowMaterial->SetScalarParameterValue(TEXT("Intensity"), LitWindowIntensity);
+		WindowMesh->SetMaterial(0, WindowMaterial);
+	}
+	else
+	{
+		WindowMesh->SetMaterial(0, MakeColorMaterial(WindowColor));
+	}
+	/** A small dark window pane on a wall (light off until UpdateWindowLights). Owner: house index, INDEX_NONE for the tower. */
+	auto AddWindow = [this](const FTransform& Frame, const FVector& OnWall, const FVector& Normal, float WidthCm, float HeightCm, int32 WindowOwner)
+	{
+		const bool bAlongX = FMath::Abs(Normal.Y) > 0.5f;
+		const FVector PaneSize = bAlongX ? FVector(WidthCm, 4.0f, HeightCm) : FVector(4.0f, WidthCm, HeightCm);
+		AddBox(WindowMesh, Frame, OnWall + Normal * 2.0f, PaneSize);
+		WindowOwners.Add(WindowOwner);
+		WindowLit.Add(0);
+	};
+	/**
+	 * White picket fence from Start to End (lot-local, on the ground, along X or Y): pickets with diamond tips and two rails,
+	 * all drawn without collision, and one invisible solid box along the line.
+	 */
+	auto AddPicketRun = [this](const FTransform& Frame, const FVector& Start, const FVector& End)
+	{
+		constexpr float PicketWidth = 14.0f;
+		constexpr float PicketThickness = 5.0f;
+		constexpr float PicketSpacing = 30.0f;
+		const FVector Run = End - Start;
+		const float Length = Run.Size();
+		if (Length < 1.0f)
+		{
+			return;
+		}
+		const bool bAlongX = FMath::Abs(Run.X) > FMath::Abs(Run.Y);
+		const FVector Mid = (Start + End) * 0.5f;
+		const FVector Thin = bAlongX ? FVector(Length, FenceThickness, FenceHeight) : FVector(FenceThickness, Length, FenceHeight);
+		AddBox(FenceCollisionMesh, Frame, Mid + FVector(0.0f, 0.0f, FenceHeight * 0.5f), Thin);
+		// Rails at a third and two thirds of the height.
+		for (const float RailZ : {FenceHeight * 0.33f, FenceHeight * 0.75f})
+		{
+			AddBox(PicketMesh, Frame, Mid + FVector(0.0f, 0.0f, RailZ), bAlongX ? FVector(Length, 3.0f, 8.0f) : FVector(3.0f, Length, 8.0f));
+		}
+		const int32 Count = FMath::Max(1, FMath::FloorToInt(Length / PicketSpacing));
+		const float TipSide = PicketWidth / UE_SQRT_2;
+		const float BodyHeight = FenceHeight - PicketWidth * 0.5f;
+		for (int32 Index = 0; Index < Count; ++Index)
+		{
+			const FVector At = Start + Run * ((Index + 0.5f) / Count);
+			const FVector Offset = bAlongX ? FVector(0.0f, 3.5f, 0.0f) : FVector(3.5f, 0.0f, 0.0f);
+			AddBox(PicketMesh, Frame, At + Offset + FVector(0.0f, 0.0f, BodyHeight * 0.5f),
+				bAlongX ? FVector(PicketWidth, PicketThickness, BodyHeight) : FVector(PicketThickness, PicketWidth, BodyHeight));
+			// Pointed top: the same cross-section turned 45 degrees in the fence plane.
+			const FVector TipCenter = At + Offset + FVector(0.0f, 0.0f, BodyHeight);
+			const FTransform Tip = bAlongX
+				? FTransform(FRotator(45.0f, 0.0f, 0.0f), TipCenter, FVector(TipSide, PicketThickness, TipSide) / 100.0f)
+				: FTransform(FRotator(0.0f, 0.0f, 45.0f), TipCenter, FVector(PicketThickness, TipSide, TipSide) / 100.0f);
+			PicketMesh->AddInstance(Tip * Frame);
+		}
+	};
 	for (UTextRenderComponent* Text : HouseNumberTexts)
 	{
 		if (IsValid(Text))
@@ -683,7 +861,6 @@ void ANeighborhoodGenerator::RebuildHouseMeshes()
 	HousePlateTexts.SetNum(Houses.Num());
 	HouseDoorTransforms.Reset();
 
-	HouseWallMesh->SetMaterial(0, MakeColorMaterial(HouseWallColor));
 	HouseRoofMesh->SetMaterial(0, MakeColorMaterial(HouseRoofColor));
 	HouseDoorMesh->SetMaterial(0, MakeColorMaterial(HouseDoorColor));
 	FenceMesh->SetMaterial(0, MakeColorMaterial(FenceColor));
@@ -729,10 +906,40 @@ void ANeighborhoodGenerator::RebuildHouseMeshes()
 
 		AddBox(YardMesh, Frame, FVector(0.0f, 0.0f, 1.0f), FVector(FenceLine * 2.0f, FenceLine * 2.0f, 2.0f));
 
-		// Building, roof, door, porch.
-		AddBox(HouseWallMesh, Frame, FVector(FrontX - Depth * 0.5f, 0.0f, WallHeight * 0.5f), FVector(Depth, Width, WallHeight));
-		AddBox(HouseRoofMesh, Frame, FVector(FrontX - Depth * 0.5f, 0.0f, WallHeight + RoofThickness * 0.5f),
-			FVector(Depth + RoofOverhang * 2.0f, Width + RoofOverhang * 2.0f, RoofThickness));
+		const int32 HouseIndex = static_cast<int32>(&House - Houses.GetData());
+		// Building: a simple box with a 45-degree front gable and a coral roof, like the dreamcore village 진우 picked
+		// (2026-11-25, H2). The gable is the same box turned 45 degrees about the depth axis (its lower half hides
+		// inside the walls); the roof is two slabs on its slopes, overhanging front, back and eaves.
+		// Wall colour from the lot cell, the same on every machine (the house number gave neighbours one colour).
+		FRandomStream HouseLook(static_cast<int32>(HashCombine(GetTypeHash(House.Cell), 0x51A7E)));
+		UInstancedStaticMeshComponent* WallMesh = WallMeshes[HouseLook.RandHelper(WallColorCount)];
+		const float CenterX = FrontX - Depth * 0.5f;
+		AddBox(WallMesh, Frame, FVector(CenterX, 0.0f, WallHeight * 0.5f), FVector(Depth, Width, WallHeight));
+		const float GableSide = Width / UE_SQRT_2;
+		AddRolledBox(WallMesh, Frame, FVector(CenterX, 0.0f, WallHeight), FVector(Depth, GableSide, GableSide), 45.0f);
+		{
+			constexpr float SlabThickness = 24.0f;
+			const float SlopeLength = Width * 0.5f * UE_SQRT_2 + RoofOverhang;
+			const float Out = (SlabThickness - RoofOverhang) * 0.5f / UE_SQRT_2;  // normal push minus the eave overhang slide
+			for (const float Side : {1.0f, -1.0f})
+			{
+				const FVector SlabCenter(CenterX, Side * (Width * 0.25f + (SlabThickness + RoofOverhang) * 0.5f / UE_SQRT_2),
+					WallHeight + Width * 0.25f + Out);
+				AddRolledBox(HouseRoofMesh, Frame, SlabCenter, FVector(Depth + RoofOverhang * 2.0f, SlopeLength, SlabThickness), Side * 45.0f);
+			}
+		}
+		// Few small dark windows: one each side of the door, two on each side wall, a small one up in the gable.
+		const FVector Front(1.0f, 0.0f, 0.0f);
+		for (const float Side : {1.0f, -1.0f})
+		{
+			AddWindow(Frame, FVector(FrontX, Side * Width * 0.3f, WallHeight * 0.62f), Front, 75.0f, 85.0f, HouseIndex);
+			for (const float Along : {0.25f, -0.25f})
+			{
+				AddWindow(Frame, FVector(CenterX + Along * Depth, Side * Width * 0.5f, WallHeight * 0.62f), FVector(0.0f, Side, 0.0f), 75.0f, 85.0f,
+					HouseIndex);
+			}
+		}
+		AddWindow(Frame, FVector(FrontX, 0.0f, WallHeight + Width * 0.18f), Front, 60.0f, 60.0f, HouseIndex);
 		AddBox(HouseDoorMesh, Frame, FVector(FrontX + 4.0f, 0.0f, PorchHeight + DoorHeight * 0.5f), FVector(8.0f, DoorWidth, DoorHeight));
 		HouseDoorTransforms.Add(FTransform(FRotator::ZeroRotator, FVector(FrontX + 4.0f, 0.0f, PorchHeight + DoorHeight * 0.5f),
 			FVector(8.0f, DoorWidth, DoorHeight) / 100.0f) * Frame);
@@ -746,33 +953,71 @@ void ANeighborhoodGenerator::RebuildHouseMeshes()
 			AddBox(PathMesh, Frame, FVector((PathStart + RoadEdge) * 0.5f, 0.0f, 1.5f), FVector(RoadEdge - PathStart, PathWidth, 3.0f));
 		}
 
-		// Fence: back, both sides, and the front split by the gate.
-		const float FenceZ = FenceHeight * 0.5f;
-		AddBox(FenceMesh, Frame, FVector(-FenceLine, 0.0f, FenceZ), FVector(FenceThickness, FenceLine * 2.0f, FenceHeight));
-		AddBox(FenceMesh, Frame, FVector(0.0f, FenceLine, FenceZ), FVector(FenceLine * 2.0f, FenceThickness, FenceHeight));
-		AddBox(FenceMesh, Frame, FVector(0.0f, -FenceLine, FenceZ), FVector(FenceLine * 2.0f, FenceThickness, FenceHeight));
+		// White picket fence (진우 2026-11-25: "드림코어 식 울타리"): back, both sides, and the front split by the gate.
+		AddPicketRun(Frame, FVector(-FenceLine, -FenceLine, 0.0f), FVector(-FenceLine, FenceLine, 0.0f));
+		AddPicketRun(Frame, FVector(-FenceLine, FenceLine, 0.0f), FVector(FenceLine, FenceLine, 0.0f));
+		AddPicketRun(Frame, FVector(-FenceLine, -FenceLine, 0.0f), FVector(FenceLine, -FenceLine, 0.0f));
 		const float FrontPieceLength = FenceLine - HalfGate - GatePostSize;
 		if (FrontPieceLength > 0.0f)
 		{
 			for (const float Side : {1.0f, -1.0f})
 			{
-				AddBox(FenceMesh, Frame, FVector(FenceLine, Side * (HalfGate + GatePostSize + FrontPieceLength * 0.5f), FenceZ),
-					FVector(FenceThickness, FrontPieceLength, FenceHeight));
+				AddPicketRun(Frame, FVector(FenceLine, Side * (HalfGate + GatePostSize), 0.0f), FVector(FenceLine, Side * FenceLine, 0.0f));
 			}
 		}
-		for (const float Side : {1.0f, -1.0f})
+		// Gate to match the pickets (진우 2026-11-25: not the old gate): a white picket arbour. Two pairs of slim posts
+		// (front and back of the fence line), a rounded arch joining them, slats across it, and the number plate
+		// hanging under the arch.
 		{
-			AddBox(FenceMesh, Frame, FVector(FenceLine, Side * (HalfGate + GatePostSize * 0.5f), GatePostHeight * 0.5f),
-				FVector(GatePostSize, GatePostSize, GatePostHeight));
+			constexpr float PostWidth = 14.0f;
+			const float PostY = HalfGate + PostWidth * 0.5f;
+			for (const float Side : {1.0f, -1.0f})
+			{
+				for (const float Depth2 : {GateArchDepth * 0.5f, -GateArchDepth * 0.5f})
+				{
+					AddBox(FenceMesh, Frame, FVector(FenceLine + Depth2, Side * PostY, GatePostHeight * 0.5f),
+						FVector(PostWidth, PostWidth, GatePostHeight));
+				}
+				// Pickets between each post pair (the arbour's side walls).
+				for (int32 Slat = 0; Slat < 2; ++Slat)
+				{
+					AddBox(PicketMesh, Frame, FVector(FenceLine, Side * PostY, FenceHeight * (0.35f + Slat * 0.4f)),
+						FVector(GateArchDepth, 4.0f, 8.0f));
+				}
+			}
+			// The arch: a flattened half circle from post top to post top in short straight pieces.
+			constexpr int32 ArchPieces = 10;
+			auto ArchPoint = [PostY](int32 Piece)
+			{
+				const float Angle = UE_PI * Piece / ArchPieces;
+				return FVector2D(PostY * FMath::Cos(Angle), GatePostHeight + GateArchRise * FMath::Sin(Angle));
+			};
+			for (int32 Piece = 0; Piece < ArchPieces; ++Piece)
+			{
+				const FVector2D A = ArchPoint(Piece);
+				const FVector2D B = ArchPoint(Piece + 1);
+				const FVector2D Mid = (A + B) * 0.5f;
+				const FVector2D Along = B - A;
+				// Positive roll tips local +Y down: roll = atan2(-dz, dy) lays local Y along the piece.
+				const float Roll = FMath::RadiansToDegrees(FMath::Atan2(-Along.Y, Along.X));
+				AddRolledBox(PicketMesh, Frame, FVector(FenceLine, Mid.X, Mid.Y), FVector(GateArchDepth + PostWidth, Along.Size() + 4.0f, 12.0f), Roll);
+			}
 		}
-		const float BoardZ = GatePostHeight - GateBoardHeight * 0.5f;
-		AddBox(FenceMesh, Frame, FVector(FenceLine, 0.0f, BoardZ), FVector(8.0f, GateWidth, GateBoardHeight));
 
-		// House number plate on the gate board, readable from the road.
-		const int32 HouseIndex = static_cast<int32>(&House - Houses.GetData());
+		// House number plate hanging under the arch, readable from the road.
 		const int32* OverrideNumber = HousePlateNumberOverrides.Find(HouseIndex);
-		HousePlateTexts[HouseIndex] = AddAddressPlate(Frame, FenceLine + 4.0f, BoardZ, FVector2D(64.0f, 34.0f), 26.0f,
+		HousePlateTexts[HouseIndex] = AddAddressPlate(Frame, FenceLine + GatePlateFront, GatePlateHeight, FVector2D(64.0f, 34.0f), 26.0f,
 			OverrideNumber ? *OverrideNumber : House.HouseNumber);
+		// Two thin hangers from the plate up to the arch top.
+		{
+			const float PlateTop = GatePlateHeight + 21.0f;
+			const float ArchUnder = GatePostHeight + GateArchRise - 6.0f;
+			for (const float Side : {1.0f, -1.0f})
+			{
+				AddBox(PicketMesh, Frame, FVector(FenceLine + GatePlateFront - 1.0f, Side * 24.0f, (PlateTop + ArchUnder) * 0.5f),
+					FVector(2.0f, 2.0f, FMath::Max(2.0f, ArchUnder - PlateTop)));
+			}
+		}
 	}
 
 	const TSet<int32> DoorsToHide = HiddenHouseDoors;
@@ -785,9 +1030,49 @@ void ANeighborhoodGenerator::RebuildHouseMeshes()
 	if (bHasVillaLot)
 	{
 		const FTransform Frame = GetLotLocalFrame(VillaLot.Cell, VillaLot.FacingDirection);
-		const float VillaHeight = FMath::Max(1, VillaFloors) * VillaFloorHeight + 60.0f;
+		// A concrete tower taller than the low houses (진우 2026-11-25, V2): at least VillaExteriorMinFloors floors
+		// outside whatever the interior has, the same window repeated on every floor and side, a ledge at each floor.
+		const int32 ExteriorFloors = FMath::Max3(1, VillaFloors, VillaExteriorMinFloors);
+		const float VillaHeight = ExteriorFloors * VillaFloorHeight + 60.0f;
 		const float VillaCenterX = VillaFrontOffset - VillaSize.Y * 0.5f;
 		AddBox(VillaWallMesh, Frame, FVector(VillaCenterX, 0.0f, VillaHeight * 0.5f), FVector(VillaSize.Y, VillaSize.X, VillaHeight));
+		{
+			constexpr float WindowSpacing = 320.0f;
+			constexpr float LedgeDepth = 30.0f;
+			const float HalfDepth = VillaSize.Y * 0.5f;
+			const float HalfWidth = VillaSize.X * 0.5f;
+			for (int32 Floor = 0; Floor < ExteriorFloors; ++Floor)
+			{
+				const float FloorZ = Floor * VillaFloorHeight;
+				if (Floor > 0)
+				{
+					AddBox(VillaLedgeMesh, Frame, FVector(VillaCenterX, 0.0f, FloorZ),
+						FVector(VillaSize.Y + LedgeDepth * 2.0f, VillaSize.X + LedgeDepth * 2.0f, 18.0f));
+				}
+				const float WindowZ = FloorZ + VillaFloorHeight * 0.55f;
+				// Front and back faces run along Y; the two sides run along X.
+				const int32 AcrossWidth = FMath::Max(1, FMath::FloorToInt(VillaSize.X / WindowSpacing));
+				for (int32 Column = 0; Column < AcrossWidth; ++Column)
+				{
+					const float Y = -HalfWidth + (Column + 0.5f) * VillaSize.X / AcrossWidth;
+					// Keep the entrance and its canopy clear on the ground floor.
+					if (!(Floor == 0 && FMath::Abs(Y) < CanopyWidth * 0.5f + 80.0f))
+					{
+						AddWindow(Frame, FVector(VillaFrontOffset, Y, WindowZ), FVector(1.0f, 0.0f, 0.0f), 150.0f, 170.0f, INDEX_NONE);
+					}
+					AddWindow(Frame, FVector(VillaCenterX - HalfDepth, Y, WindowZ), FVector(-1.0f, 0.0f, 0.0f), 150.0f, 170.0f, INDEX_NONE);
+				}
+				const int32 AcrossDepth = FMath::Max(1, FMath::FloorToInt(VillaSize.Y / WindowSpacing));
+				for (int32 Column = 0; Column < AcrossDepth; ++Column)
+				{
+					const float X = VillaCenterX - HalfDepth + (Column + 0.5f) * VillaSize.Y / AcrossDepth;
+					for (const float Side : {1.0f, -1.0f})
+					{
+						AddWindow(Frame, FVector(X, Side * HalfWidth, WindowZ), FVector(0.0f, Side, 0.0f), 150.0f, 170.0f, INDEX_NONE);
+					}
+				}
+			}
+		}
 		AddBox(HouseRoofMesh, Frame, FVector(VillaCenterX, 0.0f, VillaHeight + RoofThickness * 0.5f),
 			FVector(VillaSize.Y + RoofOverhang * 2.0f, VillaSize.X + RoofOverhang * 2.0f, RoofThickness));
 		AddBox(HouseRoofMesh, Frame, FVector(VillaFrontOffset + CanopyDepth * 0.5f, 0.0f, CanopyHeight),
@@ -805,6 +1090,405 @@ void ANeighborhoodGenerator::RebuildHouseMeshes()
 		{
 			AddAddressPlate(Frame, VillaFrontOffset, CanopyHeight + 90.0f, FVector2D(110.0f, 56.0f), 44.0f, VillaNumber);
 		}
+	}
+
+	// Meadow over the whole neighbourhood and well past it, just above the map floor and under roads, yards and paths.
+	{
+		FIntPoint Min(0, 0);
+		FIntPoint Max(0, 0);
+		auto Grow = [&Min, &Max](const FIntPoint& Cell)
+		{
+			Min = FIntPoint(FMath::Min(Min.X, Cell.X), FMath::Min(Min.Y, Cell.Y));
+			Max = FIntPoint(FMath::Max(Max.X, Cell.X), FMath::Max(Max.Y, Cell.Y));
+		};
+		for (const FNeighborhoodRoadCell& Road : RoadCells)
+		{
+			Grow(Road.Cell);
+		}
+		for (const FNeighborhoodHouse& House : Houses)
+		{
+			Grow(House.Cell);
+		}
+		if (bHasVillaLot)
+		{
+			Grow(VillaLot.Cell);
+		}
+		const FVector Center((Min.X + Max.X) * 0.5f * CellSize, (Min.Y + Max.Y) * 0.5f * CellSize, 0.6f);
+		const FVector Size((Max.X - Min.X + 1) * CellSize + MeadowMargin * 2.0f, (Max.Y - Min.Y + 1) * CellSize + MeadowMargin * 2.0f, 1.0f);
+		AddBox(MeadowMesh, FTransform::Identity, Center, Size);
+	}
+
+	UpdateWindowLights();
+	RebuildNightLights();
+	RequestGrassRebuild();
+}
+
+void ANeighborhoodGenerator::RebuildNightLights()
+{
+	for (ULocalLightComponent* Light : NightLights)
+	{
+		if (IsValid(Light))
+		{
+			Light->DestroyComponent();
+		}
+	}
+	NightLights.Reset();
+	LampPoleMesh->ClearInstances();
+	LampHeadMesh->ClearInstances();
+	if (!bNightLights || RoadCells.IsEmpty())
+	{
+		return;
+	}
+	LampPoleMesh->SetMaterial(0, MakeColorMaterial(FLinearColor(0.05f, 0.05f, 0.055f)));
+	if (UMaterialInterface* Emissive = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Neighborhood/Materials/M_NeighborhoodEmissive.M_NeighborhoodEmissive")))
+	{
+		UMaterialInstanceDynamic* HeadMaterial = UMaterialInstanceDynamic::Create(Emissive, this);
+		HeadMaterial->SetVectorParameterValue(TEXT("Color"), StreetLightColor);
+		HeadMaterial->SetScalarParameterValue(TEXT("Intensity"), 3.0f);
+		LampHeadMesh->SetMaterial(0, HeadMaterial);
+	}
+
+	auto AddLight = [this](ULocalLightComponent* Light, const FVector& Location, const FRotator& Rotation, const FLinearColor& Color,
+		float Candela, float Radius, float Scattering)
+	{
+		Light->SetupAttachment(GeneratorRoot);
+		Light->SetMobility(EComponentMobility::Movable);
+		Light->SetRelativeLocationAndRotation(Location, Rotation);
+		Light->SetIntensityUnits(ELightUnits::Candelas);
+		Light->SetIntensity(Candela);
+		Light->SetLightColor(Color);
+		Light->SetAttenuationRadius(Radius);
+		Light->SetVolumetricScatteringIntensity(Scattering);
+		Light->SetCastShadows(false);
+		Light->RegisterComponent();
+		NightLights.Add(Light);
+	};
+
+	// Street lamps: two per road cell on alternating sides, a quarter cell either way along the road; one in an alley.
+	for (const FNeighborhoodRoadCell& Road : RoadCells)
+	{
+		const FVector Center(Road.Cell.X * CellSize, Road.Cell.Y * CellSize, 0.0f);
+		const bool bAlongX = (Road.Connections & 0b0101) || !(Road.Connections & 0b1010);
+		const float SideOffset = Road.bAlley ? 180.0f : 500.0f;
+		for (int32 Lamp = 0; Lamp < (Road.bAlley ? 1 : 2); ++Lamp)
+		{
+			const float Along = (Lamp == 0 ? -0.25f : 0.25f) * CellSize;
+			const float Side = Lamp == 0 ? 1.0f : -1.0f;
+			const FVector Foot = Center + (bAlongX ? FVector(Along, Side * SideOffset, 0.0f) : FVector(Side * SideOffset, Along, 0.0f));
+			LampPoleMesh->AddInstance(FTransform(FRotator::ZeroRotator, Foot + FVector(0.0f, 0.0f, StreetLightHeight * 0.5f),
+				FVector(0.12f, 0.12f, StreetLightHeight / 100.0f)));
+			LampHeadMesh->AddInstance(FTransform(FRotator::ZeroRotator, Foot + FVector(0.0f, 0.0f, StreetLightHeight + 5.0f), FVector(0.6f, 0.6f, 0.25f)));
+
+			USpotLightComponent* Spot = NewObject<USpotLightComponent>(this, NAME_None, RF_Transient);
+			Spot->SetOuterConeAngle(StreetLightConeAngle);
+			Spot->SetInnerConeAngle(20.0f);
+			AddLight(Spot, Foot + FVector(0.0f, 0.0f, StreetLightHeight), FRotator(-90.0f, 0.0f, 0.0f), StreetLightColor,
+				StreetLightCandela, StreetLightRadius, 0.8f);
+			UPointLightComponent* Glow = NewObject<UPointLightComponent>(this, NAME_None, RF_Transient);
+			AddLight(Glow, Foot + FVector(0.0f, 0.0f, StreetLightHeight - 12.0f), FRotator::ZeroRotator, StreetLightColor,
+				StreetLightGlowCandela, StreetLightGlowRadius, 6.0f);
+		}
+	}
+	// Porch lights over the front doors.
+	for (const FNeighborhoodHouse& House : Houses)
+	{
+		const FVector Location = GetHouseLocalFrame(House).TransformPosition(FVector(HouseFrontOffset + 70.0f, 0.0f, 270.0f));
+		UPointLightComponent* Porch = NewObject<UPointLightComponent>(this, NAME_None, RF_Transient);
+		AddLight(Porch, Location, FRotator::ZeroRotator, PorchLightColor, PorchLightCandela, PorchLightRadius, 2.0f);
+	}
+}
+
+void ANeighborhoodGenerator::RequestGrassRebuild()
+{
+	UWorld* World = GetWorld();
+	if (World && World->IsGameWorld())
+	{
+		// Restarting the timer: only the last request in a burst plants (measured 11-25: 0.4-1.4 s per planting).
+		World->GetTimerManager().SetTimer(GrassRebuildTimer, this, &ANeighborhoodGenerator::RebuildGrass, 0.5f, false);
+	}
+	else
+	{
+		RebuildGrass();
+	}
+}
+
+void ANeighborhoodGenerator::RebuildGrass()
+{
+	// Same roads and lots as last time: the grass is already right.
+	uint32 PlanHash = HashCombine(GetTypeHash(RoadCells.Num()), GetTypeHash(Houses.Num()));
+	for (const FNeighborhoodRoadCell& Road : RoadCells)
+	{
+		PlanHash = HashCombine(PlanHash, HashCombine(GetTypeHash(Road.Cell), GetTypeHash(Road.Connections)));
+	}
+	for (const FNeighborhoodHouse& House : Houses)
+	{
+		PlanHash = HashCombine(PlanHash, HashCombine(GetTypeHash(House.Cell), GetTypeHash(House.FacingDirection)));
+	}
+	PlanHash = HashCombine(PlanHash, bHasVillaLot ? HashCombine(GetTypeHash(VillaLot.Cell), GetTypeHash(VillaLot.FacingDirection)) : 0u);
+	if (PlanHash == GrassPlanHash && !RoadCells.IsEmpty())
+	{
+		return;
+	}
+	GrassPlanHash = RoadCells.IsEmpty() ? 0u : PlanHash;
+
+	// One instanced component per clump mesh and layer: GrassClumpMeshes, or the home-made clump on the first one.
+	// Near: dense, small, drawn to GrassCullDistance. Far: sparse, big, cheapest LOD, drawn from GrassFarStartDistance.
+	TArray<UHierarchicalInstancedStaticMeshComponent*, TInlineAllocator<3>> Planters;
+	TArray<UHierarchicalInstancedStaticMeshComponent*, TInlineAllocator<3>> FarPlanters;
+	for (int32 Index = 0; Index < GrassMeshes.Num(); ++Index)
+	{
+		UHierarchicalInstancedStaticMeshComponent* Grass = GrassMeshes[Index];
+		UHierarchicalInstancedStaticMeshComponent* Far = GrassFarMeshes.IsValidIndex(Index) ? GrassFarMeshes[Index].Get() : nullptr;
+		if (!IsValid(Grass))
+		{
+			continue;
+		}
+		Grass->ClearInstances();
+		if (IsValid(Far))
+		{
+			Far->ClearInstances();
+		}
+		if (!GrassClumpMeshes.IsEmpty())
+		{
+			UStaticMesh* Clump = GrassClumpMeshes.IsValidIndex(Index) ? GrassClumpMeshes[Index].LoadSynchronous() : nullptr;
+			Grass->SetStaticMesh(Clump);
+		}
+		UStaticMesh* ClumpMesh = Grass->GetStaticMesh();
+		if (!ClumpMesh)
+		{
+			continue;
+		}
+		// Our colours on the clump's own material (the Cozy Nature grass has Color_Top / Color_Bottom).
+		UMaterialInstanceDynamic* Colored = nullptr;
+		if (UMaterialInterface* ClumpMaterial = ClumpMesh->GetMaterial(0))
+		{
+			Colored = UMaterialInstanceDynamic::Create(ClumpMaterial, this);
+			Colored->SetVectorParameterValue(TEXT("Color_Top"), GrassTopColor);
+			Colored->SetVectorParameterValue(TEXT("Color_Bottom"), GrassBottomColor);
+		}
+		Grass->SetCullDistances(static_cast<int32>(GrassCullDistance * 0.8f), static_cast<int32>(GrassCullDistance));
+		Grass->SetMaterial(0, Colored);
+		Planters.Add(Grass);
+		if (IsValid(Far))
+		{
+			Far->SetStaticMesh(ClumpMesh);
+			Far->SetMaterial(0, Colored);
+			Far->SetCullDistances(static_cast<int32>(GrassFarCullDistance * 0.85f), static_cast<int32>(GrassFarCullDistance));
+			Far->MinDrawDistance = GrassFarStartDistance;
+			Far->SetForcedLodModel(ClumpMesh->GetNumLODs());  // the last LOD (1-based; 0 = automatic)
+			FarPlanters.Add(Far);
+		}
+	}
+	if (Planters.IsEmpty() || RoadCells.IsEmpty())
+	{
+		return;
+	}
+
+	TMap<FIntPoint, const FNeighborhoodRoadCell*> RoadAt;
+	FIntPoint Min(0, 0);
+	FIntPoint Max(0, 0);
+	auto Grow = [&Min, &Max](const FIntPoint& Cell)
+	{
+		Min = FIntPoint(FMath::Min(Min.X, Cell.X), FMath::Min(Min.Y, Cell.Y));
+		Max = FIntPoint(FMath::Max(Max.X, Cell.X), FMath::Max(Max.Y, Cell.Y));
+	};
+	for (const FNeighborhoodRoadCell& Road : RoadCells)
+	{
+		RoadAt.Add(Road.Cell, &Road);
+		Grow(Road.Cell);
+	}
+	TMap<FIntPoint, const FNeighborhoodHouse*> HouseAt;
+	for (const FNeighborhoodHouse& House : Houses)
+	{
+		HouseAt.Add(House.Cell, &House);
+		Grow(House.Cell);
+	}
+	if (bHasVillaLot)
+	{
+		Grow(VillaLot.Cell);
+	}
+
+	// Footpaths run from each front door out to the road edge, past the lot into the road cell, so they are checked
+	// for every lot wherever the point is (the lot cell check alone left grass on the path outside the gate).
+	TArray<FTransform, TInlineAllocator<32>> PathFrames;
+	TArray<FVector2D, TInlineAllocator<32>> PathSpans;  // X from, X to (lot-local); half width in PathHalfWidths
+	TArray<float, TInlineAllocator<32>> PathHalfWidths;
+	for (const FNeighborhoodHouse& House : Houses)
+	{
+		PathFrames.Add(GetHouseLocalFrame(House));
+		PathSpans.Add(FVector2D(HouseFrontOffset, CellSize - (House.bOnAlley ? AlleyWidth : RoadWidth) * 0.5f + 40.0f));
+		PathHalfWidths.Add(PathWidth * 0.5f + 25.0f);
+	}
+	if (bHasVillaLot)
+	{
+		PathFrames.Add(GetLotLocalFrame(VillaLot.Cell, VillaLot.FacingDirection));
+		PathSpans.Add(FVector2D(VillaFrontOffset, CellSize - (VillaLot.bOnAlley ? AlleyWidth : RoadWidth) * 0.5f + 40.0f));
+		PathHalfWidths.Add(FMath::Max(PathWidth, CanopyWidth * 0.5f) + 25.0f);
+	}
+
+	// Kept clear: road and alley strips (with a little verge), house, porch and footpath, the villa and its front.
+	auto IsClear = [&](const FVector& Point) -> bool
+	{
+		for (int32 Index = 0; Index < PathFrames.Num(); ++Index)
+		{
+			const FVector Local = PathFrames[Index].InverseTransformPosition(Point);
+			if (Local.X >= PathSpans[Index].X && Local.X <= PathSpans[Index].Y && FMath::Abs(Local.Y) <= PathHalfWidths[Index])
+			{
+				return false;
+			}
+		}
+		const FIntPoint Cell(FMath::RoundToInt(Point.X / CellSize), FMath::RoundToInt(Point.Y / CellSize));
+		if (const FNeighborhoodRoadCell* const* Found = RoadAt.Find(Cell))
+		{
+			const FNeighborhoodRoadCell& Road = **Found;
+			const float Half = (Road.bAlley ? AlleyWidth : RoadWidth) * 0.5f + 40.0f;
+			const float DX = Point.X - Cell.X * CellSize;
+			const float DY = Point.Y - Cell.Y * CellSize;
+			if (FMath::Abs(DX) <= Half && FMath::Abs(DY) <= Half)
+			{
+				return false;
+			}
+			for (int32 Direction = 0; Direction < 4; ++Direction)
+			{
+				if (!(Road.Connections & (1 << Direction)))
+				{
+					continue;
+				}
+				const FIntPoint Step = DirectionOffset(Direction);
+				const float Along = DX * Step.X + DY * Step.Y;
+				const float Across = FMath::Abs(DX * Step.Y - DY * Step.X);
+				if (Along >= 0.0f && Across <= Half)
+				{
+					return false;
+				}
+			}
+			return true;
+		}
+		auto LocalTo = [this, &Point](const FTransform& Frame) { return Frame.InverseTransformPosition(Point); };
+		if (const FNeighborhoodHouse* const* Found = HouseAt.Find(Cell))
+		{
+			const FVector Local = LocalTo(GetHouseLocalFrame(**Found));
+			const bool bBuilding = Local.X >= HouseFrontOffset - HouseSize.Y - 60.0f && Local.X <= HouseFrontOffset + PorchDepth + 30.0f
+				&& FMath::Abs(Local.Y) <= HouseSize.X * 0.5f + 60.0f;
+			const bool bPath = Local.X >= HouseFrontOffset && FMath::Abs(Local.Y) <= PathWidth * 0.5f + 25.0f;
+			return !bBuilding && !bPath;
+		}
+		if (bHasVillaLot && Cell == VillaLot.Cell)
+		{
+			const FVector Local = LocalTo(GetLotLocalFrame(VillaLot.Cell, VillaLot.FacingDirection));
+			return !(Local.X >= VillaFrontOffset - VillaSize.Y - 80.0f && FMath::Abs(Local.Y) <= VillaSize.X * 0.5f + 80.0f);
+		}
+		return true;
+	};
+
+	// Plants one layer: a jittered grid over the lots plus Margin, seeded by the grid point (and Salt) so every
+	// machine plants the same meadow.
+	auto PlantLayer = [&](const TArray<UHierarchicalInstancedStaticMeshComponent*, TInlineAllocator<3>>& Layer, float Spacing,
+		float Margin, const FVector2D& ScaleRange, uint32 Salt)
+	{
+		if (Layer.IsEmpty())
+		{
+			return;
+		}
+		const float MinX = Min.X * CellSize - CellSize * 0.5f - Margin;
+		const float MinY = Min.Y * CellSize - CellSize * 0.5f - Margin;
+		const int32 CountX = FMath::CeilToInt(((Max.X - Min.X + 1) * CellSize + Margin * 2.0f) / Spacing);
+		const int32 CountY = FMath::CeilToInt(((Max.Y - Min.Y + 1) * CellSize + Margin * 2.0f) / Spacing);
+		TArray<TArray<FTransform>> Clumps;
+		Clumps.SetNum(Layer.Num());
+		for (int32 IX = 0; IX < CountX; ++IX)
+		{
+			for (int32 IY = 0; IY < CountY; ++IY)
+			{
+				FRandomStream Plant(static_cast<int32>(HashCombine(HashCombine(static_cast<uint32>(IX), static_cast<uint32>(IY)), Salt)));
+				const FVector Point(MinX + (IX + Plant.FRand()) * Spacing, MinY + (IY + Plant.FRand()) * Spacing, 0.0f);
+				if (!IsClear(Point))
+				{
+					continue;
+				}
+				const float Scale = FMath::Lerp(ScaleRange.X, ScaleRange.Y, Plant.FRand() * Plant.FRand());  // mostly small, a few tall
+				Clumps[Plant.RandHelper(Layer.Num())].Add(
+					FTransform(FRotator(0.0f, Plant.FRandRange(0.0f, 360.0f), 0.0f), Point, FVector(Scale, Scale, Scale * Plant.FRandRange(0.85f, 1.2f))));
+			}
+		}
+		for (int32 Index = 0; Index < Layer.Num(); ++Index)
+		{
+			Layer[Index]->AddInstances(Clumps[Index], false);
+		}
+	};
+	const double PlantStart = FPlatformTime::Seconds();
+	PlantLayer(Planters, GrassSpacing, GrassMargin, GrassScale, 0x6A55u);
+	PlantLayer(FarPlanters, GrassFarSpacing, GrassFarMargin, GrassFarScale, 0xFA12u);
+	int32 NearCount = 0;
+	int32 FarCount = 0;
+	for (const UHierarchicalInstancedStaticMeshComponent* Grass : Planters)
+	{
+		NearCount += Grass->GetInstanceCount();
+	}
+	for (const UHierarchicalInstancedStaticMeshComponent* Grass : FarPlanters)
+	{
+		FarCount += Grass->GetInstanceCount();
+	}
+	UE_LOG(LogTemp, Display, TEXT("[Grass] planted near %d, far %d clumps in %.0f ms"), NearCount, FarCount, (FPlatformTime::Seconds() - PlantStart) * 1000.0);
+}
+
+void ANeighborhoodGenerator::UpdateWindowLights()
+{
+	if (!IsValid(WindowMesh) || WindowOwners.Num() != WindowMesh->GetInstanceCount())
+	{
+		return;
+	}
+	// Synced clock: the server's world time on every machine (the editor preview has no game state and uses 0).
+	const UWorld* World = GetWorld();
+	const AGameStateBase* GameState = World ? World->GetGameState() : nullptr;
+	const double Now = GameState ? GameState->GetServerWorldTimeSeconds() : 0.0;
+	const float MinHold = FMath::Max(0.5f, WindowLightHoldSeconds.X);
+	const float MaxHold = FMath::Max(MinHold, WindowLightHoldSeconds.Y);
+
+	TMap<int32, int32> LitPerHouse;
+	int32 TowerWindows = 0;
+	for (const int32 WindowOwner : WindowOwners)
+	{
+		TowerWindows += WindowOwner == INDEX_NONE ? 1 : 0;
+	}
+	const int32 TowerMaxLit = FMath::FloorToInt(TowerWindows * TowerMaxLitShare);
+	int32 TowerLit = 0;
+	bool bChanged = false;
+	for (int32 Index = 0; Index < WindowOwners.Num(); ++Index)
+	{
+		// Each window has its own hold time and phase; within one hold slot its state is fixed, then it draws again.
+		const uint32 WindowHash = HashCombine(static_cast<uint32>(Index), 0xC0FFEEu);
+		const float Hold = FMath::Lerp(MinHold, MaxHold, (WindowHash & 0xFFFF) / 65535.0f);
+		const double Phase = ((WindowHash >> 16) & 0xFFFF) / 65535.0 * Hold;
+		const int64 Slot = static_cast<int64>(FMath::FloorToDouble((Now + Phase) / Hold));
+		const uint32 SlotHash = HashCombine(WindowHash, GetTypeHash(Slot));
+		bool bLit = (SlotHash % 10000) < static_cast<uint32>(LitWindowShare * 10000.0f);
+		// Limits, in index order (the same on every machine).
+		const int32 WindowOwner = WindowOwners[Index];
+		if (bLit)
+		{
+			if (WindowOwner == INDEX_NONE)
+			{
+				bLit = TowerLit < TowerMaxLit;
+				TowerLit += bLit ? 1 : 0;
+			}
+			else
+			{
+				int32& HouseLit = LitPerHouse.FindOrAdd(WindowOwner);
+				bLit = HouseLit < HouseMaxLitWindows;
+				HouseLit += bLit ? 1 : 0;
+			}
+		}
+		if (WindowLit[Index] != static_cast<uint8>(bLit))
+		{
+			WindowLit[Index] = static_cast<uint8>(bLit);
+			WindowMesh->SetCustomDataValue(Index, 0, bLit ? 1.0f : 0.0f, false);
+			bChanged = true;
+		}
+	}
+	if (bChanged)
+	{
+		WindowMesh->MarkRenderStateDirty();
 	}
 }
 
@@ -858,7 +1542,7 @@ FVector ANeighborhoodGenerator::GetHousePlateLocation(int32 HouseIndex) const
 	}
 	// Same spot as the gate plate text in RebuildHouseMeshes.
 	const float FenceLine = CellSize * 0.5f - FenceInset;
-	const FVector PlateLocal(FenceLine + 7.2f, 0.0f, GatePostHeight - GateBoardHeight * 0.5f);
+	const FVector PlateLocal(FenceLine + GatePlateFront + 3.2f, 0.0f, GatePlateHeight);
 	return (GetHouseLocalFrame(Houses[HouseIndex]) * GetActorTransform()).TransformPosition(PlateLocal);
 }
 
@@ -1204,6 +1888,13 @@ void ANeighborhoodGenerator::RebuildRoadMeshes()
 				}
 			}
 		}
+	}
+	// Street lamps follow the roads. The grass keeps clear of the roads, so it is replanted when they arrive after the
+	// houses (clients).
+	RebuildNightLights();
+	if (!Houses.IsEmpty())
+	{
+		RequestGrassRebuild();
 	}
 }
 

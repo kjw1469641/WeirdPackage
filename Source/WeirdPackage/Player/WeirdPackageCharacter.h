@@ -499,7 +499,7 @@ protected:
 
 	/** How fast (1/s) a carried box turns back to the carry rotation. */
 	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "Interaction|Carry", meta = (ClampMin = "0.1"))
-	float HeldPackageRotationRate = 30.0f;  // 12 until 11-24
+	float HeldPackageRotationRate = 60.0f;  // 12 until 11-24, 30 until 11-25: after a fast flick the box turned on by itself
 
 	/** Angular acceleration limit (rad/s^2) of the carry drive. */
 	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "Interaction|Carry", meta = (ClampMin = "1.0"))
@@ -665,5 +665,4 @@ protected:
 	FRotator HeldTargetRotation = FRotator::ZeroRotator;
 	bool bHasHeldTarget = false;
 	/** Server: seconds since the current box was picked up (no slipping during the pick-up itself). */
-	float HeldPackageHoldTime = 0.0f;
-};
+	float HeldPackageHoldTime = 0.0f;};
