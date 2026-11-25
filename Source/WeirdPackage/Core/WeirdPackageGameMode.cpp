@@ -328,6 +328,9 @@ void AWeirdPackageGameMode::SpawnConfiguredRoundPackages()
 	UGameplayStatics::GetAllActorsOfClass(this, ADeliveryPackageSpawnPoint::StaticClass(), FoundSpawnPoints);
 
 	TMap<FName, ADeliveryPackageSpawnPoint*> SpawnPoints;
+	// Area points (warehouse required/optional areas), each list in SpawnPointId order.
+	TArray<ADeliveryPackageSpawnPoint*> RequiredAreaPoints;
+	TArray<ADeliveryPackageSpawnPoint*> OptionalAreaPoints;
 	for (AActor* FoundActor : FoundSpawnPoints)
 	{
 		if (ADeliveryPackageSpawnPoint* SpawnPoint = Cast<ADeliveryPackageSpawnPoint>(FoundActor))
@@ -336,34 +339,75 @@ void AWeirdPackageGameMode::SpawnConfiguredRoundPackages()
 			{
 				SpawnPoints.Add(SpawnPoint->SpawnPointId, SpawnPoint);
 			}
+			if (SpawnPoint->SpawnArea == EPackageSpawnArea::Required)
+			{
+				RequiredAreaPoints.Add(SpawnPoint);
+			}
+			else if (SpawnPoint->SpawnArea == EPackageSpawnArea::Optional)
+			{
+				OptionalAreaPoints.Add(SpawnPoint);
+			}
 		}
 	}
+	// Compared as strings: FName keeps "Warehouse_10" as Warehouse + number 11, which LexicalLess puts before "Warehouse_01".
+	const auto ById = [](const ADeliveryPackageSpawnPoint& A, const ADeliveryPackageSpawnPoint& B)
+	{
+		return A.SpawnPointId.ToString() < B.SpawnPointId.ToString();
+	};
+	RequiredAreaPoints.Sort(ById);
+	OptionalAreaPoints.Sort(ById);
+	const bool bUseAreas = !RequiredAreaPoints.IsEmpty() || !OptionalAreaPoints.IsEmpty();
 
 	TArray<FDeliveryOrderDefinition> OrdersToSpawn;
 	BuildOrdersForCurrentRound(OrdersToSpawn);
 	AssignRandomRecipientNames(OrdersToSpawn);
 	AssignRandomPackageClasses(OrdersToSpawn);
 	AssignPackageSizes(OrdersToSpawn);
+	TSet<const ADeliveryPackageSpawnPoint*> UsedPoints;
+	const auto TakeFree = [&UsedPoints](const TArray<ADeliveryPackageSpawnPoint*>& Points) -> ADeliveryPackageSpawnPoint*
+	{
+		for (ADeliveryPackageSpawnPoint* Point : Points)
+		{
+			if (!UsedPoints.Contains(Point))
+			{
+				UsedPoints.Add(Point);
+				return Point;
+			}
+		}
+		return nullptr;
+	};
 	for (const FDeliveryOrderDefinition& Order : OrdersToSpawn)
 	{
-		SpawnOrder(Order, SpawnPoints);
+		ADeliveryPackageSpawnPoint* SpawnPoint = nullptr;
+		if (bUseAreas)
+		{
+			// Its own area first; when that is full, the other area, so no package is lost.
+			const TArray<ADeliveryPackageSpawnPoint*>& Own = Order.bRequiredForRound ? RequiredAreaPoints : OptionalAreaPoints;
+			const TArray<ADeliveryPackageSpawnPoint*>& Other = Order.bRequiredForRound ? OptionalAreaPoints : RequiredAreaPoints;
+			SpawnPoint = TakeFree(Own);
+			if (!SpawnPoint)
+			{
+				SpawnPoint = TakeFree(Other);
+				UE_LOG(LogTemp, Warning, TEXT("Spawn area for %s packages is full; order %s uses the other area."),
+					Order.bRequiredForRound ? TEXT("required") : TEXT("optional"), *Order.OrderId.ToString());
+			}
+		}
+		else if (ADeliveryPackageSpawnPoint* const* SlotPoint = SpawnPoints.Find(Order.SpawnPointId))
+		{
+			SpawnPoint = *SlotPoint;
+		}
+		SpawnOrder(Order, SpawnPoint);
 	}
 }
 
-void AWeirdPackageGameMode::SpawnOrder(const FDeliveryOrderDefinition& Order, const TMap<FName, ADeliveryPackageSpawnPoint*>& SpawnPoints)
+void AWeirdPackageGameMode::SpawnOrder(const FDeliveryOrderDefinition& Order, const ADeliveryPackageSpawnPoint* SpawnPoint)
 {
-	if (!Order.PackageClass)
+	if (!Order.PackageClass || !SpawnPoint)
 	{
 		return;
 	}
 
-	ADeliveryPackageSpawnPoint* const* SpawnPoint = SpawnPoints.Find(Order.SpawnPointId);
-	if (!SpawnPoint || !*SpawnPoint)
-	{
-		return;
-	}
-
-	const FTransform SpawnTransform = (*SpawnPoint)->GetActorTransform();
+	const FTransform SpawnTransform = SpawnPoint->GetActorTransform();
 	ADeliveryPackage* Package = GetWorld()->SpawnActorDeferred<ADeliveryPackage>(
 		Order.PackageClass,
 		SpawnTransform,

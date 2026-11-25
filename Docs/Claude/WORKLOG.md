@@ -539,8 +539,28 @@
   - 빌라 천장등(색, ×3, ×1.6)과 실내 단색(`bInteriorColors`).
   - 맵 `L_Neighborhood` 새벽 조명·안개·PPV(`configure_neighborhood_dawn_look.py`).
   - 사양: 다 켜고 10.5ms(풀만 9.2ms). 측정 스크립트 `scratch/run_light_perf.ps1`.
-  - 커밋 안 함: 맵, VillaModule 실내색, 조명 옵션.
-  - 남은 것: 창고 실내(벽 없음), 라운드별 변화, 빌라 겉모습(타워) 안쪽 입구 연결 확인, PIE로 실제 플레이 느낌.
+  - 커밋 b28ac16 푸시(맵, VillaModule 실내색, 조명 옵션).
+  - 남은 것: 라운드별 변화, 빌라 겉모습(타워) 안쪽 입구 연결 확인, PIE로 실제 플레이 느낌.
+
+  창고 실내(진우가 사진 보고 **B 바랜 사무 창고** → "그대로 맵에 적용", 개발 일지 `2026-11-25_warehouse-interior.md`):
+  - 새 머티리얼 `M_WarehouseTile`(월드 좌표 타일·줄눈·체크, `configure_warehouse_tile_material.py`).
+  - 미리보기 `run_warehouse_preview_editor.py` + `scratch/run_warehouse_preview.ps1`(후보 A/B/C, `map`이면 저장된 맵을 찍음).
+  - 맵 `DeliveryTestMap`(`configure_warehouse_interior.py`, `WH_*` 액터, 다시 돌리면 새로 지음):
+    - 26×32m, 천장 5m. 연두 징두리 140cm + 진녹 띠, 하늘빛 흰 벽, 60cm 천장 타일.
+    - 매립등 63개 + 막대 조명(220cd, 그림자 없음, 무버블). 트럭 앞 셔터.
+    - 기존 `Floor`는 체크 머티리얼로 바꿈. 해·하늘빛 0. `WH_PostProcess` 수동 노출 -1.
+    - MI 8개는 `/Game/Warehouse/Materials/`.
+  - 코드 변경 없음(빌드 필요 없음). 커밋 안 함.
+  - 체크무늬 버그(마스크 R·G 기본 켜짐) 고침, 머티리얼만 다시 만듦. 진우 요청으로 눈높이 18곳 사진(`t01`~`t18`)을 찍어 보냄.
+  - PIE로 볼 것: 벽·천장 충돌, 손전등, 조명 사양.
+  - 2차(2026-11-26, 진우 요청 7가지, 개발 일지 "2차 수정"):
+    - 출발 셔터를 키우고 옆에 버튼을 달았다(터미널을 옮김). 맞은편 벽에 들어온 문, 그 앞으로 PlayerStart를 옮겼다.
+    - +y 벽에서 나오는 컨베이어 2대와 필수(빨강, Warehouse_01~12)·선택(파랑, 13~24) 구역을 만들었다.
+    - 등을 63 → 32로 줄였다. 테스트 존 4개와 놓인 캐릭터를 지웠다.
+    - 코드: `EPackageSpawnArea`, `ADeliveryPackageSpawnPoint::SpawnArea`, GameMode 구역별 스폰. **빌드 전**이고, 빌드 뒤 `configure_warehouse_interior.py`를 다시 돌려야 구역 값이 들어간다.
+    - 트럭 그림자: 노멀 문제. 블렌더 `fix_box_shading`과 UE LOD `recompute_normals` 끄기로 해결하고 재임포트했다.
+    - 주의: `configure_round_definition.py`는 창고 스폰 지점이 없으면 옛 위치에 새로 만든다(지금은 01~18이 다 있어서 안 만듦).
+    - 빌드 뒤: 구역 값 넣음, 2인 자동 테스트 통과(출발·배달 2/2·복귀). 필수 상자가 뒷줄부터 나오는 정렬 버그(FName 숫자 꼬리) 고침(빌드·확인 완료: 필수는 01·02, 선택은 13부터).
 
 ### 2인 멀티 자동 테스트 (빌드·실행 완료, 커밋 안 함, 2026-11-18)
 - **실행 방법**: `Scripts/run_autotest.ps1`. 에디터를 끄고 실행한다. 창 없는 리슨 서버(DeliveryTestMap, 포트 7787)와 클라이언트 프로세스를 띄우고, 로그는 `Saved/Logs/AutoTest_Server.log`, `AutoTest_Client.log`에 남는다. 결과 줄은 `[WPAutoTest]`이고 `RESULT`, `FAIL`로 찾는다. 한 번에 약 2분 걸린다.
