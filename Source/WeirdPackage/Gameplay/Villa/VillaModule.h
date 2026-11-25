@@ -305,6 +305,20 @@ public:
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Villa Module|Blockout")
 	TObjectPtr<UMaterialInterface> BlockoutMaterial;
 
+	/** Flat surface colours instead of the green blockout checker: worn beige walls, red carpet, off-white ceiling
+	 *  (진우 2026-11-25, villa "3b" in the look previews). Off: BlockoutMaterial everywhere, as before. */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Villa Module|Blockout")
+	bool bInteriorColors = true;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Villa Module|Blockout")
+	FLinearColor InteriorWallColor = FLinearColor(0.78f, 0.64f, 0.38f);
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Villa Module|Blockout")
+	FLinearColor InteriorFloorColor = FLinearColor(0.36f, 0.08f, 0.06f);
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Villa Module|Blockout")
+	FLinearColor InteriorCeilingColor = FLinearColor(0.8f, 0.76f, 0.62f);
+
 	/** Legacy: one delivery zone in the middle of the module. The generator now uses DoorSlots instead. */
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Villa Module|Delivery")
 	bool bCanHostDelivery = false;
@@ -378,5 +392,8 @@ private:
 	void UpdateBlockoutGeometry();
 	void RebuildFixedConnectorShell(float SafeLength, float SafeWidth, float SafeHeight, float SafeThickness);
 	void ConfigureBlockoutMesh(UStaticMeshComponent* MeshComponent, bool bVisible) const;
+
+	/** BlockoutMaterial, or with bInteriorColors the flat colour for this surface (floor and stairs, ceiling, wall). */
+	UMaterialInterface* GetSurfaceMaterial(const UStaticMeshComponent* MeshComponent) const;
 
 };

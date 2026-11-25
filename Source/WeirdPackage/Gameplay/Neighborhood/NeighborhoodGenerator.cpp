@@ -241,6 +241,16 @@ void ANeighborhoodGenerator::BeginPlay()
 			}
 		}
 	}
+	// Profiling the pre-dawn lights: "-WPNoNightLights", "-WPNoLampGlow", "-WPLampGlowRadius=800".
+	if (FParse::Param(FCommandLine::Get(), TEXT("WPNoNightLights")))
+	{
+		bNightLights = false;
+	}
+	if (FParse::Param(FCommandLine::Get(), TEXT("WPNoLampGlow")))
+	{
+		bStreetLightGlow = false;
+	}
+	FParse::Value(FCommandLine::Get(), TEXT("WPLampGlowRadius="), StreetLightGlowRadius);
 	FParse::Value(FCommandLine::Get(), TEXT("WPGrassSpacing="), GrassSpacing);
 	FParse::Value(FCommandLine::Get(), TEXT("WPGrassFarSpacing="), GrassFarSpacing);
 	FParse::Value(FCommandLine::Get(), TEXT("WPGrassFarMargin="), GrassFarMargin);
@@ -1184,9 +1194,12 @@ void ANeighborhoodGenerator::RebuildNightLights()
 			Spot->SetInnerConeAngle(20.0f);
 			AddLight(Spot, Foot + FVector(0.0f, 0.0f, StreetLightHeight), FRotator(-90.0f, 0.0f, 0.0f), StreetLightColor,
 				StreetLightCandela, StreetLightRadius, 0.8f);
-			UPointLightComponent* Glow = NewObject<UPointLightComponent>(this, NAME_None, RF_Transient);
-			AddLight(Glow, Foot + FVector(0.0f, 0.0f, StreetLightHeight - 12.0f), FRotator::ZeroRotator, StreetLightColor,
-				StreetLightGlowCandela, StreetLightGlowRadius, 6.0f);
+			if (bStreetLightGlow)
+			{
+				UPointLightComponent* Glow = NewObject<UPointLightComponent>(this, NAME_None, RF_Transient);
+				AddLight(Glow, Foot + FVector(0.0f, 0.0f, StreetLightHeight - 12.0f), FRotator::ZeroRotator, StreetLightColor,
+					StreetLightGlowCandela, StreetLightGlowRadius, 6.0f);
+			}
 		}
 	}
 	// Porch lights over the front doors.
