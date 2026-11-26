@@ -561,6 +561,8 @@
     - 트럭 그림자: 노멀 문제. 블렌더 `fix_box_shading`과 UE LOD `recompute_normals` 끄기로 해결하고 재임포트했다.
     - 주의: `configure_round_definition.py`는 창고 스폰 지점이 없으면 옛 위치에 새로 만든다(지금은 01~18이 다 있어서 안 만듦).
     - 빌드 뒤: 구역 값 넣음, 2인 자동 테스트 통과(출발·배달 2/2·복귀). 필수 상자가 뒷줄부터 나오는 정렬 버그(FName 숫자 꼬리) 고침(빌드·확인 완료: 필수는 01·02, 선택은 13부터).
+    - 나중에 할 것(진우 2026-11-26): ② 상점을 만든다(위치·파는 것·화폐는 아직 안 정함).
+    - ① 튜토리얼 전광판(2026-11-26): `AWarehouseInfoBoard` + `UWarehouseInfoBoardWidget`(코드로 만든 UMG, Build.cs에 Slate·SlateCore 추가). 진우 선택: TV 모양, 셔터 벽(1094, -400, 290). 맵에 배치, 빌드 뒤 사진으로 확인함. 진우: "지금 저 TV 내용 바꾸긴 해야 하는데 일단 한 번 올리고 이후에 바꾸자" → **문구 바꾸기 남음**. 문구는 인스턴스 Details(Title, Sections)에서 고칠 수 있다.
 
 ### 2인 멀티 자동 테스트 (빌드·실행 완료, 커밋 안 함, 2026-11-18)
 - **실행 방법**: `Scripts/run_autotest.ps1`. 에디터를 끄고 실행한다. 창 없는 리슨 서버(DeliveryTestMap, 포트 7787)와 클라이언트 프로세스를 띄우고, 로그는 `Saved/Logs/AutoTest_Server.log`, `AutoTest_Client.log`에 남는다. 결과 줄은 `[WPAutoTest]`이고 `RESULT`, `FAIL`로 찾는다. 한 번에 약 2분 걸린다.

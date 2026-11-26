@@ -144,3 +144,33 @@ C 끝없는 창고: 85×100m, 천장 14m, 9m 높이에 매달린 형광등 줄.
 ![](images/2026-11-25_warehouse-interior/areas_order_fixed.png)
 
 ![](images/2026-11-25_warehouse-interior/areas_after_build.png)
+
+## 튜토리얼 전광판 (2026-11-26)
+> 진우: "이후 저기에 전광판? TV? 같은걸로 게임 방식이랑 튜토리얼 진행하는거 대충 써놓는걸로 하자. 또, 이후 상점도 만들긴 해야 해." → 다음 작업으로 전광판을 골랐다.
+
+- 새 코드:
+  - `AWarehouseInfoBoard`(Gameplay): 틀 큐브와 월드 공간 `UWidgetComponent`로 되어 있다. 모양은 `Style`(TV / LedSign / NoticeBoard), 문구는 `Title`과 `Sections`, 크기는 `ScreenSize`(480×270cm)로 바꾼다.
+  - `UWarehouseInfoBoardWidget`(UI): 위젯 블루프린트 없이 코드로 화면을 만든다. 제목 아래 두 칸이다. 한글은 UMG 기본 글꼴로 잘 나온다.
+  - `Build.cs`에 Slate와 SlateCore를 더했다.
+- 문구: 튜토리얼 6단계, 게임 방식, 이상한 택배 5종, 조작. 키는 `IMC_Player`에서 읽었다(`audit_player_input_keys.py`).
+  - E: 들기·놓기·꽂기·버튼
+  - 좌클릭: 던지기
+  - F: 손전등, J: 일지
+  - Enter: 복귀 투표
+- 미리보기에서 겪은 것:
+  - 처음 400×225 화면은 글자가 작았다. 글자만 키우니 오른쪽 칸이 넘쳤다.
+  - 그래서 화면을 480×270으로 키우고, 글자를 제목 70 / 소제목 44 / 본문 34로 정하고, 문구를 한 줄에 들어가게 줄였다.
+- 후보(시작 위치에서 / A 셔터 벽 / B 천장에 매단 것):
+
+![](images/2026-11-25_warehouse-interior/board_option_TV.png)
+
+![](images/2026-11-25_warehouse-interior/board_option_LED.png)
+
+![](images/2026-11-25_warehouse-interior/board_option_notice.png)
+
+> 진우: **TV**, **A 셔터 벽**
+
+- 맵: `configure_warehouse_interior.py`가 `WH_Board_TV`를 (1094, -400, 290)에 문 쪽을 보게 단다.
+- C++ 기본 문구·크기를 바꿔서 진우가 빌드했다. 맵에서 새 문구가 다 들어가는 것을 사진으로 확인했다.
+
+![](images/2026-11-25_warehouse-interior/board_applied.png)
