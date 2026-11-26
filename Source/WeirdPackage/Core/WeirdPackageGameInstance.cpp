@@ -3,6 +3,46 @@
 #include "WeirdPackageGameInstance.h"
 
 #include "Algo/RandomShuffle.h"
+#include "Engine/Engine.h"
+
+void UWeirdPackageGameInstance::Init()
+{
+	Super::Init();
+	if (GEngine)
+	{
+		NetworkFailureHandle = GEngine->OnNetworkFailure().AddUObject(this, &UWeirdPackageGameInstance::HandleNetworkFailure);
+		TravelFailureHandle = GEngine->OnTravelFailure().AddUObject(this, &UWeirdPackageGameInstance::HandleTravelFailure);
+	}
+}
+
+void UWeirdPackageGameInstance::Shutdown()
+{
+	if (GEngine)
+	{
+		GEngine->OnNetworkFailure().Remove(NetworkFailureHandle);
+		GEngine->OnTravelFailure().Remove(TravelFailureHandle);
+	}
+	Super::Shutdown();
+}
+
+FText UWeirdPackageGameInstance::ConsumeConnectionError()
+{
+	FText Error = LastConnectionError;
+	LastConnectionError = FText::GetEmpty();
+	return Error;
+}
+
+void UWeirdPackageGameInstance::HandleNetworkFailure(UWorld* World, UNetDriver* NetDriver, ENetworkFailure::Type FailureType, const FString& ErrorString)
+{
+	LastConnectionError = FText::Format(NSLOCTEXT("WeirdPackageConnection", "NetworkFailure", "접속이 끊겼습니다 ({0}). {1}"),
+		FText::FromString(ENetworkFailure::ToString(FailureType)), FText::FromString(ErrorString));
+}
+
+void UWeirdPackageGameInstance::HandleTravelFailure(UWorld* World, ETravelFailure::Type FailureType, const FString& ErrorString)
+{
+	LastConnectionError = FText::Format(NSLOCTEXT("WeirdPackageConnection", "TravelFailure", "방에 들어가지 못했습니다 ({0}). {1}"),
+		FText::FromString(ETravelFailure::ToString(FailureType)), FText::FromString(ErrorString));
+}
 
 void UWeirdPackageGameInstance::StorePendingDispatch(const TArray<FDispatchPackageSnapshot>& PackageSnapshots)
 {

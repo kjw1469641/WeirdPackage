@@ -11,6 +11,12 @@
 #include "WeirdPackage/Core/WeirdPackageGameState.h"
 #include "WeirdPackage/Player/WeirdPackageCharacter.h"
 #include "WeirdPackage/UI/DeliveryJournalWidget.h"
+#include "WeirdPackage/UI/PauseMenuWidget.h"
+#include "WeirdPackage/UI/SettingsPanelWidget.h"
+#include "WeirdPackage/Core/WeirdPackageGameUserSettings.h"
+#include "Misc/CommandLine.h"
+#include "Misc/Parse.h"
+#include "UnrealClient.h"
 #include "WeirdPackage/UI/DeliveryPaperHUDWidget.h"
 #include "WeirdPackage/UI/DeliveryRoundEndConfirmationWidget.h"
 #include "WeirdPackage/UI/ViewModels/DeliveryHUDViewModel.h"
@@ -27,6 +33,127 @@ void AWeirdPackagePlayerController::BeginPlay()
 		SetInputMode(FInputModeGameOnly());
 		bShowMouseCursor = false;
 		GetWorldTimerManager().SetTimer(HUDInitializationTimerHandle, this, &AWeirdPackagePlayerController::TryInitializeHUDViewModel, 0.1f, true);
+		if (const UWeirdPackageGameUserSettings* Settings = UWeirdPackageGameUserSettings::Get())
+		{
+			Settings->ApplyCustomSettings(GetWorld());
+		}
+		if (FParse::Param(FCommandLine::Get(), TEXT("WPPauseShot")))
+		{
+			GetWorldTimerManager().SetTimer(PauseShotTimerHandle, this, &AWeirdPackagePlayerController::RunPauseShotStep, 1.5f, true, 14.0f);
+		}
+	}
+}
+
+void AWeirdPackagePlayerController::TogglePauseMenu()
+{
+	if (!IsLocalController())
+	{
+		return;
+	}
+	if (SettingsPanelWidget)
+	{
+		SettingsPanelWidget->ClosePanel();
+		return;
+	}
+	if (PauseMenuWidget)
+	{
+		ClosePauseMenu();
+	}
+	else
+	{
+		OpenPauseMenu();
+	}
+}
+
+void AWeirdPackagePlayerController::OpenPauseMenu()
+{
+	PauseMenuWidget = CreateWidget<UPauseMenuWidget>(this, UPauseMenuWidget::StaticClass());
+	if (!PauseMenuWidget)
+	{
+		return;
+	}
+	PauseMenuWidget->OnResume = [this]() { ClosePauseMenu(); };
+	PauseMenuWidget->OnOpenSettings = [this]() { OpenSettingsPanel(); };
+	PauseMenuWidget->AddToViewport(50);
+	SetIgnoreLookInput(true);
+	SetIgnoreMoveInput(true);
+	StopLocalPawnMovement();
+	FInputModeGameAndUI InputMode;
+	InputMode.SetLockMouseToViewportBehavior(EMouseLockMode::DoNotLock);
+	InputMode.SetHideCursorDuringCapture(false);
+	SetInputMode(InputMode);
+	bShowMouseCursor = true;
+}
+
+void AWeirdPackagePlayerController::ClosePauseMenu()
+{
+	if (SettingsPanelWidget)
+	{
+		SettingsPanelWidget->OnClosed = nullptr;
+		SettingsPanelWidget->RemoveFromParent();
+		SettingsPanelWidget = nullptr;
+	}
+	if (PauseMenuWidget)
+	{
+		PauseMenuWidget->RemoveFromParent();
+		PauseMenuWidget = nullptr;
+	}
+	ResetIgnoreLookInput();
+	SetIgnoreMoveInput(false);
+	RestoreGameplayInput();
+}
+
+void AWeirdPackagePlayerController::OpenSettingsPanel()
+{
+	if (SettingsPanelWidget)
+	{
+		return;
+	}
+	SettingsPanelWidget = CreateWidget<USettingsPanelWidget>(this, USettingsPanelWidget::StaticClass());
+	if (SettingsPanelWidget)
+	{
+		SettingsPanelWidget->OnClosed = [this]() { SettingsPanelWidget = nullptr; };
+		SettingsPanelWidget->AddToViewport(60);
+	}
+}
+
+void AWeirdPackagePlayerController::RestoreGameplayInput()
+{
+	// The round-end confirmation and result screen and the open journal want the cursor; otherwise game only.
+	const bool bWantsCursor = bRoundResultInputLocked || bRoundEndConfirmationInputLocked
+		|| (DeliveryJournalWidget && DeliveryJournalWidget->IsJournalOpen());
+	if (bWantsCursor)
+	{
+		FInputModeGameAndUI InputMode;
+		InputMode.SetLockMouseToViewportBehavior(EMouseLockMode::DoNotLock);
+		SetInputMode(InputMode);
+		bShowMouseCursor = true;
+	}
+	else
+	{
+		SetInputMode(FInputModeGameOnly());
+		bShowMouseCursor = false;
+	}
+}
+
+void AWeirdPackagePlayerController::RunPauseShotStep()
+{
+	const auto Shot = [](const TCHAR* Name)
+	{
+		const FString Path = FString::Printf(TEXT("E:/unreal/.wp-claude/scratch/fpshots/%s.png"), Name);
+		FScreenshotRequest::RequestScreenshot(Path, true, false);
+		UE_LOG(LogTemp, Display, TEXT("[PauseShot] SHOT %s"), *Path);
+	};
+	switch (PauseShotStep++)
+	{
+	case 0: OpenPauseMenu(); break;
+	case 1: Shot(TEXT("pause_menu")); break;
+	case 2: OpenSettingsPanel(); break;
+	case 3: Shot(TEXT("pause_settings")); break;
+	default:
+		GetWorldTimerManager().ClearTimer(PauseShotTimerHandle);
+		ClosePauseMenu();
+		break;
 	}
 }
 
@@ -176,6 +303,9 @@ void AWeirdPackagePlayerController::SetupInputComponent()
 	if (InputComponent)
 	{
 		InputComponent->BindKey(EKeys::Enter, IE_Pressed, this, &AWeirdPackagePlayerController::HandleReturnVoteKey);
+		// Esc opens the pause menu; P too, because Esc stops PIE in the editor.
+		InputComponent->BindKey(EKeys::Escape, IE_Pressed, this, &AWeirdPackagePlayerController::TogglePauseMenu);
+		InputComponent->BindKey(EKeys::P, IE_Pressed, this, &AWeirdPackagePlayerController::TogglePauseMenu);
 	}
 }
 

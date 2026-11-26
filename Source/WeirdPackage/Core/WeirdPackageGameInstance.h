@@ -14,6 +14,13 @@ class WEIRDPACKAGE_API UWeirdPackageGameInstance : public UGameInstance
 	GENERATED_BODY()
 
 public:
+	/** Listens for network and travel failures so the main menu can say why a join did not work. */
+	virtual void Init() override;
+	virtual void Shutdown() override;
+
+	/** The last connection or travel failure as a message for the player, then cleared. Empty when there was none. */
+	FText ConsumeConnectionError();
+
 	void StorePendingDispatch(const TArray<FDispatchPackageSnapshot>& PackageSnapshots);
 	bool HasPendingDispatch() const { return PendingDispatchPackages.Num() > 0; }
 	const TArray<FDispatchPackageSnapshot>& GetPendingDispatchPackages() const { return PendingDispatchPackages; }
@@ -77,6 +84,13 @@ public:
 	static constexpr int32 MaxHouseNumber = 99;
 
 private:
+	void HandleNetworkFailure(UWorld* World, UNetDriver* NetDriver, ENetworkFailure::Type FailureType, const FString& ErrorString);
+	void HandleTravelFailure(UWorld* World, ETravelFailure::Type FailureType, const FString& ErrorString);
+
+	FText LastConnectionError;
+	FDelegateHandle NetworkFailureHandle;
+	FDelegateHandle TravelFailureHandle;
+
 	UPROPERTY(Transient)
 	TArray<FDispatchPackageSnapshot> PendingDispatchPackages;
 

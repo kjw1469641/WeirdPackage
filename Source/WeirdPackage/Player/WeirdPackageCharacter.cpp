@@ -35,6 +35,7 @@
 #include "WeirdPackage/Gameplay/Vehicles/DeliveryTruck.h"
 #include "WeirdPackage/Gameplay/Interaction/Interactable.h"
 #include "WeirdPackage/UI/InteractionPromptWidget.h"
+#include "WeirdPackage/Core/WeirdPackageGameUserSettings.h"
 #include "WeirdPackage/Core/WeirdPackageGameState.h"
 
 AWeirdPackageCharacter::AWeirdPackageCharacter(const FObjectInitializer& ObjectInitializer)
@@ -1195,7 +1196,13 @@ void AWeirdPackageCharacter::SetupPlayerInputComponent(UInputComponent* PlayerIn
 
 void AWeirdPackageCharacter::Look(const FInputActionValue& Value)
 {
-	const FVector2D LookAxisVector = Value.Get<FVector2D>();
+	FVector2D LookAxisVector = Value.Get<FVector2D>();
+	// Player settings: mouse sensitivity and invert Y.
+	if (const UWeirdPackageGameUserSettings* Settings = UWeirdPackageGameUserSettings::Get())
+	{
+		LookAxisVector *= FMath::Clamp(Settings->MouseSensitivity, 0.2f, 3.0f);
+		LookAxisVector.Y *= Settings->bInvertMouseY ? -1.0f : 1.0f;
+	}
 	AddControllerYawInput(LookAxisVector.X);
 	AddControllerPitchInput(LookAxisVector.Y);
 }
