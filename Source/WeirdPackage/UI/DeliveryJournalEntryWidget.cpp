@@ -2,42 +2,115 @@
 
 #include "DeliveryJournalEntryWidget.h"
 
+#include "Components/Border.h"
+#include "Components/HorizontalBox.h"
+#include "Components/HorizontalBoxSlot.h"
 #include "Components/TextBlock.h"
+#include "Components/VerticalBox.h"
+#include "Components/VerticalBoxSlot.h"
+#include "WeirdPackage/UI/PaperWidgetStyle.h"
+
+// 구분, 받는 분, 주소, 외부 표기, 상태.
+const float UDeliveryJournalEntryWidget::ColumnFill[5] = {0.09f, 0.15f, 0.21f, 0.35f, 0.20f};
 
 void UDeliveryJournalEntryWidget::SetManifestEntry(const FDeliveryManifestEntry& Entry)
 {
+	CachedEntry = Entry;
+	bHasEntry = true;
+	ApplyEntry();
+}
+
+TSharedRef<SWidget> UDeliveryJournalEntryWidget::RebuildWidget()
+{
+	if (WidgetTree && !WidgetTree->RootWidget)
+	{
+		using namespace PaperStyle;
+		UVerticalBox* Root = WidgetTree->ConstructWidget<UVerticalBox>(UVerticalBox::StaticClass(), TEXT("Row"));
+		WidgetTree->RootWidget = Root;
+		UHorizontalBox* Columns = WidgetTree->ConstructWidget<UHorizontalBox>(UHorizontalBox::StaticClass());
+		TXT_OrderType = Text(WidgetTree, FText::GetEmpty(), 24, Red, true);
+		TXT_Recipient = Text(WidgetTree, FText::GetEmpty(), 24, Ink);
+		TXT_Address = Text(WidgetTree, FText::GetEmpty(), 24, Ink);
+		TXT_ExteriorLabel = Text(WidgetTree, FText::GetEmpty(), 22, Ink);
+		TXT_ExteriorLabel->SetAutoWrapText(true);
+		TXT_Status = Text(WidgetTree, FText::GetEmpty(), 20, Grey, true);
+		BDR_StatusStamp = Outlined(WidgetTree, FLinearColor(0, 0, 0, 0), 8.0f, Grey, 3.0f);
+		BDR_StatusStamp->SetPadding(FMargin(12.0f, 2.0f));
+		BDR_StatusStamp->SetContent(TXT_Status);
+		BDR_StatusStamp->SetRenderTransformAngle(-6.0f);
+		UWidget* Cells[5] = {TXT_OrderType, TXT_Recipient, TXT_Address, TXT_ExteriorLabel, BDR_StatusStamp};
+		for (int32 Index = 0; Index < 5; ++Index)
+		{
+			if (UHorizontalBoxSlot* CellSlot = Columns->AddChildToHorizontalBox(Cells[Index]))
+			{
+				FSlateChildSize Share(ESlateSizeRule::Fill);
+				Share.Value = ColumnFill[Index];
+				CellSlot->SetSize(Share);
+				CellSlot->SetVerticalAlignment(VAlign_Center);
+				CellSlot->SetHorizontalAlignment(Index == 4 ? HAlign_Left : HAlign_Fill);
+				CellSlot->SetPadding(FMargin(8.0f, 0.0f));
+			}
+		}
+		if (UVerticalBoxSlot* ColumnsSlot = Root->AddChildToVerticalBox(Columns))
+		{
+			ColumnsSlot->SetPadding(FMargin(0.0f, 13.0f));
+		}
+		Root->AddChildToVerticalBox(HLine(WidgetTree, Rule, 2.0f));
+	}
+	TSharedRef<SWidget> Built = Super::RebuildWidget();
+	ApplyEntry();
+	return Built;
+}
+
+void UDeliveryJournalEntryWidget::ApplyEntry()
+{
+	if (!bHasEntry)
+	{
+		return;
+	}
+	const FDeliveryManifestEntry& Entry = CachedEntry;
+
 	FText Status;
+	FLinearColor StampColor = PaperStyle::Grey;
 	if (Entry.bLost)
 	{
 		Status = FText::FromString(TEXT("분실"));
+		StampColor = PaperStyle::Red;
 	}
 	else if (Entry.bDestroyed)
 	{
 		Status = FText::FromString(TEXT("파괴"));
+		StampColor = PaperStyle::Red;
 	}
 	else if (Entry.bDelivered && Entry.bDamaged)
 	{
 		Status = FText::FromString(TEXT("배송 완료 (파손)"));
+		StampColor = PaperStyle::Green;
 	}
 	else if (Entry.bDelivered)
 	{
 		Status = FText::FromString(TEXT("배송 완료"));
+		StampColor = PaperStyle::Green;
 	}
 	else if (Entry.bInParcelBox)
 	{
 		Status = FText::FromString(Entry.bDamaged ? TEXT("택배함 보관 (파손)") : TEXT("택배함 보관"));
+		StampColor = PaperStyle::Blue;
 	}
 	else if (Entry.bDamaged)
 	{
 		Status = FText::FromString(TEXT("파손"));
+		StampColor = PaperStyle::Red;
 	}
 	else if (Entry.bInTransit)
 	{
 		Status = FText::FromString(TEXT("배송 중"));
+		StampColor = PaperStyle::Ink;
 	}
 	else if (Entry.bLoadedForDispatch)
 	{
 		Status = FText::FromString(TEXT("적재 완료"));
+		StampColor = PaperStyle::Blue;
 	}
 	else
 	{
@@ -46,15 +119,39 @@ void UDeliveryJournalEntryWidget::SetManifestEntry(const FDeliveryManifestEntry&
 	const FText OrderType = Entry.bRequired
 		? NSLOCTEXT("DeliveryJournal", "RequiredOrder", "필수")
 		: NSLOCTEXT("DeliveryJournal", "OptionalOrder", "선택");
-	Status = FText::Format(
-		NSLOCTEXT("DeliveryJournal", "OrderTypeAndStatus", "{0} · {1}"),
-		OrderType,
-		Status);
 
-	if (TXT_Status)
+	if (TXT_OrderType)
 	{
-		TXT_Status->SetText(Status);
+		// Ledger row: type and status in their own cells, finished rows faded.
+		TXT_OrderType->SetText(OrderType);
+		TXT_OrderType->SetColorAndOpacity(FSlateColor(Entry.bRequired ? PaperStyle::Red : PaperStyle::Blue));
+		if (TXT_Status)
+		{
+			TXT_Status->SetText(Status);
+			TXT_Status->SetColorAndOpacity(FSlateColor(StampColor));
+		}
+		if (BDR_StatusStamp)
+		{
+			FSlateBrush Brush;
+			Brush.DrawAs = ESlateBrushDrawType::RoundedBox;
+			Brush.TintColor = FSlateColor(FLinearColor(0, 0, 0, 0));
+			Brush.OutlineSettings = FSlateBrushOutlineSettings(FVector4(8.0f, 8.0f, 8.0f, 8.0f), FSlateColor(StampColor), 3.0f);
+			BDR_StatusStamp->SetBrush(Brush);
+		}
+		const FLinearColor RowInk = Entry.bDelivered ? PaperStyle::Grey : PaperStyle::Ink;
+		for (UTextBlock* Cell : {TXT_Recipient.Get(), TXT_Address.Get(), TXT_ExteriorLabel.Get()})
+		{
+			if (Cell)
+			{
+				Cell->SetColorAndOpacity(FSlateColor(RowInk));
+			}
+		}
 	}
+	else if (TXT_Status)
+	{
+		TXT_Status->SetText(FText::Format(NSLOCTEXT("DeliveryJournal", "OrderTypeAndStatus", "{0} · {1}"), OrderType, Status));
+	}
+
 	if (TXT_Recipient)
 	{
 		TXT_Recipient->SetText(Entry.RecipientName);

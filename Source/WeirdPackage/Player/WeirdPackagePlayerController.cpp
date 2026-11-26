@@ -41,6 +41,10 @@ void AWeirdPackagePlayerController::BeginPlay()
 		{
 			GetWorldTimerManager().SetTimer(PauseShotTimerHandle, this, &AWeirdPackagePlayerController::RunPauseShotStep, 1.5f, true, 14.0f);
 		}
+		if (FParse::Param(FCommandLine::Get(), TEXT("WPJournalShot")))
+		{
+			GetWorldTimerManager().SetTimer(JournalShotTimerHandle, this, &AWeirdPackagePlayerController::RunJournalShotStep, 1.5f, true, 22.0f);
+		}
 	}
 }
 
@@ -133,6 +137,45 @@ void AWeirdPackagePlayerController::RestoreGameplayInput()
 	{
 		SetInputMode(FInputModeGameOnly());
 		bShowMouseCursor = false;
+	}
+}
+
+void AWeirdPackagePlayerController::RunJournalShotStep()
+{
+	const auto Shot = [](const TCHAR* Name)
+	{
+		const FString Path = FString::Printf(TEXT("E:/unreal/.wp-claude/scratch/fpshots/%s.png"), Name);
+		FScreenshotRequest::RequestScreenshot(Path, true, false);
+		UE_LOG(LogTemp, Display, TEXT("[JournalShot] SHOT %s"), *Path);
+	};
+	switch (JournalShotStep++)
+	{
+	case 0:
+		if (DeliveryJournalWidget && !DeliveryJournalWidget->IsJournalOpen())
+		{
+			DeliveryJournalWidget->SetJournalOpen(true);
+		}
+		break;
+	case 1: Shot(TEXT("journal")); break;
+	case 2:
+		if (DeliveryJournalWidget)
+		{
+			DeliveryJournalWidget->SetJournalOpen(false);
+		}
+		CreateRoundEndConfirmationWidget();
+		if (RoundEndConfirmationWidget)
+		{
+			RoundEndConfirmationWidget->OpenConfirmation();
+		}
+		break;
+	case 3: Shot(TEXT("round_end_confirm")); break;
+	default:
+		GetWorldTimerManager().ClearTimer(JournalShotTimerHandle);
+		if (RoundEndConfirmationWidget)
+		{
+			RoundEndConfirmationWidget->CloseConfirmation();
+		}
+		break;
 	}
 }
 
