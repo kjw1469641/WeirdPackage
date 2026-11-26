@@ -564,6 +564,18 @@
     - 나중에 할 것(진우 2026-11-26): ② 상점을 만든다(위치·파는 것·화폐는 아직 안 정함).
     - ① 튜토리얼 전광판(2026-11-26): `AWarehouseInfoBoard` + `UWarehouseInfoBoardWidget`(코드로 만든 UMG, Build.cs에 Slate·SlateCore 추가). 진우 선택: TV 모양, 셔터 벽(1094, -400, 290). 맵에 배치, 빌드 뒤 사진으로 확인함. 진우: "지금 저 TV 내용 바꾸긴 해야 하는데 일단 한 번 올리고 이후에 바꾸자" → **문구 바꾸기 남음**. 문구는 인스턴스 Details(Title, Sections)에서 고칠 수 있다.
 
+  게임 중 HUD: 송장 종이(2026-11-26, 개발 일지 `2026-11-26_paper-hud.md`):
+  - 진우가 목업 A VHS·B 송장·C PDA 중 B를 골랐다.
+  - `UDeliveryPaperHUDWidget`(코드로 만든 UMG): 오늘의 배송 쪽지와 평점 도장, 체력 쪽지, 송장 라벨, 결과 영수증.
+  - `UInteractionPromptWidget`: WBP 없이 쓰면 노란 테이프.
+  - BP 전환은 `configure_paper_hud.py`가 한다. 옛 WBP_DeliveryHUD와 WBP_PackageInteractionPrompt는 남겨 두었다.
+  - 글꼴 Noto Sans KR·나눔펜(`/Game/UI/Fonts`, OFL, 크레딧·Docs/Licenses).
+  - 디버그 화면 출력 3개의 기본값을 false로 바꿨다(진우 결정).
+  - 자동 테스트 옵션: `-WPShotUI`(UI 포함 스크린샷), `run_autotest.ps1 -Cmds`(콘솔 명령). 배달 맵 도착·결과 스크린샷 추가.
+  - 실제 게임이 미리보기 캡처보다 약 3스톱 밝다. 창고 노출을 -4로 바꿨다. **동네도 실제 게임 밝기 확인 필요.**
+  - 빌드 뒤 확인: 디버그 끄기, 도장, 스티커, 배달 맵 스크린샷. 영수증 중복 줄은 `RoundResultBodyText`로 고침(빌드·확인 완료).
+  - 동네 노출: 진우가 -2를 골라서 거리 EV 2 → 0, 빌라 실내 3 → 1(`configure_neighborhood_dawn_look.py`). `-WPExposureSweep`은 시야·타이밍 문제로 아직 못 씀.
+
 ### 2인 멀티 자동 테스트 (빌드·실행 완료, 커밋 안 함, 2026-11-18)
 - **실행 방법**: `Scripts/run_autotest.ps1`. 에디터를 끄고 실행한다. 창 없는 리슨 서버(DeliveryTestMap, 포트 7787)와 클라이언트 프로세스를 띄우고, 로그는 `Saved/Logs/AutoTest_Server.log`, `AutoTest_Client.log`에 남는다. 결과 줄은 `[WPAutoTest]`이고 `RESULT`, `FAIL`로 찾는다. 한 번에 약 2분 걸린다.
 - 코드는 `Core/WeirdPackageAutoTest.h/.cpp` `UWeirdPackageAutoTestSubsystem`(TickableWorldSubsystem). 명령줄에 `-WPAutoTest`가 있고 Game 월드일 때만 생긴다(PIE와 일반 플레이에는 없음). 캐릭터 RPC를 쓰려고 `AWeirdPackageCharacter`에 friend를 걸었다.

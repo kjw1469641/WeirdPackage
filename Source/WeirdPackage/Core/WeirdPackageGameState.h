@@ -106,7 +106,7 @@ public:
 
 	// DEBUG: Temporary on-screen monitor for verifying rating changes during development.
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Debug|Rating")
-	bool bShowRatingDebug = true;
+	bool bShowRatingDebug = false;
 
 	// DEBUG: How often the current rating is drawn on screen.
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Debug|Rating", meta = (ClampMin = "0.1"))

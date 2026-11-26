@@ -75,6 +75,10 @@ public:
 	UPROPERTY(BlueprintReadOnly, FieldNotify, Category = "HUD|Result")
 	FText RoundResultText;
 
+	/** The result alone, without the vote prompt (the paper HUD shows the vote on its own lines). */
+	UPROPERTY(BlueprintReadOnly, FieldNotify, Category = "HUD|Result")
+	FText RoundResultBodyText;
+
 	/** Replicated vote count and countdown shown inside the round-result panel. */
 	UPROPERTY(BlueprintReadOnly, FieldNotify, Category = "HUD|Result")
 	FText WarehouseReturnVoteText;

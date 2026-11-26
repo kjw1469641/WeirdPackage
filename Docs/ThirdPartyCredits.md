@@ -19,3 +19,12 @@ No attribution is required by the licence; listed here so their origin is known.
 | `Content/AdvancedGlassPack/` (+ `Content/Vehicles/DeliveryTruck/MI_DeliveryTruck_Glass`) | Advanced Glass Material Pack | UB | https://www.fab.com/listings/aa73c72c-0eb9-4745-88ff-34e82e32551d | `M_Glass_CleanMaster` set Used With Skeletal Mesh; truck window instance added |
 | `Content/CozyNature/` (only `Meshes/Foliage/SM_Grass1`, `SM_Grass2` and their materials are used) | Cozy Nature – Foliage Pack | ATRV Studio | https://www.fab.com/listings/d6f25a58-a0ed-4491-be48-e764cb26cef6 | Unchanged; the neighbourhood generator plants the two grass meshes and overrides `Color_Top` / `Color_Bottom` at runtime |
 | `Content/Vehicles/DeliveryTruck/SM_DeliveryTruck_Dashboard` | Car-Dash | Abhiraj Pratap Singh | https://www.fab.com/listings/0886e61f-da70-443b-9bdc-9e762fb3c7a0 | Complete half mirrored, recoloured with the truck texture (`build_delivery_truck_dashboard.py`) |
+
+## Fonts (SIL Open Font License 1.1)
+
+The licence lets the fonts be bundled with the game; its text must ship with them (`Docs/Licenses/`).
+
+| Asset in project | Font | Creator | Source | Changes |
+|---|---|---|---|---|
+| `Content/UI/Fonts/NotoSansKR_Regular`, `NotoSansKR_Bold`, `F_NotoSansKR` | Noto Sans KR (Regular, Bold) | Google / Adobe | https://fonts.google.com/specimen/Noto+Sans+KR | Unchanged; static TTFs from the Google Fonts API, imported as font faces (paper HUD body text) |
+| `Content/UI/Fonts/NanumPenScript_Regular`, `F_NanumPenScript` | Nanum Pen Script | Sandoll Communication / Naver | https://fonts.google.com/specimen/Nanum+Pen+Script | Unchanged (rating stamp on the paper HUD) |

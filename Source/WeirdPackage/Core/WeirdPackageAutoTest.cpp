@@ -529,7 +529,8 @@ void UWeirdPackageAutoTestSubsystem::Screenshot(const TCHAR* Name) const
 	FString SizeArg;
 	FParse::Value(FCommandLine::Get(), TEXT("WPCarrySize="), SizeArg);
 	const FString Path = FString::Printf(TEXT("E:/unreal/.wp-claude/scratch/fpshots/%s_%s.png"), Name, SizeArg.IsEmpty() ? TEXT("L") : *SizeArg.Left(1));
-	FScreenshotRequest::RequestScreenshot(Path, false, false);
+	// -WPShotUI: keep the HUD (and on-screen debug text) in the shot, for UI work.
+	FScreenshotRequest::RequestScreenshot(Path, FParse::Param(FCommandLine::Get(), TEXT("WPShotUI")), false);
 	Log(FString::Printf(TEXT("SHOT %s"), *Path));
 }
 
@@ -2322,6 +2323,49 @@ void UWeirdPackageAutoTestSubsystem::TickClientDelivery(float DeltaTime)
 			Log(FString::Printf(TEXT("CLI first pawn at %s after %.2fs"), *Vec(Me->GetActorLocation()), WorldTime));
 		}
 		MinPawnZ = FMath::Min(MinPawnZ, Me->GetActorLocation().Z);
+		// Shots for look/UI checks (with -RenderClient, -WPShotUI for the HUD): the street on arrival, the result receipt.
+		static bool bArrivalShot = false;
+		if (!bArrivalShot && WorldTime >= 6.0f)
+		{
+			bArrivalShot = true;
+			Screenshot(TEXT("delivery_arrival"));
+		}
+		// "-WPExposureSweep": the same view again with the exposure 1, 2 and 3 stops lower (manual exposure, so it
+		// changes at once), to pick the neighbourhood exposure from one layout.
+		static const bool bExposureSweep = FParse::Param(FCommandLine::Get(), TEXT("WPExposureSweep"));
+		// Each step sets the offset, then shoots 0.3 s later (a shot in the same frame could still use the old value).
+		static int32 SweepSet = 0;
+		static int32 SweepShot = 0;
+		if (bExposureSweep && bArrivalShot && GEngine)
+		{
+			if (SweepSet < 3 && SweepSet == SweepShot && WorldTime >= 6.6f + SweepSet * 0.8f)
+			{
+				++SweepSet;
+				GEngine->Exec(GetWorld(), *FString::Printf(TEXT("r.ExposureOffset %d"), -SweepSet));
+			}
+			else if (SweepShot < SweepSet && WorldTime >= 6.9f + (SweepSet - 1) * 0.8f)
+			{
+				++SweepShot;
+				Screenshot(*FString::Printf(TEXT("delivery_arrival_ev%d"), -SweepShot));
+				if (SweepShot == 3)
+				{
+					GEngine->Exec(GetWorld(), TEXT("r.ExposureOffset 0"));
+				}
+			}
+		}
+		static float ResolvedAt = -1.0f;
+		const AWeirdPackageGameState* DeliveryState = GetWorld()->GetGameState<AWeirdPackageGameState>();
+		if (ResolvedAt < 0.0f && DeliveryState && (DeliveryState->bDeliverySucceeded || DeliveryState->bDeliveryFailed))
+		{
+			ResolvedAt = WorldTime;
+		}
+		static bool bResultShot = false;
+		if (!bResultShot && ResolvedAt >= 0.0f && WorldTime >= ResolvedAt + 1.0f)
+		{
+			// A second after the result, so the receipt is up.
+			bResultShot = true;
+			Screenshot(TEXT("delivery_result"));
+		}
 		// Frame time in the neighbourhood (grass, fog, lights): 4-12 s after arrival. Meaningful with -RenderClient;
 		// "-WPGrassPerf" also turns the view slowly all the way round so every direction is sampled.
 		if (WorldTime >= 4.0f && WorldTime < 12.0f)

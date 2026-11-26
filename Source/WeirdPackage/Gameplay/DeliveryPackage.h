@@ -273,7 +273,7 @@ public:
 
 	// DEBUG: Draw the measured impact and this package's damage threshold for each physical hit.
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Debug|Package")
-	bool bShowImpactDebug = true;
+	bool bShowImpactDebug = false;
 
 	// DEBUG: Duration of each collision message on screen.
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Debug|Package", meta = (ClampMin = "0.1"))
@@ -281,7 +281,7 @@ public:
 
 	/** Temporary on-screen messages for package-rule state transitions. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Debug|Package")
-	bool bShowRuleStateDebug = true;
+	bool bShowRuleStateDebug = false;
 
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Package|Damage")
 	float LastImpactStrength = 0.0f;
