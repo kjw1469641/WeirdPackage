@@ -102,4 +102,4 @@
 - 기존 스타일을 따른다: 영어 주석은 `/** */`, UI 문자열은 한국어 `NSLOCTEXT`.
 - 게임플레이 상태 변경은 서버(`HasAuthority()`)에서만 하고, 연출은 OnRep / Multicast / `BP_On...` 이벤트로 분리한다.
 - 수치는 `UPROPERTY(EditDefaultsOnly)`나 DataAsset으로 노출해서 BP에서 조정할 수 있게 한다.
-- 디버그 화면 출력 플래그(`bShowImpactDebug`, `bShowRuleStateDebug`, `bShowRatingDebug`)는 현재 기본값이 true다.
+- 디버그 화면 출력 플래그(`bShowImpactDebug`, `bShowRuleStateDebug`, `bShowRatingDebug`)는 2026-11-26부터 기본값이 false다(송장 HUD와 겹쳐서). 필요하면 BP나 인스턴스에서 켠다.

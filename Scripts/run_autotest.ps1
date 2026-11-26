@@ -1,8 +1,8 @@
-param([string]$CarrySize = 'L', [switch]$RenderClient, [switch]$RenderServer, [string]$Extra = '')
+param([string]$CarrySize = 'L', [switch]$RenderClient, [switch]$RenderServer, [string]$Extra = '', [string]$Cmds = '')
 $exe = 'E:\epic games\UE_5.7\Engine\Binaries\Win64\UnrealEditor.exe'
 $proj = 'E:\unreal\WeirdPackage\WeirdPackage.uproject'
 $logs = 'E:\unreal\WeirdPackage\Saved\Logs'
-$common = '-game -nullrhi -nosound -unattended -nosplash -nop4 -WPAutoTest -WPCarrySize=' + $CarrySize + ' -log -ExecCmds="t.MaxFPS 60" ' + $Extra
+$common = '-game -nullrhi -nosound -unattended -nosplash -nop4 -WPAutoTest -WPCarrySize=' + $CarrySize + ' -log -ExecCmds="t.MaxFPS 60' + $(if ($Cmds) { ", $Cmds" } else { "" }) + '" ' + $Extra
 # -Extra '-WPNoCarryBodyStop': walking into a wall pushes the held box into the body again (before/after shots).
 Remove-Item "$logs\AutoTest_Server.log","$logs\AutoTest_Client.log" -ErrorAction SilentlyContinue
 # -RenderServer: the host renders too, for third-person shots of the client carrying (tp_carry_*).

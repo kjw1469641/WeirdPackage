@@ -299,6 +299,7 @@ void UDeliveryHUDViewModel::RefreshRoundResultText()
 	if (!GameStateSource || (!GameStateSource->bDeliverySucceeded && !GameStateSource->bDeliveryFailed))
 	{
 		UE_MVVM_SET_PROPERTY_VALUE(RoundResultText, FText::GetEmpty());
+		UE_MVVM_SET_PROPERTY_VALUE(RoundResultBodyText, FText::GetEmpty());
 		return;
 	}
 
@@ -343,6 +344,7 @@ void UDeliveryHUDViewModel::RefreshRoundResultText()
 		FText::AsNumber(UndeliveredCount),
 		FText::AsNumber(GameStateSource->TeamRating, &RatingFormat));
 
+	UE_MVVM_SET_PROPERTY_VALUE(RoundResultBodyText, ResultBody);
 	// The HUD has no return button bound yet, so the vote prompt rides on the result text.
 	RefreshWarehouseReturnVoteText();
 	UE_MVVM_SET_PROPERTY_VALUE(RoundResultText, WarehouseReturnVoteText.IsEmpty()

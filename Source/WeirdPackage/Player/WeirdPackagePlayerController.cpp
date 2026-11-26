@@ -11,6 +11,7 @@
 #include "WeirdPackage/Core/WeirdPackageGameState.h"
 #include "WeirdPackage/Player/WeirdPackageCharacter.h"
 #include "WeirdPackage/UI/DeliveryJournalWidget.h"
+#include "WeirdPackage/UI/DeliveryPaperHUDWidget.h"
 #include "WeirdPackage/UI/DeliveryRoundEndConfirmationWidget.h"
 #include "WeirdPackage/UI/ViewModels/DeliveryHUDViewModel.h"
 #include "WeirdPackage/Gameplay/DeliveryRoundEndZone.h"
@@ -334,6 +335,11 @@ void AWeirdPackagePlayerController::CreateDeliveryHUDWidget()
 	if (UMVVMView* MVVMView = NewHUDWidget->GetExtension<UMVVMView>())
 	{
 		MVVMView->SetViewModelByClass(ViewModelInterface);
+	}
+	// The code-built paper HUD reads the view model directly (no MVVM bindings).
+	if (UDeliveryPaperHUDWidget* PaperHUD = Cast<UDeliveryPaperHUDWidget>(NewHUDWidget))
+	{
+		PaperHUD->SetViewModel(DeliveryHUDViewModel);
 	}
 	NewHUDWidget->AddToViewport();
 	DeliveryHUDWidget = NewHUDWidget;
