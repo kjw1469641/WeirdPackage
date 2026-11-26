@@ -10,7 +10,8 @@ public class WeirdPackage : ModuleRules
 	
 		PublicDependencyModuleNames.AddRange(new string[] { "Core", "CoreUObject", "Engine", "AnimGraphRuntime", "InputCore", "EnhancedInput", "UMG", "ModelViewViewModel", "ChaosVehicles", "Niagara" });
 
-		PrivateDependencyModuleNames.AddRange(new string[] {  });
+		// Slate/SlateCore: fonts and colours for the code-built warehouse board widget.
+		PrivateDependencyModuleNames.AddRange(new string[] { "Slate", "SlateCore" });
 
 		// Editor-only helpers for Content/Python asset scripts (UCourierEditorTools).
 		if (Target.bBuildEditor)

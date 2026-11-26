@@ -182,6 +182,39 @@ log("materials: tile={} emissive={}".format(TILE, EMISSIVE))
 MAP_ONLY = VARIANT == "map"
 if not MAP_ONLY:
     build(VARIANT)
+# Info board candidates (map mode): WP_WH_BOARD_STYLE=TV|LED_SIGN|NOTICE_BOARD puts one board on the +x wall facing
+# the entrance (A) and one hanging in the room nearer the door (B), both facing the entrance (-x).
+BOARD_STYLE = os.environ.get("WP_WH_BOARD_STYLE", "")
+# Bigger screen and type than the C++ defaults (the first TV shot was hard to read): the style colours copied here
+# with bCustomLook, so no rebuild is needed to compare.
+BOARD_COLORS = {  # background, title, heading, body
+    "TV": ((0.01, 0.03, 0.08), (1.0, 0.85, 0.3), (0.45, 0.85, 1.0), (0.92, 0.95, 1.0)),
+    "LED_SIGN": ((0.0, 0.0, 0.0), (1.0, 0.18, 0.08), (1.0, 0.55, 0.06), (1.0, 0.74, 0.25)),
+    "NOTICE_BOARD": ((0.78, 0.76, 0.68), (0.62, 0.06, 0.05), (0.06, 0.16, 0.4), (0.08, 0.08, 0.1)),
+}
+# Same text as the (not yet built) C++ defaults in WarehouseInfoBoard.cpp.
+BOARD_SECTIONS = (
+    ("튜토리얼: 첫 배송", "1. 컨베이어 앞 상자를 [E]로 든다\n    빨강 = 필수, 파랑 = 선택\n2. 든 채로 아래를 보면 라벨이 보인다\n"
+                      "3. 트럭 선반을 보고 [E]로 꽂는다\n    필수 상자를 다 실어야 출발\n4. 셔터 옆 빨간 버튼 [E] = 출발\n"
+                      "5. 동네에서 라벨 주소에 상자를 둔다\n6. 종료 지점에서 라운드 끝\n    결과 화면 [Enter] = 창고 복귀"),
+    ("게임 방식", "팀 평점 3.0 시작, 1.0 이하면 실패\n필수를 못 배달하면 개당 -2\n선택 상자도 배달하면 평점 +"),
+    ("이상한 택배 주의", "탄산: 충격이 쌓이면 터짐\n유리: 바닥에 오래 두면 깨짐\n꽃: 어둡고 막힌 곳에서 웃자람\n"
+                     "거울: 비치면 가짜 상자가 생김\n인형: 이름을 들으면 깨어남"),
+    ("조작", "WASD 이동 · Shift 달리기 · Space 점프\n[E] 들기·놓기 · 좌클릭 던지기\nF 손전등 · J 일지"),
+)
+if BOARD_STYLE:
+    colors =[unreal.LinearColor(c[0], c[1], c[2], 1.0) for c in BOARD_COLORS[BOARD_STYLE]]
+    for label, location in (("WHBoardA", unreal.Vector(1094, -400, 270)), ("WHBoardB", unreal.Vector(-300, -300, 340))):
+        board = spawn(unreal.WarehouseInfoBoard, location, label, unreal.Rotator(roll=0, pitch=0, yaw=180))
+        look = unreal.WarehouseBoardLook(background=colors[0], title_color=colors[1], heading_color=colors[2],
+                                         body_color=colors[3], title_size=70, heading_size=44, body_size=34)
+        board.set_editor_property("screen_size", unreal.Vector2D(480, 270))
+        board.set_editor_property("sections", [unreal.WarehouseBoardSection(heading=unreal.Text(h), body=unreal.Text(b))
+                                               for h, b in BOARD_SECTIONS])
+        board.set_editor_property("look", look)
+        board.set_editor_property("custom_look", True)
+        board.set_editor_property("style", getattr(unreal.WarehouseBoardStyle, BOARD_STYLE))
+    log("boards: {}".format(BOARD_STYLE))
 spawn(unreal.SceneCapture2D, unreal.Vector(0, 0, -50000), "WHCapture")
 ppv = spawn(unreal.PostProcessVolume, unreal.Vector(0, 0, 0), "WHPPV" if not MAP_ONLY else "WHPPVUnused")
 ppv.set_editor_property("unbound", not MAP_ONLY)
@@ -235,6 +268,9 @@ def shots():
             ("t11_truck_front", V(650, -1300, 170), V(-370, -1660, 120)),
             ("t12_back_wall", V(-200, -2300, 170), V(-200, 700, 150)),
             ("t13_conveyor_side", V(-150, 120, 110), V(-700, 220, 50)),
+            ("b1_from_spawn", V(-1250, -300, 165), V(1100, -380, 230)),
+            ("b2_board_a_read", V(450, -400, 175), V(1100, -400, 255)),
+            ("b3_board_b_read", V(-1000, -300, 175), V(-300, -300, 320)),
         ]
     return [(n, p, look(p, t)) for n, p, t in spots if not ONLY or n in ONLY]
 

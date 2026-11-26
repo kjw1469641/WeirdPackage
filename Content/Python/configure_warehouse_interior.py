@@ -14,6 +14,8 @@ lights, no shadows) and a manual exposure post process.
   area: red = required packages (Warehouse_01..12), blue = optional (Warehouse_13..24). The 18 existing spawn points
   (the round data needs Warehouse_01..18) are moved; 19..24 are added. Their SpawnArea is set once the C++ property
   exists (build), otherwise the packages still spawn by slot ID, only mixed between the two areas.
+- Tutorial board: a TV (AWarehouseInfoBoard) on the shutter wall facing the entrance with the game rules and the
+  first-delivery steps (text and look from C++).
 - Test leftovers removed: the three warehouse drop-off zones, the round end zone and the placed character.
 
 Material instances go to /Game/Warehouse/Materials. Placed actors are labelled WH_* in the "Warehouse" outliner
@@ -39,6 +41,7 @@ EXPOSURE_BIAS = -1.0
 SHUTTER_Y, SHUTTER_W, SHUTTER_H = -1660.0, 640.0, 460.0
 BUTTON_Y, BUTTON_Z = -2130.0, 130.0
 DOOR_Y = -300.0
+BOARD_LOCATION = (X1 - 6, -400.0, 290.0)  # TV on the shutter wall, facing the entrance (진우 2026-11-26)
 CONVEYOR_LEN, CONVEYOR_W, BELT_Z = 420.0, 110.0, 75.0
 AREA_HALF_W, AREA_DEPTH = 300.0, 560.0
 SPAWN_COLUMNS = (-225.0, -75.0, 75.0, 225.0)
@@ -197,6 +200,16 @@ def build_departure():
         collide=False, rotation=unreal.Rotator(roll=0, pitch=90, yaw=0), mesh=CYLINDER)
 
 
+def build_info_board():
+    """Tutorial TV (AWarehouseInfoBoard, C++ text and look), readable side (+X) turned to face the entrance."""
+    board = actor_subsystem.spawn_actor_from_class(unreal.WarehouseInfoBoard, unreal.Vector(*BOARD_LOCATION),
+                                                   unreal.Rotator(roll=0, pitch=0, yaw=180))
+    board.set_actor_label("WH_Board_TV")
+    board.set_folder_path("Warehouse/Departure")
+    board.set_editor_property("style", unreal.WarehouseBoardStyle.TV)
+    return board
+
+
 def build_entrance():
     """The door the couriers came in by: closed, on the -x wall, opposite the shutter."""
     x = X0
@@ -284,6 +297,7 @@ def main():
     build_shell()
     build_departure()
     build_entrance()
+    build_info_board()
 
     spawn_by_id = {}
     for actor in actor_subsystem.get_all_level_actors():
@@ -366,7 +380,8 @@ def main():
         lights, len(spawn_ids), sorted(set(needed) - set(spawn_ids)), terminal_ok, len(starts), left_tests, floor_ok))
     ok = (kinds.get("Wall") == 4 and kinds.get("Light") == lights and 25 <= lights <= 40 and kinds.get("Troffer") == lights
           and set(needed) <= set(spawn_ids) and terminal_ok and len(starts) >= 1 and not left_tests and floor_ok
-          and kinds.get("Conveyor", 0) > 0 and kinds.get("Door", 0) > 0 and kinds.get("Button", 0) == 4)
+          and kinds.get("Conveyor", 0) > 0 and kinds.get("Door", 0) > 0 and kinds.get("Button", 0) == 4
+          and kinds.get("Board") == 1)
     if not ok:
         log("FAILED: verification failed, map not saved")
         return
