@@ -575,6 +575,24 @@
   - 실제 게임이 미리보기 캡처보다 약 3스톱 밝다. 창고 노출을 -4로 바꿨다. **동네도 실제 게임 밝기 확인 필요.**
   - 빌드 뒤 확인: 디버그 끄기, 도장, 스티커, 배달 맵 스크린샷. 영수증 중복 줄은 `RoundResultBodyText`로 고침(빌드·확인 완료).
   - 동네 노출: 진우가 -2를 골라서 거리 EV 2 → 0, 빌라 실내 3 → 1(`configure_neighborhood_dawn_look.py`). `-WPExposureSweep`은 시야·타이밍 문제로 아직 못 씀.
+  - 커밋 9b6aa79 푸시.
+
+  메인 메뉴(2026-11-26, 개발 일지 `2026-11-26_main-menu.md`):
+  - **시작 맵**: 진우 요청으로 `GameDefaultMap`을 다시 창고(DeliveryTestMap)로 돌렸다. 메인 메뉴는 "메뉴로 나가기"나 L_MainMenu를 직접 열어서 쓴다.
+  - 진우 결정: 접속은 일단 IP(나중에 Steam), 창고가 로비, 모양은 A 클립보드 지시서.
+  - 코드: `AMainMenuGameMode`, `AMainMenuPlayerController`(-WPMenuShot, -WPMenuAction=host|join:주소), `UMainMenuWidget`.
+  - 게임 인스턴스가 접속 실패 이유를 받아 둔다. Build.cs에 Sockets를 더했다.
+  - 맵 `L_MainMenu`(`configure_main_menu_map.py`, 창고 복사본 + MenuCamera). `GameDefaultMap` = L_MainMenu.
+  - 두 프로세스로 방 만들기 → 참가 127.0.0.1 → Join succeeded를 확인했다.
+  - 정렬·어둡게 띠·예시 문구·포커스 다듬기(빌드·사진 확인 완료).
+  - 설정·일시정지(진우 "싹 다 만들어줘"):
+    - `UWeirdPackageGameUserSettings`: 밝기, FOV, 음량, 감도, Y 반전, 닉네임. DefaultEngine.ini에 등록했다.
+    - `USettingsPanelWidget`(Slate, 메뉴와 일시정지가 같이 씀), `UPauseMenuWidget`(Esc, 에디터에서는 P).
+    - 메뉴로 나가기와 게임 종료를 넣었다. 방 만들기와 참가에 `?Name=`을 붙인다.
+    - 사진으로 확인했다. 메뉴 나가기는 종료 코드 0, 자동 테스트(일시정지 포함)는 통과했다.
+    - 닉네임: 참가자는 엔진이 `GetNickname()`(컴퓨터 ID)으로 덮어써서 `UWeirdPackageLocalPlayer`를 만들었다(LocalPlayerClassName). 빌드 뒤 참가자가 Courier01로 들어오는 것을 확인했다.
+    - 남은 것: 키 바꾸기, 실제 마우스로 눌러 보기, 적용한 값이 실제로 바뀌는지.
+  - 남은 것: 실패 메시지 화면 확인, 패키징 쿡 목록, 외부 접속 포트 포워딩(나중에 Steam).
 
 ### 2인 멀티 자동 테스트 (빌드·실행 완료, 커밋 안 함, 2026-11-18)
 - **실행 방법**: `Scripts/run_autotest.ps1`. 에디터를 끄고 실행한다. 창 없는 리슨 서버(DeliveryTestMap, 포트 7787)와 클라이언트 프로세스를 띄우고, 로그는 `Saved/Logs/AutoTest_Server.log`, `AutoTest_Client.log`에 남는다. 결과 줄은 `[WPAutoTest]`이고 `RESULT`, `FAIL`로 찾는다. 한 번에 약 2분 걸린다.

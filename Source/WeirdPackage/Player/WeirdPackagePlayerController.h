@@ -46,6 +46,10 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "Delivery|Round")
 	void RequestReturnToWarehouse();
 
+	/** Esc (P in the editor, where Esc stops PIE): opens the pause menu, or closes the settings panel / pause menu. */
+	UFUNCTION(BlueprintCallable, Category = "UI")
+	void TogglePauseMenu();
+
 protected:
 	virtual void BeginPlay() override;
 	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
@@ -56,6 +60,23 @@ protected:
 
 	/** Frees a truck seat first so a disconnecting driver does not destroy the truck. */
 	virtual void PawnLeavingGame() override;
+
+	void OpenPauseMenu();
+	void ClosePauseMenu();
+	void OpenSettingsPanel();
+	/** Back to the input the game needs when no menu is open (result screen / journal keep the cursor). */
+	void RestoreGameplayInput();
+	/** -WPPauseShot (auto test): pictures of the pause menu and the settings panel. */
+	void RunPauseShotStep();
+
+	UPROPERTY(Transient)
+	TObjectPtr<class UPauseMenuWidget> PauseMenuWidget;
+
+	UPROPERTY(Transient)
+	TObjectPtr<class USettingsPanelWidget> SettingsPanelWidget;
+
+	FTimerHandle PauseShotTimerHandle;
+	int32 PauseShotStep = 0;
 
 	void TryInitializeHUDViewModel();
 	void CreateDeliveryHUDWidget();
