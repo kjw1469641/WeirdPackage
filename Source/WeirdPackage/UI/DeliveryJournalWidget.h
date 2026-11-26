@@ -28,8 +28,16 @@ public:
 	UFUNCTION(BlueprintPure, Category = "Delivery|Journal")
 	bool IsJournalOpen() const;
 
+	UDeliveryJournalWidget(const FObjectInitializer& ObjectInitializer);
+
 protected:
+	/** Used without a widget blueprint: builds the clipboard ledger (진우 picked "A 클립보드 장부", 2026-11-26). */
+	virtual TSharedRef<SWidget> RebuildWidget() override;
 	virtual void NativeConstruct() override;
+
+	/** Optional summary line ("오늘의 주문 5건 · 필수 3 · 선택 2"). */
+	UPROPERTY(meta = (BindWidgetOptional))
+	TObjectPtr<class UTextBlock> TXT_Summary;
 	virtual void NativeDestruct() override;
 
 	UFUNCTION()

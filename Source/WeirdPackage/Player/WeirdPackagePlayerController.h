@@ -78,6 +78,11 @@ protected:
 	FTimerHandle PauseShotTimerHandle;
 	int32 PauseShotStep = 0;
 
+	/** -WPJournalShot (auto test): pictures of the open journal and the round-end confirmation. */
+	void RunJournalShotStep();
+	FTimerHandle JournalShotTimerHandle;
+	int32 JournalShotStep = 0;
+
 	void TryInitializeHUDViewModel();
 	void CreateDeliveryHUDWidget();
 	void CreateDeliveryJournalWidget();

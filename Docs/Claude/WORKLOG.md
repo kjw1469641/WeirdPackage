@@ -593,6 +593,14 @@
     - 닉네임: 참가자는 엔진이 `GetNickname()`(컴퓨터 ID)으로 덮어써서 `UWeirdPackageLocalPlayer`를 만들었다(LocalPlayerClassName). 빌드 뒤 참가자가 Courier01로 들어오는 것을 확인했다.
     - 남은 것: 키 바꾸기, 실제 마우스로 눌러 보기, 적용한 값이 실제로 바뀌는지.
   - 남은 것: 실패 메시지 화면 확인, 패키징 쿡 목록, 외부 접속 포트 포워딩(나중에 Steam).
+  - 커밋 f7c62fa 푸시.
+
+  배송 일지·마감 확인 창(2026-11-26, 개발 일지 `2026-11-26_paper-journal.md`):
+  - 진우가 A 클립보드 장부를 골랐다.
+  - `UDeliveryJournalWidget`·`UDeliveryJournalEntryWidget`·`UDeliveryRoundEndConfirmationWidget`가 WBP 없이 코드로 그린다.
+  - 공용 부품은 `PaperWidgetStyle.h`에 있다.
+  - BP 전환은 `configure_paper_journal.py`가 한다.
+  - `-WPJournalShot`으로 찍었고, 자동 테스트도 통과했다.
 
 ### 2인 멀티 자동 테스트 (빌드·실행 완료, 커밋 안 함, 2026-11-18)
 - **실행 방법**: `Scripts/run_autotest.ps1`. 에디터를 끄고 실행한다. 창 없는 리슨 서버(DeliveryTestMap, 포트 7787)와 클라이언트 프로세스를 띄우고, 로그는 `Saved/Logs/AutoTest_Server.log`, `AutoTest_Client.log`에 남는다. 결과 줄은 `[WPAutoTest]`이고 `RESULT`, `FAIL`로 찾는다. 한 번에 약 2분 걸린다.

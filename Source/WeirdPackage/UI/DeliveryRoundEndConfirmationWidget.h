@@ -8,8 +8,11 @@
 
 class UButton;
 
-/** Modal local UI shown when a player enters the return point at the end of a delivery schedule. */
-UCLASS(Abstract)
+/**
+ * Modal local UI shown when a player enters the return point at the end of a delivery schedule. Used without a widget
+ * blueprint it builds a paper slip in the clipboard look ("오늘 배송 마감할까요?", 마감 / 아직).
+ */
+UCLASS()
 class WEIRDPACKAGE_API UDeliveryRoundEndConfirmationWidget : public UUserWidget
 {
 	GENERATED_BODY()
@@ -19,6 +22,7 @@ public:
 	void CloseConfirmation();
 
 protected:
+	virtual TSharedRef<SWidget> RebuildWidget() override;
 	virtual void NativeConstruct() override;
 
 	UPROPERTY(meta = (BindWidget))
