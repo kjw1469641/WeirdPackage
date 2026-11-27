@@ -47,6 +47,7 @@ DECLARE_DYNAMIC_MULTICAST_DELEGATE(FDeliverySucceeded);
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_TwoParams(FDeliveryRoundPhaseChanged, EDeliveryRoundPhase, PreviousPhase, EDeliveryRoundPhase, NewPhase);
 DECLARE_DYNAMIC_MULTICAST_DELEGATE(FDeliveryManifestChanged);
 DECLARE_DYNAMIC_MULTICAST_DELEGATE(FWarehouseReturnVoteStateChanged);
+DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FTeamMoneyChanged, int32, NewTeamMoney);
 
 class ADeliveryPackage;
 class AWeirdPackageCharacter;
@@ -103,6 +104,48 @@ public:
 	/** Shared status for the post-round vote to return to the warehouse. */
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, ReplicatedUsing = OnRep_WarehouseReturnVoteState, Category = "Delivery|Return Vote")
 	FWarehouseReturnVoteState WarehouseReturnVoteState;
+
+	/** Team shop money (delivery pay). Kept across maps by the GameInstance; a failed run sets it to 0. */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, ReplicatedUsing = OnRep_TeamMoney, Category = "Delivery|Money")
+	int32 TeamMoney = 0;
+
+	/** Pay of the round that just succeeded (shown on the result receipt). */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Replicated, Category = "Delivery|Money")
+	int32 LastRoundEarnings = 0;
+
+	/** Base pay per delivered required package. */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Delivery|Money", meta = (ClampMin = "0"))
+	int32 RequiredDeliveryPay = 100;
+
+	/** Base pay per delivered optional package. */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Delivery|Money", meta = (ClampMin = "0"))
+	int32 OptionalDeliveryPay = 70;
+
+	/** Pay multiplier for a package delivered damaged. */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Delivery|Money", meta = (ClampMin = "0.0"))
+	float DamagedDeliveryPayMultiplier = 0.5f;
+
+	/** Rating multiplier = rating / this, clamped to [RatingPayMultiplierMin, RatingPayMultiplierMax]. */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Delivery|Money", meta = (ClampMin = "0.1"))
+	float RatingPayDivisor = 3.0f;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Delivery|Money", meta = (ClampMin = "0.0"))
+	float RatingPayMultiplierMin = 0.5f;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Delivery|Money", meta = (ClampMin = "0.0"))
+	float RatingPayMultiplierMax = 1.6f;
+
+	UPROPERTY(BlueprintAssignable, Category = "Delivery|Events")
+	FTeamMoneyChanged OnTeamMoneyChanged;
+
+	/** Server: spends team money if there is enough. */
+	bool TrySpendTeamMoney(int32 Amount);
+
+	/** Server: adds (or with a negative amount, removes) team money. */
+	void AddTeamMoney(int32 Amount);
+
+	UFUNCTION(BlueprintPure, Category = "Delivery|Money")
+	float GetRatingPayMultiplier() const;
 
 	// DEBUG: Temporary on-screen monitor for verifying rating changes during development.
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Debug|Rating")
@@ -225,6 +268,12 @@ protected:
 
 	UFUNCTION()
 	void OnRep_WarehouseReturnVoteState();
+
+	UFUNCTION()
+	void OnRep_TeamMoney();
+
+	/** Server, on success: pays every delivered package (damaged ones less) times the rating multiplier. */
+	void PayRoundEarnings();
 
 	void FailDelivery();
 	void SucceedDelivery();

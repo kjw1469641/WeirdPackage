@@ -82,10 +82,13 @@ private:
 	UPROPERTY(Transient) TObjectPtr<UTextBlock> OptionalText;
 	UPROPERTY(Transient) TObjectPtr<UTextBlock> PendingText;
 	UPROPERTY(Transient) TObjectPtr<UTextBlock> StampText;
+	UPROPERTY(Transient) TObjectPtr<UTextBlock> MoneyText;
 
 	// Health
 	UPROPERTY(Transient) TArray<TObjectPtr<UBorder>> HealthBlocks;
 	UPROPERTY(Transient) TObjectPtr<UTextBlock> DownedText;
+	UPROPERTY(Transient) TArray<TObjectPtr<UBorder>> StaminaBlocks;
+	UPROPERTY(Transient) TObjectPtr<UTextBlock> KitText;
 
 	// Label
 	UPROPERTY(Transient) TObjectPtr<UWidget> LabelRoot;
@@ -105,4 +108,5 @@ private:
 
 	TWeakObjectPtr<ADeliveryPackage> LabelPackage;
 	int32 LastHealthBlocks = -1;
+	int32 LastStaminaBlocks = -1;
 };

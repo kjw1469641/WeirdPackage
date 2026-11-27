@@ -13,6 +13,9 @@
 #include "WeirdPackage/Player/WeirdPackageCharacter.h"
 #include "WeirdPackage/Player/PlayerHealthComponent.h"
 #include "GameFramework/PlayerController.h"
+#include "Misc/CommandLine.h"
+#include "Misc/Parse.h"
+#include "WeirdPackageGameInstance.h"
 
 AWeirdPackageGameState::AWeirdPackageGameState()
 {
@@ -22,6 +25,22 @@ AWeirdPackageGameState::AWeirdPackageGameState()
 void AWeirdPackageGameState::BeginPlay()
 {
 	Super::BeginPlay();
+
+	// Shop money lives in the GameInstance between maps; this GameState mirrors it.
+	if (HasAuthority())
+	{
+		if (UWeirdPackageGameInstance* GameInstance = GetGameInstance<UWeirdPackageGameInstance>())
+		{
+			int32 DebugMoney = 0;
+			if (GameInstance->GetTeamMoney() == 0 && FParse::Value(FCommandLine::Get(), TEXT("WPShopMoney="), DebugMoney))
+			{
+				// Test aid: start the run with this much money.
+				GameInstance->StoreTeamMoney(DebugMoney);
+			}
+			TeamMoney = GameInstance->GetTeamMoney();
+			LastRoundEarnings = GameInstance->GetLastRoundEarnings();
+		}
+	}
 
 	// DEBUG: A repeating timer keeps the rating visible without adding a Tick dependency.
 	if (bShowRatingDebug && !IsRunningDedicatedServer())
@@ -355,6 +374,8 @@ void AWeirdPackageGameState::GetLifetimeReplicatedProps(TArray<FLifetimeProperty
 	DOREPLIFETIME(AWeirdPackageGameState, DeliveryPhase);
 	DOREPLIFETIME(AWeirdPackageGameState, DeliveryManifest);
 	DOREPLIFETIME(AWeirdPackageGameState, WarehouseReturnVoteState);
+	DOREPLIFETIME(AWeirdPackageGameState, TeamMoney);
+	DOREPLIFETIME(AWeirdPackageGameState, LastRoundEarnings);
 }
 
 void AWeirdPackageGameState::OnRep_RoundRatingDelta(float PreviousDelta)
@@ -428,6 +449,7 @@ void AWeirdPackageGameState::SucceedDelivery()
 		return;
 	}
 
+	PayRoundEarnings();
 	bDeliverySucceeded = true;
 	SetDeliveryPhase(EDeliveryRoundPhase::Resolved);
 	OnDeliverySucceeded.Broadcast();
@@ -436,6 +458,65 @@ void AWeirdPackageGameState::SucceedDelivery()
 	{
 		DeliveryGameMode->HandleDeliverySuccess(this);
 	}
+}
+
+float AWeirdPackageGameState::GetRatingPayMultiplier() const
+{
+	return FMath::Clamp(TeamRating / FMath::Max(0.1f, RatingPayDivisor), RatingPayMultiplierMin, RatingPayMultiplierMax);
+}
+
+void AWeirdPackageGameState::PayRoundEarnings()
+{
+	if (!HasAuthority())
+	{
+		return;
+	}
+	float BasePay = 0.0f;
+	for (const FDeliveryManifestEntry& Entry : DeliveryManifest)
+	{
+		if (!Entry.bDelivered)
+		{
+			continue;
+		}
+		const float Pay = Entry.bRequired ? RequiredDeliveryPay : OptionalDeliveryPay;
+		BasePay += Entry.bDamaged ? Pay * DamagedDeliveryPayMultiplier : Pay;
+	}
+	LastRoundEarnings = FMath::RoundToInt(BasePay * GetRatingPayMultiplier());
+	if (UWeirdPackageGameInstance* GameInstance = GetGameInstance<UWeirdPackageGameInstance>())
+	{
+		GameInstance->StoreLastRoundEarnings(LastRoundEarnings);
+	}
+	AddTeamMoney(LastRoundEarnings);
+}
+
+bool AWeirdPackageGameState::TrySpendTeamMoney(int32 Amount)
+{
+	if (!HasAuthority() || Amount < 0 || TeamMoney < Amount)
+	{
+		return false;
+	}
+	AddTeamMoney(-Amount);
+	return true;
+}
+
+void AWeirdPackageGameState::AddTeamMoney(int32 Amount)
+{
+	if (!HasAuthority() || Amount == 0)
+	{
+		return;
+	}
+	TeamMoney = FMath::Max(0, TeamMoney + Amount);
+	if (UWeirdPackageGameInstance* GameInstance = GetGameInstance<UWeirdPackageGameInstance>())
+	{
+		GameInstance->StoreTeamMoney(TeamMoney);
+	}
+	OnTeamMoneyChanged.Broadcast(TeamMoney);
+	ForceNetUpdate();
+}
+
+void AWeirdPackageGameState::OnRep_TeamMoney()
+{
+	OnTeamMoneyChanged.Broadcast(TeamMoney);
 }
 
 void AWeirdPackageGameState::CommitRoundRating()

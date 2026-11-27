@@ -12,6 +12,9 @@ class UDeliveryRoundEndConfirmationWidget;
 class UUserWidget;
 class ADeliveryRoundEndZone;
 class AWeirdPackageGameState;
+class AShopCatalogTerminal;
+class UShopCatalogWidget;
+class UShopItemDefinition;
 
 /** Owns local HUD presentation data. Gameplay state remains in GameState and Character. */
 UCLASS()
@@ -50,7 +53,35 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "UI")
 	void TogglePauseMenu();
 
+	/** The shop terminal was used: opens its catalog on this player's screen. */
+	UFUNCTION(Client, Reliable)
+	void ClientOpenShopCatalog(AShopCatalogTerminal* Terminal);
+
+	/** Server's answer to an order, shown at the bottom of the open catalog. */
+	UFUNCTION(Client, Reliable)
+	void ClientShopOrderResult(bool bOrdered, const FText& Message);
+
+	void CloseShopCatalog();
+
 protected:
+	UFUNCTION(Server, Reliable)
+	void ServerOrderShopItem(AShopCatalogTerminal* Terminal, UShopItemDefinition* Item);
+
+	/** [H]: use a heal kit. */
+	void HandleHealKitKey();
+
+	UPROPERTY(Transient)
+	TObjectPtr<UShopCatalogWidget> ShopCatalogWidget;
+
+	/** -WPShopShot only: the test client opens a box without walking to it. */
+	UFUNCTION(Server, Reliable)
+	void ServerShopShotOpenBox(class AShopItemBox* Box);
+
+	/** -WPShopShot (auto test): catalog picture, an order, then the box opened by this player. */
+	void RunShopShotStep();
+	FTimerHandle ShopShotTimerHandle;
+	int32 ShopShotStep = 0;
+
 	virtual void BeginPlay() override;
 	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
 	virtual void SetupInputComponent() override;

@@ -19,6 +19,7 @@ class USkeletalMeshComponent;
 class UMaterialInterface;
 class USkeletalMesh;
 class UPlayerHealthComponent;
+class UCourierStatsComponent;
 class ADeliveryPackage;
 class ADeliveryTruck;
 class AController;
@@ -36,15 +37,25 @@ class WEIRDPACKAGE_API AWeirdPackageCharacter : public ACharacter
 
 	/** -WPAutoTest only: drives this character through its server RPCs and reads the carry state. */
 	friend class UWeirdPackageAutoTestSubsystem;
+	/** Reads the sprint state and refreshes the movement speed after upgrades. */
+	friend class UCourierStatsComponent;
 
 public:
 	AWeirdPackageCharacter(const FObjectInitializer& ObjectInitializer);
 
 	virtual float TakeDamage(float DamageAmount, FDamageEvent const& DamageEvent, AController* EventInstigator, AActor* DamageCauser) override;
 	virtual void Tick(float DeltaSeconds) override;
+	virtual void PossessedBy(AController* NewController) override;
 
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Health")
 	TObjectPtr<UPlayerHealthComponent> HealthComponent;
+
+	/** Stamina (sprint, jump) and the shop upgrades and heal kits of this courier. */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Shop")
+	TObjectPtr<UCourierStatsComponent> StatsComponent;
+
+	/** Server: stamina ran out; sprinting ends until the key is pressed again. */
+	void StopSprintingFromServer();
 
 	/** Package currently close enough and visible enough to interact with. Local UI may read this directly. */
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Interaction")
@@ -365,6 +376,14 @@ protected:
 
 	UFUNCTION(Server, Reliable)
 	void ServerSetSprinting(bool bNewSprinting);
+
+	/** The server refused to start sprinting (too little stamina): the owner undoes its local sprint. */
+	UFUNCTION(Client, Reliable)
+	void ClientCancelSprint();
+
+	/** Jumps need stamina (UCourierStatsComponent::JumpStaminaCost); the server spends it. */
+	virtual bool CanJumpInternal_Implementation() const override;
+	virtual void OnJumped_Implementation() override;
 
 	UFUNCTION(Server, Reliable)
 	void ServerSetFlashlight(bool bNewFlashlightOn);

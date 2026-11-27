@@ -143,6 +143,11 @@ void UDeliveryHUDViewModel::HandleDeliveryPhaseChanged(EDeliveryRoundPhase Previ
 void UDeliveryHUDViewModel::HandleHealthChanged(float NewHealth, float DamageAmount)
 {
 	UE_MVVM_SET_PROPERTY_VALUE(CurrentHealth, NewHealth);
+	if (HealthSource)
+	{
+		// Health upgrades raise the maximum.
+		UE_MVVM_SET_PROPERTY_VALUE(MaxHealth, HealthSource->MaxHealth);
+	}
 	RefreshHealthDisplayText();
 }
 
@@ -331,7 +336,7 @@ void UDeliveryHUDViewModel::RefreshRoundResultText()
 		? LOCTEXT("DetailedFailureResult", "배달 실패 · 게임 오버 (평점 {0} 이하)")
 		: LOCTEXT("DetailedSuccessResult", "배달 성공");
 
-	const FText ResultBody = FText::Format(
+	FText ResultBody = FText::Format(
 		LOCTEXT("DetailedRoundResultFormat", "{0}\n배송 완료 {1}/{2}  |  파손 {3}  |  파괴 {4}\n분실 {5}  |  미배송 {6}\n팀 평점 {7}"),
 		GameStateSource->bDeliveryFailed
 			? FText::Format(ResultTitle, FText::AsNumber(GameStateSource->MinTeamRating, &RatingFormat))
@@ -343,6 +348,18 @@ void UDeliveryHUDViewModel::RefreshRoundResultText()
 		FText::AsNumber(LostCount),
 		FText::AsNumber(UndeliveredCount),
 		FText::AsNumber(GameStateSource->TeamRating, &RatingFormat));
+	if (GameStateSource->bDeliverySucceeded)
+	{
+		// Delivery pay (the shop money) of this round.
+		FNumberFormattingOptions MultiplierFormat;
+		MultiplierFormat.SetMinimumFractionalDigits(2);
+		MultiplierFormat.SetMaximumFractionalDigits(2);
+		ResultBody = FText::Format(LOCTEXT("RoundResultPayFormat", "{0}\n수당 +{1} (평점 x{2})  |  팀 지갑 {3}"),
+			ResultBody,
+			FText::AsNumber(GameStateSource->LastRoundEarnings),
+			FText::AsNumber(GameStateSource->GetRatingPayMultiplier(), &MultiplierFormat),
+			FText::AsNumber(GameStateSource->TeamMoney));
+	}
 
 	UE_MVVM_SET_PROPERTY_VALUE(RoundResultBodyText, ResultBody);
 	// The HUD has no return button bound yet, so the vote prompt rides on the result text.

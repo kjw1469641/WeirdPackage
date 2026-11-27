@@ -600,7 +600,31 @@
   - `UDeliveryJournalWidget`·`UDeliveryJournalEntryWidget`·`UDeliveryRoundEndConfirmationWidget`가 WBP 없이 코드로 그린다.
   - 공용 부품은 `PaperWidgetStyle.h`에 있다.
   - BP 전환은 `configure_paper_journal.py`가 한다.
-  - `-WPJournalShot`으로 찍었고, 자동 테스트도 통과했다.
+  - `-WPJournalShot`으로 찍었고, 자동 테스트도 통과했다. 커밋 8bbe32b 푸시.
+  - **진우(2026-11-26): 지금까지 만든 UI(HUD, 메뉴, 설정, 일시정지, 일지)는 프로토타입이다. 나중에 다시 손본다.**
+
+  상점 1단계(2026-11-27, 설계 `Docs/Claude/SHOP_DESIGN.md`, 개발 일지 `2026-11-27_shop.md`):
+  - 진우(2026-11-27): "이후에 고쳐야 한다는거 알고만 있고. 일단 올려줘." PIE 확인 전에 올렸다. 아래 남은 것은 나중에 고친다.
+  - 정한 것
+    - 배송 수당이 팀 지갑으로 들어간다. 필수 100, 선택 70이고, 파손된 택배는 ×0.5, 여기에 평점÷3(0.5~1.6배)을 곱한다.
+    - 창고 카탈로그에서 주문하면 상자로 나오고, 연 사람에게 적용된다.
+    - 라운드를 넘어 남고, 게임 오버면 초기화된다.
+    - 진우: "수치를 이후에 바꿀 수 있다는거 알아두고". 수치는 DA, GameState, 컴포넌트 기본값에 있다.
+  - 만든 것
+    - 스태미나(달리기, 점프), `UCourierStatsComponent`, `FCourierUpgradeState`.
+    - GameInstance 저장(플레이어 고유 ID별), `Heal`·`SetMaxHealth`, [H] 회복 키트.
+    - `TeamMoney`와 `PayRoundEarnings`, 영수증의 수당 줄.
+    - `AShopCatalogTerminal`, `AShopItemBox`, `UShopCatalogWidget`, `UShopItemDefinition`(DA 4개, `/Game/Shop`).
+    - 창고 입구 벽의 상점 코너(`build_shop`).
+    - HUD의 스태미나 칸, 키트 수, 팀 지갑.
+  - 빌드: 진우가 "Claude가 빌드해"라고 해서 Claude가 했다.
+  - 확인: `-WPShopShot -WPShopMoney=2000` 2인 자동 테스트를 통과했다.
+    - 주문, 상자, 적용, 맵 이동 뒤 유지, 수당 정산이 모두 맞았다.
+  - 남은 것
+    - PIE에서 직접 확인: 단말기 [E], 마우스 주문, 상자 열기, 스태미나 바닥, [H] 회복.
+    - 단말기와 상자 모양은 임시다.
+    - 2단계 품목: 손수레, 완충재, 테이프, 밝은 손전등, 평점 보험, 주소 스티커, 꾸미기.
+    - L_MainMenu(창고 복사본)에는 상점 코너가 없다.
 
 ### 2인 멀티 자동 테스트 (빌드·실행 완료, 커밋 안 함, 2026-11-18)
 - **실행 방법**: `Scripts/run_autotest.ps1`. 에디터를 끄고 실행한다. 창 없는 리슨 서버(DeliveryTestMap, 포트 7787)와 클라이언트 프로세스를 띄우고, 로그는 `Saved/Logs/AutoTest_Server.log`, `AutoTest_Client.log`에 남는다. 결과 줄은 `[WPAutoTest]`이고 `RESULT`, `FAIL`로 찾는다. 한 번에 약 2분 걸린다.

@@ -48,10 +48,40 @@ void UPlayerHealthComponent::ResetHealth()
 	OnHealthChanged.Broadcast(CurrentHealth, 0.0f);
 }
 
+float UPlayerHealthComponent::Heal(float Amount)
+{
+	if (!GetOwner() || !GetOwner()->HasAuthority() || bIsDowned || Amount <= 0.0f)
+	{
+		return 0.0f;
+	}
+	const float PreviousHealth = CurrentHealth;
+	CurrentHealth = FMath::Min(CurrentHealth + Amount, MaxHealth);
+	const float Healed = CurrentHealth - PreviousHealth;
+	if (Healed > 0.0f)
+	{
+		OnHealthChanged.Broadcast(CurrentHealth, -Healed);
+	}
+	return Healed;
+}
+
+void UPlayerHealthComponent::SetMaxHealth(float NewMaxHealth)
+{
+	if (!GetOwner() || !GetOwner()->HasAuthority())
+	{
+		return;
+	}
+	NewMaxHealth = FMath::Max(1.0f, NewMaxHealth);
+	const float Gained = NewMaxHealth - MaxHealth;
+	MaxHealth = NewMaxHealth;
+	CurrentHealth = FMath::Clamp(CurrentHealth + FMath::Max(0.0f, Gained), 0.0f, MaxHealth);
+	OnHealthChanged.Broadcast(CurrentHealth, 0.0f);
+}
+
 void UPlayerHealthComponent::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const
 {
 	Super::GetLifetimeReplicatedProps(OutLifetimeProps);
 
+	DOREPLIFETIME(UPlayerHealthComponent, MaxHealth);
 	DOREPLIFETIME(UPlayerHealthComponent, CurrentHealth);
 	DOREPLIFETIME(UPlayerHealthComponent, bIsDowned);
 }

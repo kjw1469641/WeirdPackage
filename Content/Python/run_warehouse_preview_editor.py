@@ -271,6 +271,9 @@ def shots():
             ("b1_from_spawn", V(-1250, -300, 165), V(1100, -380, 230)),
             ("b2_board_a_read", V(450, -400, 175), V(1100, -400, 255)),
             ("b3_board_b_read", V(-1000, -300, 175), V(-300, -300, 320)),
+            # Shop corner on the entrance wall (2026-11-27).
+            ("s1_shop_corner", V(-900, -700, 170), V(-1460, -1000, 110)),
+            ("s2_shop_front", V(-1080, -1000, 165), V(-1460, -1000, 100)),
         ]
     return [(n, p, look(p, t)) for n, p, t in spots if not ONLY or n in ONLY]
 
