@@ -1293,6 +1293,8 @@ void ADeliveryTruck::BuildLoadedPackageSnapshots(TArray<FDispatchPackageSnapshot
 		Snapshot.DisplayAddress = Package->DisplayAddress;
 		Snapshot.bRequiredForRound = Package->bRequiredForRound;
 		Snapshot.DeliveryRatingReward = Package->DeliveryRatingReward;
+		Snapshot.bCushioned = Package->bCushioned;
+		Snapshot.CushionImpactScale = Package->CushionImpactScale;
 	}
 }
 

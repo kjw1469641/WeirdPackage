@@ -28,6 +28,10 @@
 #include "WeirdPackage/Player/CourierStatsComponent.h"
 #include "WeirdPackage/Player/PlayerHealthComponent.h"
 #include "WeirdPackage/UI/ShopCatalogWidget.h"
+#include "WeirdPackage/Gameplay/DeliveryPackage.h"
+#include "WeirdPackage/Gameplay/Data/PackageDefinition.h"
+#include "Components/SpotLightComponent.h"
+#include "Camera/CameraActor.h"
 #include "EngineUtils.h"
 #include "GameFramework/CharacterMovementComponent.h"
 
@@ -171,11 +175,11 @@ void AWeirdPackagePlayerController::ClientOpenShopCatalog_Implementation(AShopCa
 	}
 	TWeakObjectPtr<AShopCatalogTerminal> WeakTerminal(Terminal);
 	ShopCatalogWidget->Terminal = WeakTerminal;
-	ShopCatalogWidget->OnOrder = [this, WeakTerminal](UShopItemDefinition* Item)
+	ShopCatalogWidget->OnOrder = [this, WeakTerminal](UShopItemDefinition* Item, int32 ColorIndex)
 	{
 		if (WeakTerminal.IsValid() && Item)
 		{
-			ServerOrderShopItem(WeakTerminal.Get(), Item);
+			ServerOrderShopItem(WeakTerminal.Get(), Item, ColorIndex);
 		}
 	};
 	ShopCatalogWidget->OnClose = [this]() { CloseShopCatalog(); };
@@ -205,10 +209,10 @@ void AWeirdPackagePlayerController::CloseShopCatalog()
 	RestoreGameplayInput();
 }
 
-void AWeirdPackagePlayerController::ServerOrderShopItem_Implementation(AShopCatalogTerminal* Terminal, UShopItemDefinition* Item)
+void AWeirdPackagePlayerController::ServerOrderShopItem_Implementation(AShopCatalogTerminal* Terminal, UShopItemDefinition* Item, int32 ColorIndex)
 {
 	FText Message;
-	const bool bOrdered = IsValid(Terminal) && Terminal->TryPurchase(this, Item, Message);
+	const bool bOrdered = IsValid(Terminal) && Terminal->TryPurchase(this, Item, ColorIndex, Message);
 	ClientShopOrderResult(bOrdered, Message);
 }
 
@@ -232,6 +236,72 @@ void AWeirdPackagePlayerController::HandleHealKitKey()
 		{
 			Courier->StatsComponent->RequestUseHealKit();
 		}
+	}
+}
+
+void AWeirdPackagePlayerController::HandleToolSlot1Key()
+{
+	if (const AWeirdPackageCharacter* Courier = Cast<AWeirdPackageCharacter>(GetPawn()); Courier && Courier->StatsComponent)
+	{
+		Courier->StatsComponent->SelectedToolSlot = 0;
+	}
+}
+
+void AWeirdPackagePlayerController::HandleToolSlot2Key()
+{
+	if (const AWeirdPackageCharacter* Courier = Cast<AWeirdPackageCharacter>(GetPawn()); Courier && Courier->StatsComponent)
+	{
+		Courier->StatsComponent->SelectedToolSlot = 1;
+	}
+}
+
+void AWeirdPackagePlayerController::HandleUseToolKey()
+{
+	if (ShopCatalogWidget || PauseMenuWidget)
+	{
+		return;
+	}
+	if (const AWeirdPackageCharacter* Courier = Cast<AWeirdPackageCharacter>(GetPawn()); Courier && Courier->StatsComponent)
+	{
+		Courier->StatsComponent->RequestUseSelectedTool();
+	}
+}
+
+void AWeirdPackagePlayerController::ServerShopShotUseTools_Implementation()
+{
+	// -WPShopShot only: the first two packages of the round, through the same code as [G] on a held box.
+	AWeirdPackageCharacter* Courier = Cast<AWeirdPackageCharacter>(GetPawn());
+	if (!FParse::Param(FCommandLine::Get(), TEXT("WPShopShot")) || !Courier || !Courier->StatsComponent)
+	{
+		return;
+	}
+	TArray<ADeliveryPackage*> Packages;
+	for (TActorIterator<ADeliveryPackage> It(GetWorld()); It; ++It)
+	{
+		if (It->bRequiredForRound && !It->bIsMirrorDecoy)
+		{
+			Packages.Add(*It);
+		}
+	}
+	FText Message;
+	if (Packages.Num() > 0)
+	{
+		const bool bCushioned = Courier->StatsComponent->UseToolOnPackage(EShopItemEffect::Cushion, Packages[0], Message);
+		UE_LOG(LogTemp, Display, TEXT("[ShopShot] cushion %s -> %d (%s) cushioned=%d"), *Packages[0]->GetName(), bCushioned, *Message.ToString(), Packages[0]->bCushioned);
+	}
+	// Tape: on a package that does not explode when damaged (carbonated cannot be repaired).
+	const ADeliveryPackage* CushionTarget = Packages.Num() > 0 ? Packages[0] : nullptr;
+	Packages.RemoveAll([CushionTarget](const ADeliveryPackage* Package)
+	{
+		return Package != CushionTarget && Package->PackageDefinition && Package->PackageDefinition->HandlingRule == EPackageHandlingRule::Carbonated;
+	});
+	if (Packages.Num() > 1)
+	{
+		const bool bTapeBefore = Courier->StatsComponent->UseToolOnPackage(EShopItemEffect::Tape, Packages[1], Message);
+		UE_LOG(LogTemp, Display, TEXT("[ShopShot] tape on undamaged -> %d (%s)"), bTapeBefore, *Message.ToString());
+		Packages[1]->DebugForceDamage();
+		const bool bTaped = Courier->StatsComponent->UseToolOnPackage(EShopItemEffect::Tape, Packages[1], Message);
+		UE_LOG(LogTemp, Display, TEXT("[ShopShot] tape on damaged -> %d (%s) damaged now=%d"), bTaped, *Message.ToString(), Packages[1]->bIsDamaged);
 	}
 }
 
@@ -260,12 +330,15 @@ void AWeirdPackagePlayerController::RunShopShotStep()
 		const UCourierStatsComponent* Stats = Courier ? Courier->StatsComponent.Get() : nullptr;
 		const UPlayerHealthComponent* Health = Courier ? Courier->HealthComponent.Get() : nullptr;
 		const UCharacterMovementComponent* Movement = Courier ? Courier->GetCharacterMovement() : nullptr;
-		UE_LOG(LogTemp, Display, TEXT("[ShopShot] %s money=%d hpLv=%d stLv=%d spLv=%d kits=%d maxHp=%.0f stamina=%.0f/%.0f walk=%.0f"),
+		UE_LOG(LogTemp, Display, TEXT("[ShopShot] %s money=%d hpLv=%d stLv=%d spLv=%d kits=%d maxHp=%.0f stamina=%.0f/%.0f walk=%.0f cushion=%d tape=%d lightLv=%d light=%.0f uniform=%d %s"),
 			When, GameState ? GameState->TeamMoney : -1,
 			Stats ? Stats->Upgrades.HealthLevel : -1, Stats ? Stats->Upgrades.StaminaLevel : -1, Stats ? Stats->Upgrades.SpeedLevel : -1,
 			Stats ? Stats->Upgrades.HealKits : -1, Health ? Health->MaxHealth : -1.0f,
 			Stats ? Stats->Stamina : -1.0f, Stats ? Stats->GetMaxStamina() : -1.0f,
-			Movement ? Movement->MaxWalkSpeed : -1.0f);
+			Movement ? Movement->MaxWalkSpeed : -1.0f,
+			Stats ? Stats->Upgrades.CushionCount : -1, Stats ? Stats->Upgrades.TapeCount : -1, Stats ? Stats->Upgrades.FlashlightLevel : -1,
+			Courier && Courier->Flashlight ? Courier->Flashlight->Intensity : -1.0f,
+			Stats ? Stats->Upgrades.bHasUniformColor : -1, Stats ? *Stats->Upgrades.UniformColor.ToString() : TEXT("-"));
 	};
 	AShopCatalogTerminal* Terminal = nullptr;
 	for (TActorIterator<AShopCatalogTerminal> It(GetWorld()); It; ++It)
@@ -280,6 +353,10 @@ void AWeirdPackagePlayerController::RunShopShotStep()
 		if (!Terminal)
 		{
 			UE_LOG(LogTemp, Warning, TEXT("[ShopShot] no terminal in this map"));
+			for (TActorIterator<ADeliveryPackage> It(GetWorld()); It; ++It)
+			{
+				UE_LOG(LogTemp, Display, TEXT("[ShopShot] package %s cushioned=%d damaged=%d"), *It->GetName(), It->bCushioned, It->bIsDamaged);
+			}
 			GetWorldTimerManager().ClearTimer(ShopShotTimerHandle);
 			return;
 		}
@@ -294,14 +371,23 @@ void AWeirdPackagePlayerController::RunShopShotStep()
 			{
 				if (Item)
 				{
-					ServerOrderShopItem(Terminal, Item);
+					// Cosmetics: the third colour, to see a non-default pick come through.
+					ServerOrderShopItem(Terminal, Item, 2);
+				}
+			}
+			// Tools twice: one of each is used by the test, the other stays to show the tool bar.
+			for (UShopItemDefinition* Item : Terminal->CatalogItems)
+			{
+				if (Item && Item->IsTool())
+				{
+					ServerOrderShopItem(Terminal, Item, INDEX_NONE);
 				}
 			}
 		}
 		break;
 	case 3: Shot(TEXT("shop_catalog_ordered")); LogState(TEXT("ordered")); break;
-	case 4: case 5: case 6: case 7: break;
-	case 8:
+	case 4: case 5: case 6: case 7: case 8: case 9: break;
+	case 10:
 		CloseShopCatalog();
 		for (TActorIterator<AShopItemBox> It(GetWorld()); It; ++It)
 		{
@@ -309,8 +395,38 @@ void AWeirdPackagePlayerController::RunShopShotStep()
 			ServerShopShotOpenBox(*It);
 		}
 		break;
-	case 9: break;
-	case 10: Shot(TEXT("shop_after_open")); LogState(TEXT("opened")); break;
+	case 11: ServerShopShotUseTools(); break;
+	case 12: Shot(TEXT("shop_after_open")); LogState(TEXT("opened")); break;
+	case 13:
+		// Look at this courier from the front to see the uniform colour (the body is normally hidden from its owner).
+		if (AWeirdPackageCharacter* Courier = Cast<AWeirdPackageCharacter>(GetPawn()))
+		{
+			const FVector Forward = Courier->GetActorForwardVector();
+			const FVector From = Courier->GetActorLocation() + Forward * 230.0f + FVector(0.0f, 0.0f, 40.0f);
+			const FRotator Look = (Courier->GetActorLocation() + FVector(0.0f, 0.0f, 20.0f) - From).Rotation();
+			if (ACameraActor* ShotCamera = GetWorld()->SpawnActor<ACameraActor>(From, Look))
+			{
+				ShopShotCamera = ShotCamera;
+				Courier->GetMesh()->SetOwnerNoSee(false);
+				Courier->FirstPersonArms->SetHiddenInGame(true);
+				SetViewTarget(ShotCamera);
+			}
+		}
+		break;
+	case 14: Shot(TEXT("shop_uniform")); break;
+	case 15:
+		if (AWeirdPackageCharacter* Courier = Cast<AWeirdPackageCharacter>(GetPawn()))
+		{
+			Courier->GetMesh()->SetOwnerNoSee(true);
+			Courier->FirstPersonArms->SetHiddenInGame(false);
+			SetViewTarget(Courier);
+		}
+		if (ShopShotCamera)
+		{
+			ShopShotCamera->Destroy();
+			ShopShotCamera = nullptr;
+		}
+		break;
 	default:
 		GetWorldTimerManager().ClearTimer(ShopShotTimerHandle);
 		break;
@@ -527,6 +643,9 @@ void AWeirdPackagePlayerController::SetupInputComponent()
 		InputComponent->BindKey(EKeys::Escape, IE_Pressed, this, &AWeirdPackagePlayerController::TogglePauseMenu);
 		InputComponent->BindKey(EKeys::P, IE_Pressed, this, &AWeirdPackagePlayerController::TogglePauseMenu);
 		InputComponent->BindKey(EKeys::H, IE_Pressed, this, &AWeirdPackagePlayerController::HandleHealKitKey);
+		InputComponent->BindKey(EKeys::One, IE_Pressed, this, &AWeirdPackagePlayerController::HandleToolSlot1Key);
+		InputComponent->BindKey(EKeys::Two, IE_Pressed, this, &AWeirdPackagePlayerController::HandleToolSlot2Key);
+		InputComponent->BindKey(EKeys::G, IE_Pressed, this, &AWeirdPackagePlayerController::HandleUseToolKey);
 	}
 }
 

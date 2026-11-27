@@ -2,13 +2,14 @@
 
 #include "CourierStatsComponent.h"
 
+#include "Engine/World.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "GameFramework/PlayerState.h"
 #include "Net/UnrealNetwork.h"
 #include "PlayerHealthComponent.h"
 #include "WeirdPackageCharacter.h"
 #include "WeirdPackage/Core/WeirdPackageGameInstance.h"
-#include "WeirdPackage/Gameplay/Data/ShopItemDefinition.h"
+#include "WeirdPackage/Gameplay/DeliveryPackage.h"
 
 #define LOCTEXT_NAMESPACE "CourierStats"
 
@@ -75,6 +76,22 @@ void UCourierStatsComponent::ConsumeJumpStamina()
 	TimeSinceStaminaUse = 0.0f;
 }
 
+const TArray<EShopItemEffect>& UCourierStatsComponent::GetToolOrder()
+{
+	static const TArray<EShopItemEffect> Order = { EShopItemEffect::Cushion, EShopItemEffect::Tape };
+	return Order;
+}
+
+int32 UCourierStatsComponent::GetToolCount(EShopItemEffect Tool) const
+{
+	switch (Tool)
+	{
+	case EShopItemEffect::Cushion: return Upgrades.CushionCount;
+	case EShopItemEffect::Tape: return Upgrades.TapeCount;
+	default: return 0;
+	}
+}
+
 bool UCourierStatsComponent::CanApplyShopItem(const UShopItemDefinition* Item, FText& OutReason) const
 {
 	if (!Item)
@@ -82,28 +99,29 @@ bool UCourierStatsComponent::CanApplyShopItem(const UShopItemDefinition* Item, F
 		return false;
 	}
 	int32 Current = 0;
+	bool bCarried = false;
 	switch (Item->Effect)
 	{
 	case EShopItemEffect::HealthUpgrade: Current = Upgrades.HealthLevel; break;
 	case EShopItemEffect::StaminaUpgrade: Current = Upgrades.StaminaLevel; break;
 	case EShopItemEffect::SpeedUpgrade: Current = Upgrades.SpeedLevel; break;
-	case EShopItemEffect::HealKit:
-		if (Upgrades.HealKits >= Item->MaxCount)
-		{
-			OutReason = FText::Format(LOCTEXT("KitsFull", "회복 키트는 {0}개까지 들 수 있습니다"), Item->MaxCount);
-			return false;
-		}
-		return true;
+	case EShopItemEffect::FlashlightUpgrade: Current = Upgrades.FlashlightLevel; break;
+	case EShopItemEffect::HealKit: Current = Upgrades.HealKits; bCarried = true; break;
+	case EShopItemEffect::Cushion: Current = Upgrades.CushionCount; bCarried = true; break;
+	case EShopItemEffect::Tape: Current = Upgrades.TapeCount; bCarried = true; break;
+	case EShopItemEffect::UniformColor: return true;
 	}
 	if (Current >= Item->MaxCount)
 	{
-		OutReason = LOCTEXT("MaxLevel", "이미 최고 단계입니다");
+		OutReason = bCarried
+			? FText::Format(LOCTEXT("CarryFull", "{0}개까지 들 수 있습니다"), Item->MaxCount)
+			: LOCTEXT("MaxLevel", "이미 최고 단계입니다");
 		return false;
 	}
 	return true;
 }
 
-bool UCourierStatsComponent::ApplyShopItem(const UShopItemDefinition* Item)
+bool UCourierStatsComponent::ApplyShopItem(const UShopItemDefinition* Item, int32 ColorIndex)
 {
 	FText Reason;
 	if (!GetOwner() || !GetOwner()->HasAuthority() || !CanApplyShopItem(Item, Reason))
@@ -126,10 +144,25 @@ bool UCourierStatsComponent::ApplyShopItem(const UShopItemDefinition* Item)
 		++Upgrades.SpeedLevel;
 		Upgrades.SpeedBonus += Item->EffectAmount;
 		break;
+	case EShopItemEffect::FlashlightUpgrade:
+		++Upgrades.FlashlightLevel;
+		Upgrades.FlashlightBonus += Item->EffectAmount;
+		break;
 	case EShopItemEffect::HealKit:
 		++Upgrades.HealKits;
 		HealKitHealAmount = Item->EffectAmount;
-		MaxHealKits = Item->MaxCount;
+		break;
+	case EShopItemEffect::Cushion:
+		++Upgrades.CushionCount;
+		CushionImpactScale = FMath::Clamp(Item->EffectAmount, 0.0f, 1.0f);
+		break;
+	case EShopItemEffect::Tape:
+		++Upgrades.TapeCount;
+		break;
+	case EShopItemEffect::UniformColor:
+		Upgrades.bHasUniformColor = true;
+		Upgrades.UniformColor = Item->ColorChoices.IsValidIndex(ColorIndex) ? Item->ColorChoices[ColorIndex]
+			: (Item->ColorChoices.Num() > 0 ? Item->ColorChoices[0] : Item->BoxColor);
 		break;
 	}
 
@@ -166,6 +199,85 @@ void UCourierStatsComponent::ServerUseHealKit_Implementation()
 	}
 }
 
+void UCourierStatsComponent::RequestUseSelectedTool()
+{
+	const TArray<EShopItemEffect>& Order = GetToolOrder();
+	if (!Order.IsValidIndex(SelectedToolSlot))
+	{
+		return;
+	}
+	const EShopItemEffect Tool = Order[SelectedToolSlot];
+	if (GetToolCount(Tool) <= 0)
+	{
+		LastToolMessage = LOCTEXT("NoTool", "그 도구가 없습니다");
+		bLastToolMessageGood = false;
+		LastToolMessageTime = GetWorld() ? GetWorld()->GetTimeSeconds() : 0.0;
+		return;
+	}
+	ServerUseTool(Tool);
+}
+
+void UCourierStatsComponent::ServerUseTool_Implementation(EShopItemEffect Tool)
+{
+	AWeirdPackageCharacter* Courier = GetCourier();
+	FText Message;
+	const bool bUsed = UseToolOnPackage(Tool, Courier ? Courier->GetHeldPackage() : nullptr, Message);
+	ClientToolResult(bUsed, Message);
+}
+
+bool UCourierStatsComponent::UseToolOnPackage(EShopItemEffect Tool, ADeliveryPackage* Package, FText& OutMessage)
+{
+	if (!GetOwner() || !GetOwner()->HasAuthority())
+	{
+		return false;
+	}
+	if (GetToolCount(Tool) <= 0)
+	{
+		OutMessage = LOCTEXT("NoToolServer", "그 도구가 없습니다");
+		return false;
+	}
+	if (!IsValid(Package))
+	{
+		OutMessage = LOCTEXT("NoBox", "상자를 들고 써야 합니다");
+		return false;
+	}
+
+	bool bUsed = false;
+	if (Tool == EShopItemEffect::Cushion)
+	{
+		bUsed = Package->ApplyCushion(CushionImpactScale);
+		OutMessage = bUsed ? LOCTEXT("Cushioned", "완충재를 감았습니다") : LOCTEXT("CushionFail", "이미 완충재가 있거나 감을 수 없는 상자입니다");
+		if (bUsed)
+		{
+			--Upgrades.CushionCount;
+		}
+	}
+	else if (Tool == EShopItemEffect::Tape)
+	{
+		bUsed = Package->RepairDamage();
+		OutMessage = bUsed ? LOCTEXT("Taped", "테이프로 고쳤습니다") : LOCTEXT("TapeFail", "고칠 데가 없는 상자입니다");
+		if (bUsed)
+		{
+			--Upgrades.TapeCount;
+		}
+	}
+	if (bUsed)
+	{
+		UE_LOG(LogTemp, Display, TEXT("[Shop] tool %d used on %s"), static_cast<int32>(Tool), *Package->GetName());
+		SaveRunState();
+		OnUpgradesChanged.Broadcast();
+		GetOwner()->ForceNetUpdate();
+	}
+	return bUsed;
+}
+
+void UCourierStatsComponent::ClientToolResult_Implementation(bool bUsed, const FText& Message)
+{
+	LastToolMessage = Message;
+	bLastToolMessageGood = bUsed;
+	LastToolMessageTime = GetWorld() ? GetWorld()->GetTimeSeconds() : 0.0;
+}
+
 void UCourierStatsComponent::ApplyUpgradeEffects()
 {
 	AWeirdPackageCharacter* Courier = GetCourier();
@@ -187,6 +299,7 @@ void UCourierStatsComponent::ApplyUpgradeEffects()
 	}
 	Stamina = FMath::Min(Stamina, GetMaxStamina());
 	Courier->ApplyMovementSpeed();
+	Courier->ApplyShopLook(Upgrades.FlashlightBonus, Upgrades.bHasUniformColor, Upgrades.UniformColor);
 }
 
 void UCourierStatsComponent::OnRep_Upgrades()
@@ -194,6 +307,7 @@ void UCourierStatsComponent::OnRep_Upgrades()
 	if (AWeirdPackageCharacter* Courier = GetCourier())
 	{
 		Courier->ApplyMovementSpeed();
+		Courier->ApplyShopLook(Upgrades.FlashlightBonus, Upgrades.bHasUniformColor, Upgrades.UniformColor);
 	}
 	OnUpgradesChanged.Broadcast();
 }

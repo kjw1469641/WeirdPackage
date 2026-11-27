@@ -63,10 +63,17 @@ void UWeirdPackageGameInstance::StoreTeamRating(float NewTeamRating)
 void UWeirdPackageGameInstance::ResetRun()
 {
 	bHasStoredTeamRating = false;
-	// Shop: money and every courier's upgrades start over with the run.
+	// Shop: money and every courier's upgrades and tools start over with the run.
 	TeamMoney = 0;
 	LastRoundEarnings = 0;
-	CourierUpgrades.Reset();
+	// Cosmetics stay: only the uniform colour is kept from each courier's purchases.
+	for (TPair<FString, FCourierUpgradeState>& Pair : CourierUpgrades)
+	{
+		FCourierUpgradeState Kept;
+		Kept.bHasUniformColor = Pair.Value.bHasUniformColor;
+		Kept.UniformColor = Pair.Value.UniformColor;
+		Pair.Value = Kept;
+	}
 	DeliveryRoundNumber = 1;
 	RoundWorldSeed = 0;
 	bDebugStartRoundApplied = false;

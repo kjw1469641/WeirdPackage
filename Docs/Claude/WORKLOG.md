@@ -626,6 +626,26 @@
     - 2단계 품목: 손수레, 완충재, 테이프, 밝은 손전등, 평점 보험, 주소 스티커, 꾸미기.
     - L_MainMenu(창고 복사본)에는 상점 코너가 없다.
 
+  상점 2단계(2026-11-27, 개발 일지 `2026-11-27_shop.md` 2차, PIE 전에 진우 요청으로 올림):
+  - 진우가 고른 것
+    - 도구(손수레 빼고)와 꾸미기.
+    - 소모품은 "도구 칸 + 키"로 쓴다.
+  - 만든 것
+    - 완충재: `ApplyCushion`, 충격 ×0.5, 출발 스냅샷에 실어 배송 맵에서도 남는다.
+    - 테이프: `RepairDamage`, 감점 환불, 매니페스트 파손 해제.
+    - 도구 칸: [1]/[2]로 고르고 [G]로 쓴다. HUD 셋째 줄에 보인다.
+    - 밝은 손전등: `ApplyShopLook`.
+    - 유니폼 색: 카탈로그 6색, `CUSTOM_UniformColor`, `ResetRun` 뒤에도 남는다.
+    - 품목 DA는 모두 8개다.
+  - 빌드는 진우가 했다(2회).
+  - 확인: 2인 자동 테스트를 통과했다(주문, 적용, 손전등 8400, 유니폼 노랑, 완충재 유지, 테이프 수리).
+  - 남은 것
+    - PIE에서 [1]/[2]/[G] 직접 써 보기와 색 버튼 마우스 클릭.
+    - 유니폼 색이 고른 색보다 옅다(재질이 흰색과 섞는 듯).
+    - 카탈로그 8줄은 스크롤해야 다 보인다.
+    - 완충재를 감은 상자의 겉모습이 그대로다.
+    - 손수레는 나중에 따로 한다.
+
 ### 2인 멀티 자동 테스트 (빌드·실행 완료, 커밋 안 함, 2026-11-18)
 - **실행 방법**: `Scripts/run_autotest.ps1`. 에디터를 끄고 실행한다. 창 없는 리슨 서버(DeliveryTestMap, 포트 7787)와 클라이언트 프로세스를 띄우고, 로그는 `Saved/Logs/AutoTest_Server.log`, `AutoTest_Client.log`에 남는다. 결과 줄은 `[WPAutoTest]`이고 `RESULT`, `FAIL`로 찾는다. 한 번에 약 2분 걸린다.
 - 코드는 `Core/WeirdPackageAutoTest.h/.cpp` `UWeirdPackageAutoTestSubsystem`(TickableWorldSubsystem). 명령줄에 `-WPAutoTest`가 있고 Game 월드일 때만 생긴다(PIE와 일반 플레이에는 없음). 캐릭터 RPC를 쓰려고 `AWeirdPackageCharacter`에 friend를 걸었다.

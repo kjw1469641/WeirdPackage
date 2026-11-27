@@ -37,4 +37,25 @@ struct FCourierUpgradeState
 
 	UPROPERTY(BlueprintReadOnly, Category = "Shop")
 	int32 HealKits = 0;
+
+	/** Carried tools ([G] on the held box). */
+	UPROPERTY(BlueprintReadOnly, Category = "Shop")
+	int32 CushionCount = 0;
+
+	UPROPERTY(BlueprintReadOnly, Category = "Shop")
+	int32 TapeCount = 0;
+
+	UPROPERTY(BlueprintReadOnly, Category = "Shop")
+	int32 FlashlightLevel = 0;
+
+	/** Flashlight brightness fraction (0.4 = +40%); range and cone grow with it. */
+	UPROPERTY(BlueprintReadOnly, Category = "Shop")
+	float FlashlightBonus = 0.0f;
+
+	/** Cosmetic: cap and vest colour. Survives a game over (UWeirdPackageGameInstance::ResetRun keeps it). */
+	UPROPERTY(BlueprintReadOnly, Category = "Shop")
+	bool bHasUniformColor = false;
+
+	UPROPERTY(BlueprintReadOnly, Category = "Shop")
+	FLinearColor UniformColor = FLinearColor::White;
 };

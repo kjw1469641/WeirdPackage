@@ -30,6 +30,7 @@
 #include "TimerManager.h"
 #include "Engine/SkeletalMesh.h"
 #include "Materials/MaterialInterface.h"
+#include "Materials/MaterialInstanceDynamic.h"
 #include "PhysicsEngine/BodyInstance.h"
 #include "UObject/ConstructorHelpers.h"
 #include "WeirdPackage/Gameplay/DeliveryPackage.h"
@@ -1855,6 +1856,41 @@ void AWeirdPackageCharacter::StopSprintingFromServer()
 	bIsSprinting = false;
 	ApplyMovementSpeed();
 	ForceNetUpdate();
+}
+
+ADeliveryPackage* AWeirdPackageCharacter::GetHeldPackage() const
+{
+	return NetworkHeldComponent ? Cast<ADeliveryPackage>(NetworkHeldComponent->GetOwner()) : nullptr;
+}
+
+void AWeirdPackageCharacter::ApplyShopLook(float FlashlightBonus, bool bHasUniformColor, const FLinearColor& UniformColor)
+{
+	if (Flashlight)
+	{
+		if (!bFlashlightBaseSaved)
+		{
+			bFlashlightBaseSaved = true;
+			FlashlightBaseIntensity = Flashlight->Intensity;
+			FlashlightBaseRadius = Flashlight->AttenuationRadius;
+			FlashlightBaseInnerCone = Flashlight->InnerConeAngle;
+			FlashlightBaseOuterCone = Flashlight->OuterConeAngle;
+		}
+		const float Bonus = FMath::Max(0.0f, FlashlightBonus);
+		Flashlight->SetIntensity(FlashlightBaseIntensity * (1.0f + Bonus));
+		Flashlight->SetAttenuationRadius(FlashlightBaseRadius * (1.0f + Bonus * FlashlightRangePerBonus));
+		Flashlight->SetInnerConeAngle(FlashlightBaseInnerCone + Bonus * FlashlightConeDegreesPerBonus);
+		Flashlight->SetOuterConeAngle(FlashlightBaseOuterCone + Bonus * FlashlightConeDegreesPerBonus);
+	}
+
+	USkeletalMeshComponent* Body = GetMesh();
+	const int32 SlotIndex = Body ? Body->GetMaterialIndex(UniformColorSlot) : INDEX_NONE;
+	if (bHasUniformColor && SlotIndex != INDEX_NONE)
+	{
+		if (UMaterialInstanceDynamic* Material = Body->CreateDynamicMaterialInstance(SlotIndex))
+		{
+			Material->SetVectorParameterValue(UniformColorParameter, UniformColor);
+		}
+	}
 }
 
 bool AWeirdPackageCharacter::CanJumpInternal_Implementation() const

@@ -23,8 +23,8 @@ public:
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Shop")
 	TObjectPtr<UStaticMeshComponent> Mesh;
 
-	/** Server: what is inside (set once, before or right after spawning). */
-	void SetItem(UShopItemDefinition* NewItem);
+	/** Server: what is inside (set once, right after spawning). ColorIndex: the colour picked for a cosmetic. */
+	void SetItem(UShopItemDefinition* NewItem, int32 NewColorIndex = INDEX_NONE);
 
 	UFUNCTION(BlueprintPure, Category = "Shop")
 	UShopItemDefinition* GetItem() const { return Item; }
@@ -53,6 +53,9 @@ protected:
 
 	UPROPERTY(ReplicatedUsing = OnRep_Item)
 	TObjectPtr<UShopItemDefinition> Item;
+
+	UPROPERTY(ReplicatedUsing = OnRep_Item)
+	int32 ColorIndex = INDEX_NONE;
 
 	bool bOpened = false;
 };

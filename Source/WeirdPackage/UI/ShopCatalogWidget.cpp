@@ -80,6 +80,14 @@ FText UShopCatalogWidget::GetOwnedText(const UShopItemDefinition* Item) const
 		return FText::Format(LOCTEXT("Level", "내 단계 {0}/{1}"), Stats->Upgrades.SpeedLevel, Item->MaxCount);
 	case EShopItemEffect::HealKit:
 		return FText::Format(LOCTEXT("Kits", "보유 {0}/{1}"), Stats->Upgrades.HealKits, Item->MaxCount);
+	case EShopItemEffect::Cushion:
+		return FText::Format(LOCTEXT("Kits", "보유 {0}/{1}"), Stats->Upgrades.CushionCount, Item->MaxCount);
+	case EShopItemEffect::Tape:
+		return FText::Format(LOCTEXT("Kits", "보유 {0}/{1}"), Stats->Upgrades.TapeCount, Item->MaxCount);
+	case EShopItemEffect::FlashlightUpgrade:
+		return FText::Format(LOCTEXT("Level", "내 단계 {0}/{1}"), Stats->Upgrades.FlashlightLevel, Item->MaxCount);
+	case EShopItemEffect::UniformColor:
+		return Stats->Upgrades.bHasUniformColor ? LOCTEXT("Dyed", "염색함") : LOCTEXT("NotDyed", "기본 색");
 	}
 	return FText::GetEmpty();
 }
@@ -87,9 +95,41 @@ FText UShopCatalogWidget::GetOwnedText(const UShopItemDefinition* Item) const
 TSharedRef<SWidget> UShopCatalogWidget::MakeItemRow(UShopItemDefinition* Item)
 {
 	TWeakObjectPtr<UShopItemDefinition> WeakItem(Item);
-	const FLinearColor Swatch = Item->BoxColor;
+	const FName ItemId = Item->ItemId;
+	// Cosmetics: a row of colour buttons under the description; the square at the left shows the pick.
+	TSharedRef<SHorizontalBox> ColorRow = SNew(SHorizontalBox);
+	if (Item->UsesColorChoice())
+	{
+		for (int32 Index = 0; Index < Item->ColorChoices.Num(); ++Index)
+		{
+			const FLinearColor Choice = Item->ColorChoices[Index];
+			ColorRow->AddSlot().AutoWidth().Padding(0.0f, 6.0f, 8.0f, 0.0f)
+			[
+				SNew(SButton)
+				.ButtonStyle(&OrderButton)
+				.ContentPadding(FMargin(3.0f))
+				.OnClicked_Lambda([this, ItemId, Index]() { PickedColors.Add(ItemId, Index); return FReply::Handled(); })
+				[
+					SNew(SBox).WidthOverride(26.0f).HeightOverride(18.0f)
+					[
+						SNew(SBorder).BorderImage(FCoreStyle::Get().GetBrush("WhiteBrush")).BorderBackgroundColor(FSlateColor(Choice))
+					]
+				]
+			];
+		}
+	}
+	const auto SwatchColor = [this, WeakItem, ItemId]()
+	{
+		const UShopItemDefinition* Def = WeakItem.Get();
+		if (!Def)
+		{
+			return FSlateColor(ShopLook::FadedInk);
+		}
+		const int32 Picked = PickedColors.FindRef(ItemId);
+		return FSlateColor(Def->UsesColorChoice() && Def->ColorChoices.IsValidIndex(Picked) ? Def->ColorChoices[Picked] : Def->BoxColor);
+	};
 	return SNew(SVerticalBox)
-		+ SVerticalBox::Slot().AutoHeight().Padding(0.0f, 10.0f)
+		+ SVerticalBox::Slot().AutoHeight().Padding(0.0f, 5.0f)
 		[
 			SNew(SHorizontalBox)
 			// Box colour, so the player knows which box on the floor is which.
@@ -97,7 +137,7 @@ TSharedRef<SWidget> UShopCatalogWidget::MakeItemRow(UShopItemDefinition* Item)
 			[
 				SNew(SBox).WidthOverride(18.0f).HeightOverride(18.0f)
 				[
-					SNew(SBorder).BorderImage(FCoreStyle::Get().GetBrush("WhiteBrush")).BorderBackgroundColor(FSlateColor(Swatch))
+					SNew(SBorder).BorderImage(FCoreStyle::Get().GetBrush("WhiteBrush")).BorderBackgroundColor_Lambda(SwatchColor)
 				]
 			]
 			+ SHorizontalBox::Slot().FillWidth(1.0f).VAlign(VAlign_Center)
@@ -108,7 +148,7 @@ TSharedRef<SWidget> UShopCatalogWidget::MakeItemRow(UShopItemDefinition* Item)
 					SNew(SHorizontalBox)
 					+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Bottom)
 					[
-						SNew(STextBlock).Text(Item->DisplayName).Font(MakeFont(LoadedBodyFont, 24, true)).ColorAndOpacity(FSlateColor(ShopLook::Ink))
+						SNew(STextBlock).Text(Item->DisplayName).Font(MakeFont(LoadedBodyFont, 21, true)).ColorAndOpacity(FSlateColor(ShopLook::Ink))
 					]
 					+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Bottom).Padding(12.0f, 0.0f, 0.0f, 3.0f)
 					[
@@ -117,9 +157,10 @@ TSharedRef<SWidget> UShopCatalogWidget::MakeItemRow(UShopItemDefinition* Item)
 				]
 				+ SVerticalBox::Slot().AutoHeight()
 				[
-					SNew(STextBlock).Text(Item->Description).Font(MakeFont(LoadedBodyFont, 16, false)).ColorAndOpacity(FSlateColor(ShopLook::FadedInk))
+					SNew(STextBlock).Text(Item->Description).Font(MakeFont(LoadedBodyFont, 15, false)).ColorAndOpacity(FSlateColor(ShopLook::FadedInk))
 					.AutoWrapText(true)
 				]
+				+ SVerticalBox::Slot().AutoHeight()[ColorRow]
 			]
 			+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(16.0f, 0.0f)
 			[
@@ -153,7 +194,7 @@ TSharedRef<SWidget> UShopCatalogWidget::MakeItemRow(UShopItemDefinition* Item)
 				{
 					if (WeakItem.IsValid() && OnOrder)
 					{
-						OnOrder(WeakItem.Get());
+						OnOrder(WeakItem.Get(), WeakItem->UsesColorChoice() ? PickedColors.FindRef(WeakItem->ItemId) : INDEX_NONE);
 					}
 					return FReply::Handled();
 				})
@@ -259,7 +300,7 @@ TSharedRef<SWidget> UShopCatalogWidget::RebuildWidget()
 		[
 			SNew(SBox)
 			.WidthOverride(980.0f)
-			.HeightOverride(860.0f)
+			.HeightOverride(1000.0f)
 			.RenderTransform(FSlateRenderTransform(FQuat2D(FMath::DegreesToRadians(1.0f))))
 			.RenderTransformPivot(FVector2D(0.5f, 0.5f))
 			[

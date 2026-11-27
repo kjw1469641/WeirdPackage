@@ -65,10 +65,15 @@ public:
 
 protected:
 	UFUNCTION(Server, Reliable)
-	void ServerOrderShopItem(AShopCatalogTerminal* Terminal, UShopItemDefinition* Item);
+	void ServerOrderShopItem(AShopCatalogTerminal* Terminal, UShopItemDefinition* Item, int32 ColorIndex);
 
 	/** [H]: use a heal kit. */
 	void HandleHealKitKey();
+
+	/** [1] / [2]: pick the tool slot; [G]: use it on the held box. */
+	void HandleToolSlot1Key();
+	void HandleToolSlot2Key();
+	void HandleUseToolKey();
 
 	UPROPERTY(Transient)
 	TObjectPtr<UShopCatalogWidget> ShopCatalogWidget;
@@ -77,9 +82,15 @@ protected:
 	UFUNCTION(Server, Reliable)
 	void ServerShopShotOpenBox(class AShopItemBox* Box);
 
+	/** -WPShopShot only: cushions a package, then damages and tapes another, through the tool code. */
+	UFUNCTION(Server, Reliable)
+	void ServerShopShotUseTools();
+
 	/** -WPShopShot (auto test): catalog picture, an order, then the box opened by this player. */
 	void RunShopShotStep();
 	FTimerHandle ShopShotTimerHandle;
+	UPROPERTY(Transient)
+	TObjectPtr<class ACameraActor> ShopShotCamera;
 	int32 ShopShotStep = 0;
 
 	virtual void BeginPlay() override;

@@ -797,7 +797,7 @@ void ADeliveryPackage::HandlePackageHit(
 		}
 	}
 
-	LastImpactStrength = NormalImpulse.Size();
+	LastImpactStrength = NormalImpulse.Size() * (bCushioned ? CushionImpactScale : 1.0f);
 	const float PackageMass = FMath::Max(PackageMesh->GetMass(), 1.0f);
 	LastImpactSpeed = LastImpactStrength / PackageMass;
 	OnPackageImpact.Broadcast(this, LastImpactStrength);
@@ -1451,6 +1451,47 @@ void ADeliveryPackage::MulticastCarbonatedDetonated_Implementation()
 	BP_OnCarbonatedDetonatedEffect();
 }
 
+bool ADeliveryPackage::ApplyCushion(float ImpactScale)
+{
+	if (!HasAuthority() || bCushioned || bIsDetonated || bIsLost || bIsDelivered || bIsMirrorDecoy)
+	{
+		return false;
+	}
+	bCushioned = true;
+	CushionImpactScale = FMath::Clamp(ImpactScale, 0.0f, 1.0f);
+	MulticastShopToolApplied(false);
+	ForceNetUpdate();
+	return true;
+}
+
+bool ADeliveryPackage::CanBeRepaired() const
+{
+	return bIsDamaged && !bIsDetonated && !bIsLost && !bIsDelivered && !bIsMirrorDecoy;
+}
+
+bool ADeliveryPackage::RepairDamage()
+{
+	if (!HasAuthority() || !CanBeRepaired())
+	{
+		return false;
+	}
+	// The damage penalty comes back (it is still pending in this round's rating change) and the pay is full again.
+	if (AWeirdPackageGameState* DeliveryGameState = GetWorld()->GetGameState<AWeirdPackageGameState>())
+	{
+		DeliveryGameState->ChangeTeamRating(-DamageRatingPenalty);
+		DeliveryGameState->SetPackageDamagedForManifest(this, false);
+	}
+	ResetDamageState();
+	MulticastShopToolApplied(true);
+	ForceNetUpdate();
+	return true;
+}
+
+void ADeliveryPackage::MulticastShopToolApplied_Implementation(bool bRepaired)
+{
+	BP_OnShopToolApplied(bRepaired);
+}
+
 void ADeliveryPackage::MulticastPackageDamaged_Implementation(float DamageSourceStrength)
 {
 	OnPackageDamaged.Broadcast(this, DamageSourceStrength);
@@ -1521,6 +1562,8 @@ void ADeliveryPackage::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& Out
 	DOREPLIFETIME(ADeliveryPackage, DeliveryRatingReward);
 	DOREPLIFETIME(ADeliveryPackage, LossRatingPenalty);
 	DOREPLIFETIME(ADeliveryPackage, bIsDamaged);
+	DOREPLIFETIME(ADeliveryPackage, bCushioned);
+	DOREPLIFETIME(ADeliveryPackage, CushionImpactScale);
 	DOREPLIFETIME(ADeliveryPackage, bIsDelivered);
 	DOREPLIFETIME(ADeliveryPackage, bIsDetonated);
 	DOREPLIFETIME(ADeliveryPackage, CarbonatedPressure);

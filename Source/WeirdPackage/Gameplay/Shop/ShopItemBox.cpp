@@ -45,13 +45,14 @@ void AShopItemBox::BeginPlay()
 	ApplyLook();
 }
 
-void AShopItemBox::SetItem(UShopItemDefinition* NewItem)
+void AShopItemBox::SetItem(UShopItemDefinition* NewItem, int32 NewColorIndex)
 {
 	if (!HasAuthority())
 	{
 		return;
 	}
 	Item = NewItem;
+	ColorIndex = NewColorIndex;
 	ApplyLook();
 }
 
@@ -68,7 +69,9 @@ void AShopItemBox::ApplyLook()
 	}
 	if (UMaterialInstanceDynamic* Material = Mesh->CreateDynamicMaterialInstance(0))
 	{
-		Material->SetVectorParameterValue(TEXT("Color"), Item->BoxColor);
+		// A cosmetic box shows the colour that was picked.
+		const FLinearColor Tint = Item->UsesColorChoice() && Item->ColorChoices.IsValidIndex(ColorIndex) ? Item->ColorChoices[ColorIndex] : Item->BoxColor;
+		Material->SetVectorParameterValue(TEXT("Color"), Tint);
 	}
 }
 
@@ -97,7 +100,7 @@ void AShopItemBox::Interact_Implementation(AWeirdPackageCharacter* InteractingCh
 	{
 		return;
 	}
-	if (!InteractingCharacter->StatsComponent->ApplyShopItem(Item))
+	if (!InteractingCharacter->StatsComponent->ApplyShopItem(Item, ColorIndex))
 	{
 		return;
 	}
@@ -119,6 +122,7 @@ void AShopItemBox::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLife
 {
 	Super::GetLifetimeReplicatedProps(OutLifetimeProps);
 	DOREPLIFETIME(AShopItemBox, Item);
+	DOREPLIFETIME(AShopItemBox, ColorIndex);
 }
 
 #undef LOCTEXT_NAMESPACE

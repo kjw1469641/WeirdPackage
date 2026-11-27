@@ -297,6 +297,31 @@ public:
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Replicated, Category = "Package|Damage")
 	bool bIsDamaged = false;
 
+	/** Wrapped in shop cushioning: impacts count at CushionImpactScale (damage and carbonated pressure). Kept across dispatch. */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Replicated, Category = "Package|Damage")
+	bool bCushioned = false;
+
+	/** Impact multiplier while cushioned (set from the cushioning item). */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Replicated, Category = "Package|Damage")
+	float CushionImpactScale = 0.5f;
+
+	/** Server: wraps the package (shop cushioning). False when it already is or cannot be. */
+	bool ApplyCushion(float ImpactScale);
+
+	/** True when shop tape can fix it: damaged, not exploded, lost or delivered. */
+	UFUNCTION(BlueprintPure, Category = "Package|Damage")
+	bool CanBeRepaired() const;
+
+	/** Server: shop tape. Clears the damage, gives the damage rating penalty back and resets the timed rules. */
+	bool RepairDamage();
+
+	/** Auto test only (-WPShopShot): damages the package as a hard impact would. */
+	void DebugForceDamage() { DamagePackage(0.0f); }
+
+	/** Presentation hook on every machine after cushioning or tape. */
+	UFUNCTION(BlueprintImplementableEvent, Category = "Package|Damage", meta = (DisplayName = "On Shop Tool Applied"))
+	void BP_OnShopToolApplied(bool bRepaired);
+
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Replicated, Category = "Package|Delivery")
 	bool bIsDelivered = false;
 
@@ -624,6 +649,9 @@ protected:
 
 	UFUNCTION(NetMulticast, Reliable)
 	void MulticastPackageDamaged(float DamageSourceStrength);
+
+	UFUNCTION(NetMulticast, Reliable)
+	void MulticastShopToolApplied(bool bRepaired);
 
 	UFUNCTION(NetMulticast, Reliable)
 	void MulticastGlassWarning();
