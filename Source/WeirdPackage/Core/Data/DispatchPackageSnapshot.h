@@ -56,4 +56,11 @@ struct FDispatchPackageSnapshot
 
 	UPROPERTY()
 	float DeliveryRatingReward = 0.0f;
+
+	/** Shop cushioning wrapped on in the warehouse. */
+	UPROPERTY()
+	bool bCushioned = false;
+
+	UPROPERTY()
+	float CushionImpactScale = 0.5f;
 };

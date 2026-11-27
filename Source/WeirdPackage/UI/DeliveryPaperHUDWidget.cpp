@@ -274,6 +274,28 @@ void UDeliveryPaperHUDWidget::BuildHealth(UCanvasPanel* Root)
 		KitSlot->SetVerticalAlignment(VAlign_Center);
 		KitSlot->SetPadding(FMargin(12.0f, 0.0f, 0.0f, 0.0f));
 	}
+
+	// Tool bar: one text per slot (the selected one in ink, the others faded) and the last [G] result.
+	UHorizontalBox* ToolRow = WidgetTree->ConstructWidget<UHorizontalBox>(UHorizontalBox::StaticClass());
+	if (UVerticalBoxSlot* ToolRowSlot = Rows->AddChildToVerticalBox(ToolRow))
+	{
+		ToolRowSlot->SetPadding(FMargin(0.0f, 6.0f, 0.0f, 0.0f));
+	}
+	for (int32 Index = 0; Index < UCourierStatsComponent::GetToolOrder().Num(); ++Index)
+	{
+		UTextBlock* ToolText = MakeText(FText::GetEmpty(), 17, FadedInk);
+		ToolTexts.Add(ToolText);
+		if (UHorizontalBoxSlot* ToolSlot = ToolRow->AddChildToHorizontalBox(ToolText))
+		{
+			ToolSlot->SetVerticalAlignment(VAlign_Center);
+			ToolSlot->SetPadding(FMargin(0.0f, 0.0f, 14.0f, 0.0f));
+		}
+	}
+	ToolNotice = MakeText(FText::GetEmpty(), 17, StampRed, true);
+	if (UHorizontalBoxSlot* NoticeSlot = ToolRow->AddChildToHorizontalBox(ToolNotice))
+	{
+		NoticeSlot->SetVerticalAlignment(VAlign_Center);
+	}
 	if (UHorizontalBoxSlot* LabelSlot = Row->AddChildToHorizontalBox(MakeText(LOCTEXT("Health", "체력"), 18, Ink)))
 	{
 		LabelSlot->SetVerticalAlignment(VAlign_Center);
@@ -527,6 +549,29 @@ void UDeliveryPaperHUDWidget::RefreshHealth()
 		SetTextIfChanged(KitText, Stats->Upgrades.HealKits > 0
 			? FText::Format(LOCTEXT("HealKits", "[H] 회복 키트 {0}"), Stats->Upgrades.HealKits)
 			: FText::GetEmpty());
+
+		const TArray<EShopItemEffect>& Tools = UCourierStatsComponent::GetToolOrder();
+		bool bAnyTool = false;
+		for (int32 Index = 0; Index < Tools.Num(); ++Index)
+		{
+			bAnyTool |= Stats->GetToolCount(Tools[Index]) > 0;
+		}
+		for (int32 Index = 0; Index < ToolTexts.Num() && Index < Tools.Num(); ++Index)
+		{
+			const FText Name = Tools[Index] == EShopItemEffect::Cushion ? LOCTEXT("ToolCushion", "완충재") : LOCTEXT("ToolTape", "테이프");
+			// Shown once the courier has any tool; the selected slot is marked and in ink.
+			const bool bSelected = Stats->SelectedToolSlot == Index;
+			SetTextIfChanged(ToolTexts[Index], bAnyTool
+				? FText::Format(bSelected ? LOCTEXT("ToolSelected", "> [{0}] {1} {2}") : LOCTEXT("ToolSlot", "[{0}] {1} {2}"),
+					Index + 1, Name, Stats->GetToolCount(Tools[Index]))
+				: FText::GetEmpty());
+			ToolTexts[Index]->SetColorAndOpacity(FSlateColor(bSelected ? PaperHUD::Ink : PaperHUD::FadedInk));
+		}
+		const double Now = GetWorld() ? GetWorld()->GetTimeSeconds() : 0.0;
+		const bool bShowNotice = Now - Stats->LastToolMessageTime < 2.5;
+		SetTextIfChanged(ToolNotice, bShowNotice ? Stats->LastToolMessage
+			: (bAnyTool ? LOCTEXT("ToolHint", "[G] 들고 있는 상자에") : FText::GetEmpty()));
+		ToolNotice->SetColorAndOpacity(FSlateColor(bShowNotice && !Stats->bLastToolMessageGood ? PaperHUD::StampRed : PaperHUD::FadedInk));
 	}
 }
 

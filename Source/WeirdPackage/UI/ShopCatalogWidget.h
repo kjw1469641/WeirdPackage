@@ -23,7 +23,8 @@ class WEIRDPACKAGE_API UShopCatalogWidget : public UUserWidget
 
 public:
 	TWeakObjectPtr<AShopCatalogTerminal> Terminal;
-	TFunction<void(UShopItemDefinition*)> OnOrder;
+	/** Item and the picked colour (cosmetics, else INDEX_NONE). */
+	TFunction<void(UShopItemDefinition*, int32)> OnOrder;
 	TFunction<void()> OnClose;
 
 	/** Result of the last order, shown at the bottom. */
@@ -50,6 +51,8 @@ private:
 	UPROPERTY(Transient) TObjectPtr<UFont> LoadedPenFont;
 
 	FText StatusText;
+	/** Picked colour per cosmetic item (ItemId). */
+	TMap<FName, int32> PickedColors;
 	bool bStatusGood = true;
 
 	FSlateBrush DimBrush;

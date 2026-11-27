@@ -89,6 +89,9 @@ private:
 	UPROPERTY(Transient) TObjectPtr<UTextBlock> DownedText;
 	UPROPERTY(Transient) TArray<TObjectPtr<UBorder>> StaminaBlocks;
 	UPROPERTY(Transient) TObjectPtr<UTextBlock> KitText;
+	/** Tool bar ([1] cushioning, [2] tape) and the last tool result. */
+	UPROPERTY(Transient) TArray<TObjectPtr<UTextBlock>> ToolTexts;
+	UPROPERTY(Transient) TObjectPtr<UTextBlock> ToolNotice;
 
 	// Label
 	UPROPERTY(Transient) TObjectPtr<UWidget> LabelRoot;

@@ -63,7 +63,7 @@ public:
 	bool IsShopOpen() const;
 
 	/** Server: pays for the item and queues its box. OutMessage is shown on the buyer's catalog. */
-	bool TryPurchase(AWeirdPackagePlayerController* Buyer, UShopItemDefinition* Item, FText& OutMessage);
+	bool TryPurchase(AWeirdPackagePlayerController* Buyer, UShopItemDefinition* Item, int32 ColorIndex, FText& OutMessage);
 
 	/** Orders paid for whose boxes have not come out yet. */
 	int32 GetPendingDeliveryCount() const { return PendingItems.Num(); }
@@ -77,6 +77,9 @@ protected:
 
 	UPROPERTY(Transient)
 	TArray<TObjectPtr<UShopItemDefinition>> PendingItems;
+
+	/** Picked colour of each pending order (cosmetics), parallel to PendingItems. */
+	TArray<int32> PendingColors;
 
 	FTimerHandle DeliveryTimerHandle;
 	int32 DeliveredCount = 0;

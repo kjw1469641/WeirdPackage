@@ -75,7 +75,7 @@ void AShopCatalogTerminal::Interact_Implementation(AWeirdPackageCharacter* Inter
 	}
 }
 
-bool AShopCatalogTerminal::TryPurchase(AWeirdPackagePlayerController* Buyer, UShopItemDefinition* Item, FText& OutMessage)
+bool AShopCatalogTerminal::TryPurchase(AWeirdPackagePlayerController* Buyer, UShopItemDefinition* Item, int32 ColorIndex, FText& OutMessage)
 {
 	if (!HasAuthority() || !Item || !CatalogItems.Contains(Item))
 	{
@@ -103,6 +103,7 @@ bool AShopCatalogTerminal::TryPurchase(AWeirdPackagePlayerController* Buyer, USh
 	}
 
 	PendingItems.Add(Item);
+	PendingColors.Add(Item->UsesColorChoice() ? FMath::Clamp(ColorIndex, 0, Item->ColorChoices.Num() - 1) : INDEX_NONE);
 	if (!GetWorldTimerManager().IsTimerActive(DeliveryTimerHandle))
 	{
 		GetWorldTimerManager().SetTimer(DeliveryTimerHandle, this, &AShopCatalogTerminal::DeliverNext, DeliveryDelay, false);
@@ -120,6 +121,11 @@ void AShopCatalogTerminal::DeliverNext()
 	}
 	UShopItemDefinition* Item = PendingItems[0];
 	PendingItems.RemoveAt(0);
+	const int32 ColorIndex = PendingColors.IsEmpty() ? INDEX_NONE : PendingColors[0];
+	if (!PendingColors.IsEmpty())
+	{
+		PendingColors.RemoveAt(0);
+	}
 
 	// Boxes drop in a small 3 x 2 pattern around the delivery point so they do not land inside each other.
 	const int32 Spot = DeliveredCount++ % 6;
@@ -130,7 +136,7 @@ void AShopCatalogTerminal::DeliverNext()
 	UClass* BoxClass = ItemBoxClass ? ItemBoxClass.Get() : AShopItemBox::StaticClass();
 	if (AShopItemBox* Box = GetWorld()->SpawnActor<AShopItemBox>(BoxClass, Location, GetActorRotation(), SpawnParameters))
 	{
-		Box->SetItem(Item);
+		Box->SetItem(Item, ColorIndex);
 		UE_LOG(LogTemp, Display, TEXT("[Shop] delivered %s at %s"), *Item->ItemId.ToString(), *Location.ToCompactString());
 		BP_OnBoxDelivered(Box);
 	}

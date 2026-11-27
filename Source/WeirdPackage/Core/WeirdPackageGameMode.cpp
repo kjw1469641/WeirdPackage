@@ -916,6 +916,8 @@ bool AWeirdPackageGameMode::SpawnPendingDispatchPackages()
 		Package->DisplayAddress = Snapshot.DisplayAddress;
 		Package->bRequiredForRound = Snapshot.bRequiredForRound;
 		Package->DeliveryRatingReward = Snapshot.DeliveryRatingReward;
+		Package->bCushioned = Snapshot.bCushioned;
+		Package->CushionImpactScale = Snapshot.CushionImpactScale;
 		Package->bIsLoadedForDispatch = true;
 		Package->PackageSize = Snapshot.PackageSize;
 		Package->BaseMeshScale = Snapshot.PackageMeshWorldScale;

@@ -57,6 +57,29 @@ public:
 	/** Server: stamina ran out; sprinting ends until the key is pressed again. */
 	void StopSprintingFromServer();
 
+	/** The package this character carries (any machine), or null. */
+	ADeliveryPackage* GetHeldPackage() const;
+
+	/**
+	 * Shop looks, on every machine: flashlight brighter by FlashlightBonus (range and cone grow with it) and the
+	 * uniform (cap and vest, material slot UniformColorSlot) tinted.
+	 */
+	void ApplyShopLook(float FlashlightBonus, bool bHasUniformColor, const FLinearColor& UniformColor);
+
+	/** Body mesh material slot and vector parameter tinted by the shop uniform colour. */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Shop")
+	FName UniformColorSlot = TEXT("CUSTOM_UniformColor");
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Shop")
+	FName UniformColorParameter = TEXT("Param");
+
+	/** Flashlight range and cone growth per unit of brightness bonus (0.4 bonus = +25% range, +4 deg cone). */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Shop")
+	float FlashlightRangePerBonus = 0.625f;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Shop")
+	float FlashlightConeDegreesPerBonus = 10.0f;
+
 	/** Package currently close enough and visible enough to interact with. Local UI may read this directly. */
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Interaction")
 	TObjectPtr<ADeliveryPackage> FocusedPackage;
@@ -683,5 +706,12 @@ protected:
 	FVector HeldTargetLocation = FVector::ZeroVector;
 	FRotator HeldTargetRotation = FRotator::ZeroRotator;
 	bool bHasHeldTarget = false;
+	/** Flashlight values before shop upgrades (taken on the first ApplyShopLook). */
+	bool bFlashlightBaseSaved = false;
+	float FlashlightBaseIntensity = 0.0f;
+	float FlashlightBaseRadius = 0.0f;
+	float FlashlightBaseInnerCone = 0.0f;
+	float FlashlightBaseOuterCone = 0.0f;
+
 	/** Server: seconds since the current box was picked up (no slipping during the pick-up itself). */
 	float HeldPackageHoldTime = 0.0f;};

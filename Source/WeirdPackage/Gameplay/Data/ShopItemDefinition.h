@@ -13,7 +13,15 @@ enum class EShopItemEffect : uint8
 	HealthUpgrade,
 	StaminaUpgrade,
 	SpeedUpgrade,
-	HealKit
+	HealKit,
+	/** Tool (carried, [G] on the held box): impacts on that box count at EffectAmount. */
+	Cushion,
+	/** Tool (carried, [G] on the held box): repairs a damaged box. */
+	Tape,
+	/** Upgrade: flashlight brighter by EffectAmount (0.4 = +40%), farther and wider. */
+	FlashlightUpgrade,
+	/** Cosmetic: cap and vest colour, picked from ColorChoices when ordering. Kept after a game over. */
+	UniformColor
 };
 
 /** One catalog entry of the warehouse shop (assets in /Game/Shop/). All numbers are meant to be tuned here. */
@@ -56,4 +64,11 @@ public:
 	/** Box tint so the order box shows what is inside. */
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Shop")
 	FLinearColor BoxColor = FLinearColor(0.55f, 0.42f, 0.28f);
+
+	/** Cosmetics: the colours offered in the catalog (the order box takes the picked one). */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Shop")
+	TArray<FLinearColor> ColorChoices;
+
+	bool IsTool() const { return Effect == EShopItemEffect::Cushion || Effect == EShopItemEffect::Tape; }
+	bool UsesColorChoice() const { return Effect == EShopItemEffect::UniformColor && ColorChoices.Num() > 0; }
 };
