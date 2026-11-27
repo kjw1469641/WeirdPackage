@@ -22,6 +22,14 @@
 #include "WeirdPackage/UI/ViewModels/DeliveryHUDViewModel.h"
 #include "WeirdPackage/Gameplay/DeliveryRoundEndZone.h"
 #include "WeirdPackage/Gameplay/Vehicles/DeliveryTruck.h"
+#include "WeirdPackage/Gameplay/Data/ShopItemDefinition.h"
+#include "WeirdPackage/Gameplay/Shop/ShopCatalogTerminal.h"
+#include "WeirdPackage/Gameplay/Shop/ShopItemBox.h"
+#include "WeirdPackage/Player/CourierStatsComponent.h"
+#include "WeirdPackage/Player/PlayerHealthComponent.h"
+#include "WeirdPackage/UI/ShopCatalogWidget.h"
+#include "EngineUtils.h"
+#include "GameFramework/CharacterMovementComponent.h"
 
 void AWeirdPackagePlayerController::BeginPlay()
 {
@@ -45,6 +53,11 @@ void AWeirdPackagePlayerController::BeginPlay()
 		{
 			GetWorldTimerManager().SetTimer(JournalShotTimerHandle, this, &AWeirdPackagePlayerController::RunJournalShotStep, 1.5f, true, 22.0f);
 		}
+		// The shop test runs on the joining client, so the orders go through the server RPCs.
+		if (FParse::Param(FCommandLine::Get(), TEXT("WPShopShot")) && GetNetMode() == NM_Client)
+		{
+			GetWorldTimerManager().SetTimer(ShopShotTimerHandle, this, &AWeirdPackagePlayerController::RunShopShotStep, 1.5f, true, 14.0f);
+		}
 	}
 }
 
@@ -57,6 +70,11 @@ void AWeirdPackagePlayerController::TogglePauseMenu()
 	if (SettingsPanelWidget)
 	{
 		SettingsPanelWidget->ClosePanel();
+		return;
+	}
+	if (ShopCatalogWidget)
+	{
+		CloseShopCatalog();
 		return;
 	}
 	if (PauseMenuWidget)
@@ -125,7 +143,7 @@ void AWeirdPackagePlayerController::RestoreGameplayInput()
 {
 	// The round-end confirmation and result screen and the open journal want the cursor; otherwise game only.
 	const bool bWantsCursor = bRoundResultInputLocked || bRoundEndConfirmationInputLocked
-		|| (DeliveryJournalWidget && DeliveryJournalWidget->IsJournalOpen());
+		|| (DeliveryJournalWidget && DeliveryJournalWidget->IsJournalOpen()) || ShopCatalogWidget != nullptr;
 	if (bWantsCursor)
 	{
 		FInputModeGameAndUI InputMode;
@@ -137,6 +155,165 @@ void AWeirdPackagePlayerController::RestoreGameplayInput()
 	{
 		SetInputMode(FInputModeGameOnly());
 		bShowMouseCursor = false;
+	}
+}
+
+void AWeirdPackagePlayerController::ClientOpenShopCatalog_Implementation(AShopCatalogTerminal* Terminal)
+{
+	if (!IsLocalController() || !IsValid(Terminal) || ShopCatalogWidget || PauseMenuWidget)
+	{
+		return;
+	}
+	ShopCatalogWidget = CreateWidget<UShopCatalogWidget>(this, UShopCatalogWidget::StaticClass());
+	if (!ShopCatalogWidget)
+	{
+		return;
+	}
+	TWeakObjectPtr<AShopCatalogTerminal> WeakTerminal(Terminal);
+	ShopCatalogWidget->Terminal = WeakTerminal;
+	ShopCatalogWidget->OnOrder = [this, WeakTerminal](UShopItemDefinition* Item)
+	{
+		if (WeakTerminal.IsValid() && Item)
+		{
+			ServerOrderShopItem(WeakTerminal.Get(), Item);
+		}
+	};
+	ShopCatalogWidget->OnClose = [this]() { CloseShopCatalog(); };
+	ShopCatalogWidget->AddToViewport(40);
+	SetIgnoreLookInput(true);
+	SetIgnoreMoveInput(true);
+	StopLocalPawnMovement();
+	FInputModeGameAndUI InputMode;
+	InputMode.SetLockMouseToViewportBehavior(EMouseLockMode::DoNotLock);
+	InputMode.SetHideCursorDuringCapture(false);
+	SetInputMode(InputMode);
+	bShowMouseCursor = true;
+}
+
+void AWeirdPackagePlayerController::CloseShopCatalog()
+{
+	if (!ShopCatalogWidget)
+	{
+		return;
+	}
+	ShopCatalogWidget->OnOrder = nullptr;
+	ShopCatalogWidget->OnClose = nullptr;
+	ShopCatalogWidget->RemoveFromParent();
+	ShopCatalogWidget = nullptr;
+	ResetIgnoreLookInput();
+	SetIgnoreMoveInput(false);
+	RestoreGameplayInput();
+}
+
+void AWeirdPackagePlayerController::ServerOrderShopItem_Implementation(AShopCatalogTerminal* Terminal, UShopItemDefinition* Item)
+{
+	FText Message;
+	const bool bOrdered = IsValid(Terminal) && Terminal->TryPurchase(this, Item, Message);
+	ClientShopOrderResult(bOrdered, Message);
+}
+
+void AWeirdPackagePlayerController::ClientShopOrderResult_Implementation(bool bOrdered, const FText& Message)
+{
+	if (ShopCatalogWidget)
+	{
+		ShopCatalogWidget->SetStatus(Message, bOrdered);
+	}
+}
+
+void AWeirdPackagePlayerController::HandleHealKitKey()
+{
+	if (ShopCatalogWidget || PauseMenuWidget)
+	{
+		return;
+	}
+	if (const AWeirdPackageCharacter* Courier = Cast<AWeirdPackageCharacter>(GetPawn()))
+	{
+		if (Courier->StatsComponent)
+		{
+			Courier->StatsComponent->RequestUseHealKit();
+		}
+	}
+}
+
+void AWeirdPackagePlayerController::ServerShopShotOpenBox_Implementation(AShopItemBox* Box)
+{
+	// -WPShopShot only: the test client opens a box without walking to it.
+	AWeirdPackageCharacter* Courier = Cast<AWeirdPackageCharacter>(GetPawn());
+	if (FParse::Param(FCommandLine::Get(), TEXT("WPShopShot")) && IsValid(Box) && Courier)
+	{
+		IInteractable::Execute_Interact(Box, Courier);
+	}
+}
+
+void AWeirdPackagePlayerController::RunShopShotStep()
+{
+	const auto Shot = [](const TCHAR* Name)
+	{
+		const FString Path = FString::Printf(TEXT("E:/unreal/.wp-claude/scratch/fpshots/%s.png"), Name);
+		FScreenshotRequest::RequestScreenshot(Path, true, false);
+		UE_LOG(LogTemp, Display, TEXT("[ShopShot] SHOT %s"), *Path);
+	};
+	const auto LogState = [this](const TCHAR* When)
+	{
+		const AWeirdPackageGameState* GameState = GetWorld()->GetGameState<AWeirdPackageGameState>();
+		const AWeirdPackageCharacter* Courier = Cast<AWeirdPackageCharacter>(GetPawn());
+		const UCourierStatsComponent* Stats = Courier ? Courier->StatsComponent.Get() : nullptr;
+		const UPlayerHealthComponent* Health = Courier ? Courier->HealthComponent.Get() : nullptr;
+		const UCharacterMovementComponent* Movement = Courier ? Courier->GetCharacterMovement() : nullptr;
+		UE_LOG(LogTemp, Display, TEXT("[ShopShot] %s money=%d hpLv=%d stLv=%d spLv=%d kits=%d maxHp=%.0f stamina=%.0f/%.0f walk=%.0f"),
+			When, GameState ? GameState->TeamMoney : -1,
+			Stats ? Stats->Upgrades.HealthLevel : -1, Stats ? Stats->Upgrades.StaminaLevel : -1, Stats ? Stats->Upgrades.SpeedLevel : -1,
+			Stats ? Stats->Upgrades.HealKits : -1, Health ? Health->MaxHealth : -1.0f,
+			Stats ? Stats->Stamina : -1.0f, Stats ? Stats->GetMaxStamina() : -1.0f,
+			Movement ? Movement->MaxWalkSpeed : -1.0f);
+	};
+	AShopCatalogTerminal* Terminal = nullptr;
+	for (TActorIterator<AShopCatalogTerminal> It(GetWorld()); It; ++It)
+	{
+		Terminal = *It;
+		break;
+	}
+	switch (ShopShotStep++)
+	{
+	case 0:
+		LogState(TEXT("start"));
+		if (!Terminal)
+		{
+			UE_LOG(LogTemp, Warning, TEXT("[ShopShot] no terminal in this map"));
+			GetWorldTimerManager().ClearTimer(ShopShotTimerHandle);
+			return;
+		}
+		ClientOpenShopCatalog_Implementation(Terminal);
+		break;
+	case 1: Shot(TEXT("shop_catalog")); break;
+	case 2:
+		// Order every catalog item once (upgrades and a heal kit): tests the server RPC, the money and the queue.
+		if (Terminal)
+		{
+			for (UShopItemDefinition* Item : Terminal->CatalogItems)
+			{
+				if (Item)
+				{
+					ServerOrderShopItem(Terminal, Item);
+				}
+			}
+		}
+		break;
+	case 3: Shot(TEXT("shop_catalog_ordered")); LogState(TEXT("ordered")); break;
+	case 4: case 5: case 6: case 7: break;
+	case 8:
+		CloseShopCatalog();
+		for (TActorIterator<AShopItemBox> It(GetWorld()); It; ++It)
+		{
+			UE_LOG(LogTemp, Display, TEXT("[ShopShot] box %s item=%s"), *It->GetName(), It->GetItem() ? *It->GetItem()->ItemId.ToString() : TEXT("none"));
+			ServerShopShotOpenBox(*It);
+		}
+		break;
+	case 9: break;
+	case 10: Shot(TEXT("shop_after_open")); LogState(TEXT("opened")); break;
+	default:
+		GetWorldTimerManager().ClearTimer(ShopShotTimerHandle);
+		break;
 	}
 }
 
@@ -349,6 +526,7 @@ void AWeirdPackagePlayerController::SetupInputComponent()
 		// Esc opens the pause menu; P too, because Esc stops PIE in the editor.
 		InputComponent->BindKey(EKeys::Escape, IE_Pressed, this, &AWeirdPackagePlayerController::TogglePauseMenu);
 		InputComponent->BindKey(EKeys::P, IE_Pressed, this, &AWeirdPackagePlayerController::TogglePauseMenu);
+		InputComponent->BindKey(EKeys::H, IE_Pressed, this, &AWeirdPackagePlayerController::HandleHealKitKey);
 	}
 }
 

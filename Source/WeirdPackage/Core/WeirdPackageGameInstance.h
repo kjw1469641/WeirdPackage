@@ -5,6 +5,7 @@
 #include "CoreMinimal.h"
 #include "Engine/GameInstance.h"
 #include "WeirdPackage/Core/Data/DispatchPackageSnapshot.h"
+#include "WeirdPackage/Core/Data/CourierUpgradeState.h"
 #include "WeirdPackageGameInstance.generated.h"
 
 /** Persists delivery-session data while the server changes between warehouse and delivery maps. */
@@ -29,6 +30,18 @@ public:
 	void StoreTeamRating(float NewTeamRating);
 	bool HasStoredTeamRating() const { return bHasStoredTeamRating; }
 	float GetStoredTeamRating() const { return StoredTeamRating; }
+
+	/** Team shop money (delivery pay). The GameState mirrors it; every server change is written here. */
+	void StoreTeamMoney(int32 NewTeamMoney) { TeamMoney = FMath::Max(0, NewTeamMoney); }
+	int32 GetTeamMoney() const { return TeamMoney; }
+
+	/** Last round's pay, kept so the warehouse can still show it after travel. */
+	void StoreLastRoundEarnings(int32 Earnings) { LastRoundEarnings = Earnings; }
+	int32 GetLastRoundEarnings() const { return LastRoundEarnings; }
+
+	/** One courier's shop purchases, by player key (unique net id, or the player name). */
+	void StoreCourierUpgrades(const FString& PlayerKey, const FCourierUpgradeState& State) { CourierUpgrades.Add(PlayerKey, State); }
+	const FCourierUpgradeState* FindCourierUpgrades(const FString& PlayerKey) const { return CourierUpgrades.Find(PlayerKey); }
 
 	int32 GetDeliveryRoundNumber() const { return DeliveryRoundNumber; }
 	void AdvanceDeliveryRoundNumber();
@@ -99,6 +112,15 @@ private:
 
 	UPROPERTY(Transient)
 	float StoredTeamRating = 3.0f;
+
+	UPROPERTY(Transient)
+	int32 TeamMoney = 0;
+
+	UPROPERTY(Transient)
+	int32 LastRoundEarnings = 0;
+
+	UPROPERTY(Transient)
+	TMap<FString, FCourierUpgradeState> CourierUpgrades;
 
 	UPROPERTY(Transient)
 	int32 DeliveryRoundNumber = 1;

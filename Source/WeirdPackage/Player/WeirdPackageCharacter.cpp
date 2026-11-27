@@ -20,6 +20,7 @@
 #include "InputMappingContext.h"
 #include "Net/UnrealNetwork.h"
 #include "PlayerHealthComponent.h"
+#include "CourierStatsComponent.h"
 #include "CourierMovementComponent.h"
 #include "Misc/CommandLine.h"
 #include "Misc/Parse.h"
@@ -45,6 +46,7 @@ AWeirdPackageCharacter::AWeirdPackageCharacter(const FObjectInitializer& ObjectI
 
 	HealthComponent = CreateDefaultSubobject<UPlayerHealthComponent>(TEXT("HealthComponent"));
 	HealthComponent->OnDowned.AddDynamic(this, &AWeirdPackageCharacter::HandlePlayerDowned);
+	StatsComponent = CreateDefaultSubobject<UCourierStatsComponent>(TEXT("CourierStats"));
 	PackagePhysicsHandle = CreateDefaultSubobject<UPhysicsHandleComponent>(TEXT("PackagePhysicsHandle"));
 	// Retained only so pre-existing Blueprint assets referencing this component remain valid.
 	// Actual carrying is DriveHeldPackage (bounded force toward PackageCarryAnchor), not this handle.
@@ -432,6 +434,11 @@ void AWeirdPackageCharacter::SetSprinting(bool bNewSprinting)
 	}
 
 	if (HealthComponent && HealthComponent->bIsDowned)
+	{
+		bNewSprinting = false;
+	}
+	// Too tired to start (the owner sees its own stamina; the server checks again).
+	if (bNewSprinting && !bIsSprinting && StatsComponent && !StatsComponent->HasStaminaToSprint())
 	{
 		bNewSprinting = false;
 	}
@@ -1823,8 +1830,55 @@ void AWeirdPackageCharacter::ServerStoreHeldPackageInCargo_Implementation(ADeliv
 
 void AWeirdPackageCharacter::ServerSetSprinting_Implementation(bool bNewSprinting)
 {
-	bIsSprinting = !(HealthComponent && HealthComponent->bIsDowned) && bNewSprinting;
+	const bool bTooTired = bNewSprinting && !bIsSprinting && StatsComponent && !StatsComponent->HasStaminaToSprint();
+	bIsSprinting = !(HealthComponent && HealthComponent->bIsDowned) && bNewSprinting && !bTooTired;
 	ApplyMovementSpeed();
+	if (bNewSprinting && !bIsSprinting)
+	{
+		// The replicated value did not change, so tell the owner to undo its local sprint.
+		ClientCancelSprint();
+	}
+}
+
+void AWeirdPackageCharacter::ClientCancelSprint_Implementation()
+{
+	bIsSprinting = false;
+	ApplyMovementSpeed();
+}
+
+void AWeirdPackageCharacter::StopSprintingFromServer()
+{
+	if (!HasAuthority() || !bIsSprinting)
+	{
+		return;
+	}
+	bIsSprinting = false;
+	ApplyMovementSpeed();
+	ForceNetUpdate();
+}
+
+bool AWeirdPackageCharacter::CanJumpInternal_Implementation() const
+{
+	return Super::CanJumpInternal_Implementation() && (!StatsComponent || StatsComponent->HasStaminaToJump());
+}
+
+void AWeirdPackageCharacter::OnJumped_Implementation()
+{
+	Super::OnJumped_Implementation();
+	if (HasAuthority() && StatsComponent)
+	{
+		StatsComponent->ConsumeJumpStamina();
+	}
+}
+
+void AWeirdPackageCharacter::PossessedBy(AController* NewController)
+{
+	Super::PossessedBy(NewController);
+	// Shop upgrades and heal kits bought earlier in this run (kept across map travel by the GameInstance).
+	if (StatsComponent)
+	{
+		StatsComponent->LoadRunState();
+	}
 }
 
 void AWeirdPackageCharacter::ServerSetFlashlight_Implementation(bool bNewFlashlightOn)
@@ -1858,7 +1912,8 @@ void AWeirdPackageCharacter::ApplyMovementSpeed()
 {
 	if (UCharacterMovementComponent* MovementComponent = GetCharacterMovement())
 	{
-		MovementComponent->MaxWalkSpeed = bIsSprinting ? SprintSpeed : WalkSpeed;
+		const float SpeedMultiplier = StatsComponent ? StatsComponent->GetSpeedMultiplier() : 1.0f;
+		MovementComponent->MaxWalkSpeed = (bIsSprinting ? SprintSpeed : WalkSpeed) * SpeedMultiplier;
 	}
 }
 

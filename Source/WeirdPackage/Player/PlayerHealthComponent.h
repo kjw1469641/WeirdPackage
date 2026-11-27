@@ -18,7 +18,8 @@ class WEIRDPACKAGE_API UPlayerHealthComponent : public UActorComponent
 public:
 	UPlayerHealthComponent();
 
-	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Health", meta = (ClampMin = "1.0"))
+	/** Base value in the blueprint; the courier's health upgrades raise it at runtime (replicated for the HUD). */
+	UPROPERTY(EditDefaultsOnly, Replicated, BlueprintReadOnly, Category = "Health", meta = (ClampMin = "1.0"))
 	float MaxHealth = 100.0f;
 
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, ReplicatedUsing = OnRep_CurrentHealth, Category = "Health")
@@ -39,6 +40,13 @@ public:
 
 	UFUNCTION(BlueprintCallable, Category = "Health")
 	void ResetHealth();
+
+	/** Server: restores health (not while downed) and returns the amount actually healed. */
+	UFUNCTION(BlueprintCallable, Category = "Health")
+	float Heal(float Amount);
+
+	/** Server: changes the maximum; the gained amount is also added to current health. */
+	void SetMaxHealth(float NewMaxHealth);
 
 	virtual void BeginPlay() override;
 	virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;

@@ -19,6 +19,7 @@
 #include "WeirdPackage/Gameplay/Data/PackageDefinition.h"
 #include "WeirdPackage/Gameplay/DeliveryPackage.h"
 #include "WeirdPackage/Player/PlayerHealthComponent.h"
+#include "WeirdPackage/Player/CourierStatsComponent.h"
 #include "WeirdPackage/Player/WeirdPackageCharacter.h"
 #include "WeirdPackage/UI/ViewModels/DeliveryHUDViewModel.h"
 
@@ -38,6 +39,7 @@ namespace PaperHUD
 	const FLinearColor Shadow = FLinearColor(0.0f, 0.0f, 0.0f, 0.28f);
 	const FLinearColor Clear = FLinearColor(0.0f, 0.0f, 0.0f, 0.0f);
 	constexpr int32 HealthBlockCount = 5;
+	constexpr int32 StaminaBlockCount = 10;
 }
 
 void UDeliveryPaperHUDWidget::SetViewModel(UDeliveryHUDViewModel* InViewModel)
@@ -197,6 +199,11 @@ void UDeliveryPaperHUDWidget::BuildSlip(UCanvasPanel* Root)
 	{
 		PendingSlot->SetPadding(FMargin(0.0f, 6.0f, 0.0f, 0.0f));
 	}
+	MoneyText = MakeText(FText::GetEmpty(), 18, Ink, true);
+	if (UVerticalBoxSlot* MoneySlot = Lines->AddChildToVerticalBox(MoneyText))
+	{
+		MoneySlot->SetPadding(FMargin(0.0f, 2.0f, 0.0f, 0.0f));
+	}
 
 	UWidget* SlipWithShadow = WithShadow(WidgetTree, Width);
 	SlipWithShadow->SetRenderTransformAngle(-1.5f);
@@ -231,8 +238,42 @@ void UDeliveryPaperHUDWidget::BuildHealth(UCanvasPanel* Root)
 {
 	using namespace PaperHUD;
 	UBorder* Strip = MakePaper(Paper, FMargin(18.0f, 10.0f, 20.0f, 10.0f));
+	UVerticalBox* Rows = WidgetTree->ConstructWidget<UVerticalBox>(UVerticalBox::StaticClass());
+	Strip->SetContent(Rows);
 	UHorizontalBox* Row = WidgetTree->ConstructWidget<UHorizontalBox>(UHorizontalBox::StaticClass());
-	Strip->SetContent(Row);
+	Rows->AddChildToVerticalBox(Row);
+
+	// Stamina: small ink blocks under the health blocks, and the heal kits carried.
+	UHorizontalBox* StaminaRow = WidgetTree->ConstructWidget<UHorizontalBox>(UHorizontalBox::StaticClass());
+	if (UVerticalBoxSlot* StaminaRowSlot = Rows->AddChildToVerticalBox(StaminaRow))
+	{
+		StaminaRowSlot->SetPadding(FMargin(0.0f, 6.0f, 0.0f, 0.0f));
+	}
+	if (UHorizontalBoxSlot* StaminaLabelSlot = StaminaRow->AddChildToHorizontalBox(MakeText(LOCTEXT("Stamina", "스태미나"), 18, Ink)))
+	{
+		StaminaLabelSlot->SetVerticalAlignment(VAlign_Center);
+		StaminaLabelSlot->SetPadding(FMargin(0.0f, 0.0f, 10.0f, 0.0f));
+	}
+	for (int32 Index = 0; Index < StaminaBlockCount; ++Index)
+	{
+		USizeBox* BlockSize = WidgetTree->ConstructWidget<USizeBox>(USizeBox::StaticClass());
+		BlockSize->SetWidthOverride(11.0f);
+		BlockSize->SetHeightOverride(12.0f);
+		UBorder* Block = MakePaper(Ink, FMargin(0.0f));
+		BlockSize->SetContent(Block);
+		StaminaBlocks.Add(Block);
+		if (UHorizontalBoxSlot* BlockSlot = StaminaRow->AddChildToHorizontalBox(BlockSize))
+		{
+			BlockSlot->SetVerticalAlignment(VAlign_Center);
+			BlockSlot->SetPadding(FMargin(0.0f, 0.0f, 3.0f, 0.0f));
+		}
+	}
+	KitText = MakeText(FText::GetEmpty(), 18, FadedInk);
+	if (UHorizontalBoxSlot* KitSlot = StaminaRow->AddChildToHorizontalBox(KitText))
+	{
+		KitSlot->SetVerticalAlignment(VAlign_Center);
+		KitSlot->SetPadding(FMargin(12.0f, 0.0f, 0.0f, 0.0f));
+	}
 	if (UHorizontalBoxSlot* LabelSlot = Row->AddChildToHorizontalBox(MakeText(LOCTEXT("Health", "체력"), 18, Ink)))
 	{
 		LabelSlot->SetVerticalAlignment(VAlign_Center);
@@ -443,6 +484,7 @@ void UDeliveryPaperHUDWidget::RefreshSlip()
 			? FText::Format(LOCTEXT("PendingMinus", "대기 평점 -{0}"), DeltaNumber)
 			: FText::Format(LOCTEXT("PendingZero", "대기 평점 {0}"), DeltaNumber));
 	SetTextIfChanged(StampText, FText::Format(LOCTEXT("Stamp", "평점\n{0}"), FText::AsNumber(GameState->TeamRating, &OneDecimal)));
+	SetTextIfChanged(MoneyText, FText::Format(LOCTEXT("SlipMoney", "팀 지갑 {0}"), FText::AsNumber(GameState->TeamMoney)));
 }
 
 void UDeliveryPaperHUDWidget::RefreshHealth()
@@ -467,6 +509,24 @@ void UDeliveryPaperHUDWidget::RefreshHealth()
 	if (DownedText->GetVisibility() != DownedVisibility)
 	{
 		DownedText->SetVisibility(DownedVisibility);
+	}
+
+	if (const UCourierStatsComponent* Stats = Courier->StatsComponent.Get())
+	{
+		const float MaxStamina = Stats->GetMaxStamina();
+		const float StaminaShare = MaxStamina > 0.0f ? FMath::Clamp(Stats->Stamina / MaxStamina, 0.0f, 1.0f) : 0.0f;
+		const int32 StaminaFilled = FMath::CeilToInt(StaminaShare * PaperHUD::StaminaBlockCount);
+		if (StaminaFilled != LastStaminaBlocks)
+		{
+			LastStaminaBlocks = StaminaFilled;
+			for (int32 Index = 0; Index < StaminaBlocks.Num(); ++Index)
+			{
+				StaminaBlocks[Index]->SetRenderOpacity(Index < StaminaFilled ? 1.0f : 0.2f);
+			}
+		}
+		SetTextIfChanged(KitText, Stats->Upgrades.HealKits > 0
+			? FText::Format(LOCTEXT("HealKits", "[H] 회복 키트 {0}"), Stats->Upgrades.HealKits)
+			: FText::GetEmpty());
 	}
 }
 

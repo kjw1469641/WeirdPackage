@@ -63,6 +63,10 @@ void UWeirdPackageGameInstance::StoreTeamRating(float NewTeamRating)
 void UWeirdPackageGameInstance::ResetRun()
 {
 	bHasStoredTeamRating = false;
+	// Shop: money and every courier's upgrades start over with the run.
+	TeamMoney = 0;
+	LastRoundEarnings = 0;
+	CourierUpgrades.Reset();
 	DeliveryRoundNumber = 1;
 	RoundWorldSeed = 0;
 	bDebugStartRoundApplied = false;

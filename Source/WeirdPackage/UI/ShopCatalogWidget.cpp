@@ -1,0 +1,286 @@
+// Copyright Epic Games, Inc. All Rights Reserved.
+
+#include "ShopCatalogWidget.h"
+
+#include "Brushes/SlateColorBrush.h"
+#include "Brushes/SlateNoResource.h"
+#include "Brushes/SlateRoundedBoxBrush.h"
+#include "Engine/Font.h"
+#include "Engine/World.h"
+#include "Styling/CoreStyle.h"
+#include "Widgets/Input/SButton.h"
+#include "Widgets/Layout/SBorder.h"
+#include "Widgets/Layout/SBox.h"
+#include "Widgets/Layout/SScrollBox.h"
+#include "Widgets/SBoxPanel.h"
+#include "Widgets/SOverlay.h"
+#include "Widgets/Text/STextBlock.h"
+#include "WeirdPackage/Core/WeirdPackageGameState.h"
+#include "WeirdPackage/Gameplay/Data/ShopItemDefinition.h"
+#include "WeirdPackage/Gameplay/Shop/ShopCatalogTerminal.h"
+#include "WeirdPackage/Player/CourierStatsComponent.h"
+#include "WeirdPackage/Player/WeirdPackageCharacter.h"
+
+#define LOCTEXT_NAMESPACE "ShopCatalog"
+
+namespace ShopLook
+{
+	const FLinearColor Board = FLinearColor::FromSRGBColor(FColor(138, 106, 69));
+	const FLinearColor Metal = FLinearColor::FromSRGBColor(FColor(176, 182, 187));
+	const FLinearColor Paper = FLinearColor::FromSRGBColor(FColor(243, 236, 216));
+	const FLinearColor Ink = FLinearColor::FromSRGBColor(FColor(43, 38, 32));
+	const FLinearColor FadedInk = FLinearColor::FromSRGBColor(FColor(107, 97, 83));
+	const FLinearColor Rule = FLinearColor::FromSRGBColor(FColor(216, 204, 176));
+	const FLinearColor Red = FLinearColor::FromSRGBColor(FColor(200, 53, 44));
+	const FLinearColor Green = FLinearColor::FromSRGBColor(FColor(61, 122, 58));
+}
+
+FSlateFontInfo UShopCatalogWidget::MakeFont(UFont* FontObject, int32 Size, bool bBold) const
+{
+	if (FontObject)
+	{
+		return FSlateFontInfo(FontObject, Size, bBold ? TEXT("Bold") : TEXT("Regular"));
+	}
+	return FCoreStyle::GetDefaultFontStyle(bBold ? "Bold" : "Regular", Size);
+}
+
+void UShopCatalogWidget::SetStatus(const FText& Message, bool bGood)
+{
+	StatusText = Message;
+	bStatusGood = bGood;
+}
+
+void UShopCatalogWidget::ReleaseSlateResources(bool bReleaseChildren)
+{
+	Super::ReleaseSlateResources(bReleaseChildren);
+	PanelRoot.Reset();
+}
+
+int32 UShopCatalogWidget::GetTeamMoney() const
+{
+	const AWeirdPackageGameState* GameState = GetWorld() ? GetWorld()->GetGameState<AWeirdPackageGameState>() : nullptr;
+	return GameState ? GameState->TeamMoney : 0;
+}
+
+FText UShopCatalogWidget::GetOwnedText(const UShopItemDefinition* Item) const
+{
+	const AWeirdPackageCharacter* Courier = Cast<AWeirdPackageCharacter>(GetOwningPlayerPawn());
+	const UCourierStatsComponent* Stats = Courier ? Courier->StatsComponent.Get() : nullptr;
+	if (!Item || !Stats)
+	{
+		return FText::GetEmpty();
+	}
+	switch (Item->Effect)
+	{
+	case EShopItemEffect::HealthUpgrade:
+		return FText::Format(LOCTEXT("Level", "내 단계 {0}/{1}"), Stats->Upgrades.HealthLevel, Item->MaxCount);
+	case EShopItemEffect::StaminaUpgrade:
+		return FText::Format(LOCTEXT("Level", "내 단계 {0}/{1}"), Stats->Upgrades.StaminaLevel, Item->MaxCount);
+	case EShopItemEffect::SpeedUpgrade:
+		return FText::Format(LOCTEXT("Level", "내 단계 {0}/{1}"), Stats->Upgrades.SpeedLevel, Item->MaxCount);
+	case EShopItemEffect::HealKit:
+		return FText::Format(LOCTEXT("Kits", "보유 {0}/{1}"), Stats->Upgrades.HealKits, Item->MaxCount);
+	}
+	return FText::GetEmpty();
+}
+
+TSharedRef<SWidget> UShopCatalogWidget::MakeItemRow(UShopItemDefinition* Item)
+{
+	TWeakObjectPtr<UShopItemDefinition> WeakItem(Item);
+	const FLinearColor Swatch = Item->BoxColor;
+	return SNew(SVerticalBox)
+		+ SVerticalBox::Slot().AutoHeight().Padding(0.0f, 10.0f)
+		[
+			SNew(SHorizontalBox)
+			// Box colour, so the player knows which box on the floor is which.
+			+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Top).Padding(0.0f, 8.0f, 14.0f, 0.0f)
+			[
+				SNew(SBox).WidthOverride(18.0f).HeightOverride(18.0f)
+				[
+					SNew(SBorder).BorderImage(FCoreStyle::Get().GetBrush("WhiteBrush")).BorderBackgroundColor(FSlateColor(Swatch))
+				]
+			]
+			+ SHorizontalBox::Slot().FillWidth(1.0f).VAlign(VAlign_Center)
+			[
+				SNew(SVerticalBox)
+				+ SVerticalBox::Slot().AutoHeight()
+				[
+					SNew(SHorizontalBox)
+					+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Bottom)
+					[
+						SNew(STextBlock).Text(Item->DisplayName).Font(MakeFont(LoadedBodyFont, 24, true)).ColorAndOpacity(FSlateColor(ShopLook::Ink))
+					]
+					+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Bottom).Padding(12.0f, 0.0f, 0.0f, 3.0f)
+					[
+						SNew(STextBlock).Text(Item->CategoryName).Font(MakeFont(LoadedBodyFont, 14, false)).ColorAndOpacity(FSlateColor(ShopLook::FadedInk))
+					]
+				]
+				+ SVerticalBox::Slot().AutoHeight()
+				[
+					SNew(STextBlock).Text(Item->Description).Font(MakeFont(LoadedBodyFont, 16, false)).ColorAndOpacity(FSlateColor(ShopLook::FadedInk))
+					.AutoWrapText(true)
+				]
+			]
+			+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(16.0f, 0.0f)
+			[
+				SNew(SBox).WidthOverride(110.0f)
+				[
+					SNew(STextBlock).Font(MakeFont(LoadedBodyFont, 17, false)).ColorAndOpacity(FSlateColor(ShopLook::Ink))
+					.Justification(ETextJustify::Center)
+					.Text_Lambda([this, WeakItem]() { return GetOwnedText(WeakItem.Get()); })
+				]
+			]
+			+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(0.0f, 0.0f, 16.0f, 0.0f)
+			[
+				SNew(SBox).WidthOverride(90.0f)
+				[
+					SNew(STextBlock).Text(FText::AsNumber(Item->Price)).Font(MakeFont(LoadedPenFont, 40, false))
+					.Justification(ETextJustify::Right)
+					.ColorAndOpacity_Lambda([this, WeakItem]()
+					{
+						const bool bAffordable = WeakItem.IsValid() && GetTeamMoney() >= WeakItem->Price;
+						return FSlateColor(bAffordable ? ShopLook::Red : ShopLook::FadedInk);
+					})
+				]
+			]
+			+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)
+			[
+				SNew(SButton)
+				.ButtonStyle(&OrderButton)
+				.ContentPadding(FMargin(18.0f, 6.0f))
+				.IsEnabled_Lambda([this, WeakItem]() { return WeakItem.IsValid() && GetTeamMoney() >= WeakItem->Price; })
+				.OnClicked_Lambda([this, WeakItem]()
+				{
+					if (WeakItem.IsValid() && OnOrder)
+					{
+						OnOrder(WeakItem.Get());
+					}
+					return FReply::Handled();
+				})
+				[
+					SNew(STextBlock).Text(LOCTEXT("Order", "주문")).Font(MakeFont(LoadedBodyFont, 20, true)).ColorAndOpacity(FSlateColor(ShopLook::Ink))
+				]
+			]
+		]
+		+ SVerticalBox::Slot().AutoHeight()[SNew(SBox).HeightOverride(2.0f)[SNew(SBorder).BorderImage(&RuleBrush)]];
+}
+
+TSharedRef<SWidget> UShopCatalogWidget::RebuildWidget()
+{
+	LoadedBodyFont = BodyFont.LoadSynchronous();
+	LoadedPenFont = PenFont.LoadSynchronous();
+	DimBrush = FSlateColorBrush(FLinearColor(0.0f, 0.0f, 0.0f, 0.4f));
+	PaperBrush = FSlateColorBrush(ShopLook::Paper);
+	BoardBrush = FSlateRoundedBoxBrush(ShopLook::Board, 14.0f);
+	ClipBrush = FSlateRoundedBoxBrush(ShopLook::Metal, 8.0f);
+	ShadowBrush = FSlateColorBrush(FLinearColor(0.0f, 0.0f, 0.0f, 0.32f));
+	RuleBrush = FSlateColorBrush(ShopLook::Rule);
+	OrderButton = FButtonStyle()
+		.SetNormal(FSlateRoundedBoxBrush(FLinearColor(0.0f, 0.0f, 0.0f, 0.0f), 6.0f, ShopLook::Ink, 2.0f))
+		.SetHovered(FSlateRoundedBoxBrush(FLinearColor(0.78f, 0.21f, 0.17f, 0.18f), 6.0f, ShopLook::Red, 2.0f))
+		.SetPressed(FSlateRoundedBoxBrush(FLinearColor(0.78f, 0.21f, 0.17f, 0.32f), 6.0f, ShopLook::Red, 2.0f))
+		.SetDisabled(FSlateRoundedBoxBrush(FLinearColor(0.0f, 0.0f, 0.0f, 0.06f), 6.0f, ShopLook::Rule, 2.0f))
+		.SetNormalPadding(FMargin(0.0f)).SetPressedPadding(FMargin(0.0f));
+	CloseButton = FButtonStyle().SetNormal(FSlateNoResource())
+		.SetHovered(FSlateColorBrush(FLinearColor(0.78f, 0.21f, 0.17f, 0.14f)))
+		.SetPressed(FSlateColorBrush(FLinearColor(0.78f, 0.21f, 0.17f, 0.28f)))
+		.SetDisabled(FSlateNoResource()).SetNormalPadding(FMargin(0.0f)).SetPressedPadding(FMargin(0.0f));
+
+	TSharedRef<SVerticalBox> Rows = SNew(SVerticalBox);
+	if (const AShopCatalogTerminal* ShopTerminal = Terminal.Get())
+	{
+		for (UShopItemDefinition* Item : ShopTerminal->CatalogItems)
+		{
+			if (Item)
+			{
+				Rows->AddSlot().AutoHeight()[MakeItemRow(Item)];
+			}
+		}
+	}
+
+	TSharedRef<SVerticalBox> Sheet = SNew(SVerticalBox)
+		+ SVerticalBox::Slot().AutoHeight()
+		[
+			SNew(SHorizontalBox)
+			+ SHorizontalBox::Slot().FillWidth(1.0f).VAlign(VAlign_Bottom)
+			[
+				SNew(STextBlock).Text(LOCTEXT("Title", "주문 카탈로그")).Font(MakeFont(LoadedPenFont, 64, false)).ColorAndOpacity(FSlateColor(ShopLook::Red))
+			]
+			+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Bottom).Padding(0.0f, 0.0f, 0.0f, 10.0f)
+			[
+				SNew(STextBlock).Font(MakeFont(LoadedBodyFont, 26, true)).ColorAndOpacity(FSlateColor(ShopLook::Ink))
+				.Text_Lambda([this]() { return FText::Format(LOCTEXT("Money", "팀 지갑  {0}"), FText::AsNumber(GetTeamMoney())); })
+			]
+		]
+		+ SVerticalBox::Slot().AutoHeight().Padding(0.0f, 0.0f, 0.0f, 6.0f)
+		[
+			SNew(STextBlock).Font(MakeFont(LoadedBodyFont, 16, false)).ColorAndOpacity(FSlateColor(ShopLook::FadedInk))
+			.Text(LOCTEXT("Note", "돈은 팀이 같이 씁니다. 주문한 상자는 옆에 나오고, 연 사람이 가집니다. 게임 오버면 처음부터."))
+			.AutoWrapText(true)
+		]
+		+ SVerticalBox::Slot().AutoHeight()[SNew(SBox).HeightOverride(3.0f)[SNew(SBorder).BorderImage(&ShadowBrush)]]
+		+ SVerticalBox::Slot().FillHeight(1.0f)
+		[
+			SNew(SScrollBox) + SScrollBox::Slot()[Rows]
+		]
+		+ SVerticalBox::Slot().AutoHeight().Padding(0.0f, 12.0f, 0.0f, 0.0f)
+		[
+			SNew(SHorizontalBox)
+			+ SHorizontalBox::Slot().FillWidth(1.0f).VAlign(VAlign_Center)
+			[
+				SNew(STextBlock).Font(MakeFont(LoadedBodyFont, 18, true))
+				.Text_Lambda([this]() { return StatusText; })
+				.ColorAndOpacity_Lambda([this]() { return FSlateColor(bStatusGood ? ShopLook::Green : ShopLook::Red); })
+			]
+			+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)
+			[
+				SNew(SButton)
+				.ButtonStyle(&CloseButton)
+				.ContentPadding(FMargin(14.0f, 6.0f))
+				.OnClicked_Lambda([this]()
+				{
+					if (OnClose)
+					{
+						OnClose();
+					}
+					return FReply::Handled();
+				})
+				[
+					SNew(STextBlock).Text(LOCTEXT("Close", "닫기 [Esc]")).Font(MakeFont(LoadedBodyFont, 20, true)).ColorAndOpacity(FSlateColor(ShopLook::Ink))
+				]
+			]
+		];
+
+	// Clipboard: brown board, metal clip at the top, paper sheet.
+	PanelRoot = SNew(SBorder)
+		.BorderImage(&DimBrush)
+		.HAlign(HAlign_Center)
+		.VAlign(VAlign_Center)
+		[
+			SNew(SBox)
+			.WidthOverride(980.0f)
+			.HeightOverride(860.0f)
+			.RenderTransform(FSlateRenderTransform(FQuat2D(FMath::DegreesToRadians(1.0f))))
+			.RenderTransformPivot(FVector2D(0.5f, 0.5f))
+			[
+				SNew(SOverlay)
+				+ SOverlay::Slot()
+				[
+					SNew(SBorder).BorderImage(&BoardBrush).Padding(FMargin(28.0f, 56.0f, 28.0f, 28.0f))
+					[
+						SNew(SBorder).BorderImage(&ShadowBrush).Padding(FMargin(0.0f, 0.0f, 7.0f, 9.0f))
+						[
+							SNew(SBorder).BorderImage(&PaperBrush).Padding(FMargin(44.0f, 30.0f, 44.0f, 26.0f))[Sheet]
+						]
+					]
+				]
+				+ SOverlay::Slot().HAlign(HAlign_Center).VAlign(VAlign_Top).Padding(0.0f, 14.0f, 0.0f, 0.0f)
+				[
+					SNew(SBox).WidthOverride(240.0f).HeightOverride(54.0f)[SNew(SBorder).BorderImage(&ClipBrush)]
+				]
+			]
+		];
+	return PanelRoot.ToSharedRef();
+}
+
+#undef LOCTEXT_NAMESPACE

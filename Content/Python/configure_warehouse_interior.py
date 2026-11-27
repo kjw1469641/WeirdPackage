@@ -18,6 +18,8 @@ lights, no shadows) and a manual exposure post process.
   first-delivery steps (text and look from C++).
 - Test leftovers removed: the three warehouse drop-off zones, the round end zone and the placed character.
 
+2026-11-27: shop corner on the entrance wall (catalog terminal, items from configure_shop_items.py).
+
 Material instances go to /Game/Warehouse/Materials. Placed actors are labelled WH_* in the "Warehouse" outliner
 folder; re-running deletes and rebuilds them. The existing Floor actor gets the checker floor material. The sun and sky
 light are switched off (enclosed). Commandlet (editor closed). Verifies before saving; ends with [WarehouseInterior] SUCCESS.
@@ -51,6 +53,8 @@ AREAS = (
     ("Required", -700.0, "MI_WarehouseRed", "MI_WarehouseLampRed", ["Warehouse_{:02d}".format(i) for i in range(1, 13)]),
     ("Optional", 400.0, "MI_WarehouseBlue", "MI_WarehouseLampBlue", ["Warehouse_{:02d}".format(i) for i in range(13, 25)]),
 )
+SHOP_Y = -1000.0  # shop corner on the entrance (-x) wall, 7 m from the door toward the shutter side
+SHOP_ITEMS = ("DA_Shop_HealthUpgrade", "DA_Shop_StaminaUpgrade", "DA_Shop_SpeedUpgrade", "DA_Shop_HealKit")
 TEST_CLASSES = ("BP_DeliveryDropoffZone_C", "BP_DeliveryRoundEndZone_C", "BP_DeliveryCharacter_C")
 LIGHT_COLOR = unreal.Color(r=214, g=237, b=255, a=255)  # cold white
 
@@ -210,6 +214,33 @@ def build_info_board():
     return board
 
 
+def build_shop():
+    """Shop corner on the entrance wall (2026-11-27): catalog terminal (AShopCatalogTerminal) facing into the room,
+    a yellow wall panel with a lamp bar behind it and a painted pickup square where the ordered boxes drop."""
+    if not hasattr(unreal, "ShopCatalogTerminal"):
+        log("shop terminal class missing: build first (shop corner skipped)")
+        return None
+    folder = "Shop"
+    x, y = X0, SHOP_Y
+    box("Shop", folder, (x + 3, y, 150), (6, 260, 300), "MI_WarehouseYellow", collide=False)
+    box("Shop", folder, (x + 8, y, 312), (10, 200, 14), "MI_WarehouseLampGreen", shadow=False, collide=False)
+    paint("Shop", folder, x + 175, y, 200, 220, "MI_WarehouseRubber")
+    for side in (-1, 1):
+        paint("Shop", folder, x + 175, y + side * 110, 200, 8, "MI_WarehouseYellow")
+        paint("Shop", folder, x + 75 + (side + 1) * 100, y, 8, 228, "MI_WarehouseYellow")
+    terminal = actor_subsystem.spawn_actor_from_class(unreal.ShopCatalogTerminal, unreal.Vector(x + 45, y + 0, 70),
+                                                      unreal.Rotator(roll=0, pitch=0, yaw=0))
+    terminal.set_actor_label("WH_Shop_Terminal")
+    terminal.set_folder_path("Warehouse/" + folder)
+    items = [eal.load_asset("/Game/Shop/" + name) for name in SHOP_ITEMS if eal.does_asset_exist("/Game/Shop/" + name)]
+    terminal.set_editor_property("catalog_items", items)
+    for comp in terminal.get_components_by_class(unreal.StaticMeshComponent):
+        comp.set_material(0, mats["MI_WarehouseFrame"])
+    # Screen on the terminal's front face (it is 70 deep, 140 high around its origin).
+    box("Shop", folder, (x + 45 + 36, y, 112), (2, 70, 44), "MI_WarehouseLampGreen", shadow=False, collide=False)
+    return terminal
+
+
 def build_entrance():
     """The door the couriers came in by: closed, on the -x wall, opposite the shutter."""
     x = X0
@@ -298,6 +329,7 @@ def main():
     build_departure()
     build_entrance()
     build_info_board()
+    shop = build_shop()
 
     spawn_by_id = {}
     for actor in actor_subsystem.get_all_level_actors():
@@ -382,6 +414,10 @@ def main():
           and set(needed) <= set(spawn_ids) and terminal_ok and len(starts) >= 1 and not left_tests and floor_ok
           and kinds.get("Conveyor", 0) > 0 and kinds.get("Door", 0) > 0 and kinds.get("Button", 0) == 4
           and kinds.get("Board") == 1)
+    if shop is not None:
+        shop_items = len(shop.get_editor_property("catalog_items"))
+        log("shop terminal at {}, catalog items {}".format(shop.get_actor_location(), shop_items))
+        ok = ok and shop_items == len(SHOP_ITEMS)
     if not ok:
         log("FAILED: verification failed, map not saved")
         return
