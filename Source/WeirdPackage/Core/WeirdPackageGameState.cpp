@@ -39,6 +39,13 @@ void AWeirdPackageGameState::BeginPlay()
 			}
 			TeamMoney = GameInstance->GetTeamMoney();
 			LastRoundEarnings = GameInstance->GetLastRoundEarnings();
+			DeliveryDay = GameInstance->GetDeliveryRoundNumber();
+			int32 DebugDay = 0;
+			if (FParse::Value(FCommandLine::Get(), TEXT("WPTvDay="), DebugDay) && DebugDay > 0)
+			{
+				// Test aid: the warehouse TV acts as on this day (1 = training tape, later = morning briefing).
+				DeliveryDay = DebugDay;
+			}
 		}
 	}
 
@@ -185,6 +192,7 @@ void AWeirdPackageGameState::RegisterPackageForManifest(ADeliveryPackage* Packag
 	NewEntry.DisplayAddress = Package->DisplayAddress;
 	NewEntry.ExteriorLabel = Package->PackageDefinition ? Package->PackageDefinition->ExteriorLabel : FText::GetEmpty();
 	NewEntry.bRequired = Package->bRequiredForRound;
+	NewEntry.HandlingRule = Package->PackageDefinition ? Package->PackageDefinition->HandlingRule : EPackageHandlingRule::Standard;
 	NewEntry.RatingReward = Package->DeliveryRatingReward;
 	NewEntry.bLoadedForDispatch = Package->bIsLoadedForDispatch;
 	NewEntry.bDamaged = Package->bIsDamaged;
@@ -376,6 +384,7 @@ void AWeirdPackageGameState::GetLifetimeReplicatedProps(TArray<FLifetimeProperty
 	DOREPLIFETIME(AWeirdPackageGameState, WarehouseReturnVoteState);
 	DOREPLIFETIME(AWeirdPackageGameState, TeamMoney);
 	DOREPLIFETIME(AWeirdPackageGameState, LastRoundEarnings);
+	DOREPLIFETIME(AWeirdPackageGameState, DeliveryDay);
 }
 
 void AWeirdPackageGameState::OnRep_RoundRatingDelta(float PreviousDelta)

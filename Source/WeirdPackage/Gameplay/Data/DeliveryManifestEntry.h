@@ -3,6 +3,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "WeirdPackage/Gameplay/Data/PackageDefinition.h"
 #include "DeliveryManifestEntry.generated.h"
 
 /** One replicated order-book line. Small round manifests change infrequently, so a simple replicated array is sufficient. */
@@ -25,6 +26,10 @@ struct FDeliveryManifestEntry
 
 	UPROPERTY(BlueprintReadOnly, Category = "Manifest")
 	bool bRequired = false;
+
+	/** The package's handling rule (the warehouse TV's morning briefing names today's weird packages). */
+	UPROPERTY(BlueprintReadOnly, Category = "Manifest")
+	EPackageHandlingRule HandlingRule = EPackageHandlingRule::Standard;
 
 	UPROPERTY(BlueprintReadOnly, Category = "Manifest")
 	float RatingReward = 0.0f;

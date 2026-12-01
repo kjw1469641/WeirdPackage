@@ -211,6 +211,7 @@ if BOARD_STYLE:
         board.set_editor_property("screen_size", unreal.Vector2D(480, 270))
         board.set_editor_property("sections", [unreal.WarehouseBoardSection(heading=unreal.Text(h), body=unreal.Text(b))
                                                for h, b in BOARD_SECTIONS])
+        board.set_editor_property("pages", [])  # the old single-page text (the board pages since 2026-12-01)
         board.set_editor_property("look", look)
         board.set_editor_property("custom_look", True)
         board.set_editor_property("style", getattr(unreal.WarehouseBoardStyle, BOARD_STYLE))

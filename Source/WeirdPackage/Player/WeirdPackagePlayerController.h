@@ -89,6 +89,16 @@ protected:
 	/** -WPShopShot (auto test): catalog picture, an order, then the box opened by this player. */
 	void RunShopShotStep();
 	FTimerHandle ShopShotTimerHandle;
+
+	/** -WPTvShot (auto test): the warehouse TV (training tape or, with -WPTvDay=2, the briefing) from a camera in front. */
+	void RunTvShotStep();
+	FTimerHandle TvShotTimerHandle;
+	int32 TvShotStep = 0;
+
+	/** -WPBoardShot (auto test): every page of the warehouse TV from a camera in front of it. */
+	void RunBoardShotStep();
+	FTimerHandle BoardShotTimerHandle;
+	int32 BoardShotStep = 0;
 	UPROPERTY(Transient)
 	TObjectPtr<class ACameraActor> ShopShotCamera;
 	int32 ShopShotStep = 0;

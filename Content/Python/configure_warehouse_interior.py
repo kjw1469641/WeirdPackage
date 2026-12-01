@@ -19,6 +19,7 @@ lights, no shadows) and a manual exposure post process.
 - Test leftovers removed: the three warehouse drop-off zones, the round end zone and the placed character.
 
 2026-11-27: shop corner on the entrance wall (catalog terminal, items from configure_shop_items.py).
+2026-12-01: the TV is AWarehouseTv (VHS training tape on day 1, morning briefing later; art from configure_tv_tutorial_assets.py).
 
 Material instances go to /Game/Warehouse/Materials. Placed actors are labelled WH_* in the "Warehouse" outliner
 folder; re-running deletes and rebuilds them. The existing Floor actor gets the checker floor material. The sun and sky
@@ -206,12 +207,16 @@ def build_departure():
 
 
 def build_info_board():
-    """Tutorial TV (AWarehouseInfoBoard, C++ text and look), readable side (+X) turned to face the entrance."""
-    board = actor_subsystem.spawn_actor_from_class(unreal.WarehouseInfoBoard, unreal.Vector(*BOARD_LOCATION),
+    """Warehouse TV, readable side (+X) turned to face the entrance. Since 2026-12-01 the VHS training tape / morning
+    briefing (AWarehouseTv, STORY.md); before the build it falls back to the text board (AWarehouseInfoBoard)."""
+    tv_class = getattr(unreal, "WarehouseTv", None)
+    board = actor_subsystem.spawn_actor_from_class(tv_class or unreal.WarehouseInfoBoard, unreal.Vector(*BOARD_LOCATION),
                                                    unreal.Rotator(roll=0, pitch=0, yaw=180))
     board.set_actor_label("WH_Board_TV")
     board.set_folder_path("Warehouse/Departure")
-    board.set_editor_property("style", unreal.WarehouseBoardStyle.TV)
+    if tv_class is None:
+        board.set_editor_property("style", unreal.WarehouseBoardStyle.TV)
+        log("WarehouseTv class missing: build first (text board placed)")
     return board
 
 

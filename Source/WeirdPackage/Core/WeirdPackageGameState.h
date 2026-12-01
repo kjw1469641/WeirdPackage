@@ -113,6 +113,10 @@ public:
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Replicated, Category = "Delivery|Money")
 	int32 LastRoundEarnings = 0;
 
+	/** Delivery day of the run (the GameInstance round number; 1 = the first day, the TV plays the training tape). 0 until known. */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Replicated, Category = "Delivery|Round")
+	int32 DeliveryDay = 0;
+
 	/** Base pay per delivered required package. */
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Delivery|Money", meta = (ClampMin = "0"))
 	int32 RequiredDeliveryPay = 100;
