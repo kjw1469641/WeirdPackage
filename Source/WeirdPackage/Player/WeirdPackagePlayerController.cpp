@@ -32,6 +32,8 @@
 #include "WeirdPackage/Gameplay/Data/PackageDefinition.h"
 #include "Components/SpotLightComponent.h"
 #include "Camera/CameraActor.h"
+#include "WeirdPackage/Gameplay/WarehouseInfoBoard.h"
+#include "WeirdPackage/Gameplay/WarehouseTv.h"
 #include "WeirdPackage/Core/KeyBindings.h"
 #include "WeirdPackage/Player/WeirdPackageLocalPlayer.h"
 #include "InputAction.h"
@@ -60,6 +62,14 @@ void AWeirdPackagePlayerController::BeginPlay()
 		if (FParse::Param(FCommandLine::Get(), TEXT("WPJournalShot")))
 		{
 			GetWorldTimerManager().SetTimer(JournalShotTimerHandle, this, &AWeirdPackagePlayerController::RunJournalShotStep, 1.5f, true, 22.0f);
+		}
+		if (FParse::Param(FCommandLine::Get(), TEXT("WPTvShot")) && GetNetMode() == NM_Client)
+		{
+			GetWorldTimerManager().SetTimer(TvShotTimerHandle, this, &AWeirdPackagePlayerController::RunTvShotStep, 1.5f, true, 12.0f);
+		}
+		if (FParse::Param(FCommandLine::Get(), TEXT("WPBoardShot")) && GetNetMode() == NM_Client)
+		{
+			GetWorldTimerManager().SetTimer(BoardShotTimerHandle, this, &AWeirdPackagePlayerController::RunBoardShotStep, 1.5f, true, 14.0f);
 		}
 		// The shop test runs on the joining client, so the orders go through the server RPCs.
 		if (FParse::Param(FCommandLine::Get(), TEXT("WPShopShot")) && GetNetMode() == NM_Client)
@@ -434,6 +444,105 @@ void AWeirdPackagePlayerController::RunShopShotStep()
 	default:
 		GetWorldTimerManager().ClearTimer(ShopShotTimerHandle);
 		break;
+	}
+}
+
+void AWeirdPackagePlayerController::RunTvShotStep()
+{
+	AWarehouseTv* Tv = nullptr;
+	for (TActorIterator<AWarehouseTv> It(GetWorld()); It; ++It)
+	{
+		Tv = *It;
+		break;
+	}
+	const int32 Step = TvShotStep++;
+	// Tape: slides 1, 4, 7, 12. Briefing: the greeting and today's first caution.
+	const TArray<int32> Shown = (!Tv || Tv->IsPlayingTape()) ? TArray<int32>{ 0, 3, 6, 11 } : TArray<int32>{ 0, 2 };
+	if (!Tv || Step > Shown.Num() * 2)
+	{
+		if (!Tv)
+		{
+			UE_LOG(LogTemp, Warning, TEXT("[TvShot] no WarehouseTv in this map"));
+		}
+		GetWorldTimerManager().ClearTimer(TvShotTimerHandle);
+		if (ShopShotCamera)
+		{
+			SetViewTarget(GetPawn());
+			ShopShotCamera->Destroy();
+			ShopShotCamera = nullptr;
+		}
+		return;
+	}
+	if (Step == 0)
+	{
+		const FVector Front = Tv->GetActorForwardVector();
+		const FVector From = Tv->GetActorLocation() + Front * 450.0f - FVector(0.0f, 0.0f, 40.0f);
+		ShopShotCamera = GetWorld()->SpawnActor<ACameraActor>(From, (Tv->GetActorLocation() - From).Rotation());
+		if (ShopShotCamera)
+		{
+			SetViewTarget(ShopShotCamera);
+		}
+		UE_LOG(LogTemp, Display, TEXT("[TvShot] %s, %d lines"), Tv->IsPlayingTape() ? TEXT("tape") : TEXT("briefing"), Tv->GetLineCount());
+		return;
+	}
+	const int32 ShotIndex = (Step - 1) / 2;
+	const int32 Line = Shown[ShotIndex];
+	if (Step % 2 == 1)
+	{
+		Tv->DebugShowLine(Line);
+	}
+	else
+	{
+		const FString Path = FString::Printf(TEXT("E:/unreal/.wp-claude/scratch/fpshots/tv_%s_%02d.png"),
+			Tv->IsPlayingTape() ? TEXT("tape") : TEXT("brief"), Line + 1);
+		FScreenshotRequest::RequestScreenshot(Path, false, false);
+		UE_LOG(LogTemp, Display, TEXT("[TvShot] SHOT %s"), *Path);
+	}
+}
+
+void AWeirdPackagePlayerController::RunBoardShotStep()
+{
+	AWarehouseInfoBoard* Board = nullptr;
+	for (TActorIterator<AWarehouseInfoBoard> It(GetWorld()); It; ++It)
+	{
+		Board = *It;
+		break;
+	}
+	const int32 Step = BoardShotStep++;
+	if (!Board || Step > Board->GetPageCount() * 2 + 1)
+	{
+		GetWorldTimerManager().ClearTimer(BoardShotTimerHandle);
+		if (ShopShotCamera)
+		{
+			SetViewTarget(GetPawn());
+			ShopShotCamera->Destroy();
+			ShopShotCamera = nullptr;
+		}
+		return;
+	}
+	if (Step == 0)
+	{
+		// A camera 4.5 m in front of the board's readable side (+X), at its height.
+		const FVector Front = Board->GetActorForwardVector();
+		const FVector From = Board->GetActorLocation() + Front * 450.0f - FVector(0.0f, 0.0f, 40.0f);
+		ShopShotCamera = GetWorld()->SpawnActor<ACameraActor>(From, (Board->GetActorLocation() - From).Rotation());
+		if (ShopShotCamera)
+		{
+			SetViewTarget(ShopShotCamera);
+		}
+		return;
+	}
+	// Odd steps show a page, even steps take its picture.
+	const int32 PageIndex = (Step - 1) / 2;
+	if (Step % 2 == 1)
+	{
+		Board->ShowPage(PageIndex);
+	}
+	else
+	{
+		const FString Path = FString::Printf(TEXT("E:/unreal/.wp-claude/scratch/fpshots/board_page%d.png"), PageIndex + 1);
+		FScreenshotRequest::RequestScreenshot(Path, false, false);
+		UE_LOG(LogTemp, Display, TEXT("[BoardShot] SHOT %s"), *Path);
 	}
 }
 

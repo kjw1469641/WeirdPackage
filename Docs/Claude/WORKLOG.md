@@ -658,10 +658,37 @@
   - 확인: `-WPPauseShot -WPKeyTest` 2인 자동 테스트. 매핑 R·Ctrl, 안내 문구 [R]·[K], 맵 이동 뒤에도 적용, 기존 흐름 통과.
   - 주의
     - 엔진이 종료할 때 GameUserSettings를 저장해서 테스트 키가 `Saved/Config/WindowsEditor/GameUserSettings.ini`에 남았다. 그 줄은 지웠다.
-    - 테스트가 키를 되돌리는 코드(일시정지 사진 6단계)는 **다음 빌드에 들어간다.** 그 전에 `-WPKeyTest`를 다시 돌리면 ini에서 `KeyOverrides=` 줄을 지울 것.
+    - 테스트가 키를 되돌리는 코드(일시정지 사진 6단계)는 12-01 TV 작업 빌드에 들어갔다(그 뒤로 `-WPKeyTest`를 실제로 돌려 보지는 않았다).
+  - 남은 것: PIE에서 직접 바꿔 보기(맞바꾸기, Esc 취소, 바꾼 키로 실제 조작).
+
+  TV 안내판 다시 쓰기(2026-12-01, 개발 일지 `2026-12-01_tv-board-pages.md`):
+  - 쪽 구성: 1쪽 첫 배송·평점과 수당, 2쪽 이상한 택배·조작, 3쪽 창고 상점·도구.
+  - `Pages`와 `PageSeconds` 15초로 넘긴다. 제목 옆에 1/3을 붙인다. 키는 괄호로 적어서 바뀐 키로 보인다.
+  - 글자는 소제목 52, 본문 42다.
+  - 빌드는 진우가 했다(3회).
+  - 확인: `-WPBoardShot`으로 세 쪽을 게임 화면으로 찍었고, 줄 끊김도 없앴다.
+  - 남은 것: PIE에서 넘김 보기, 바뀐 키 표시 보기.
+  - 진우는 이걸 보고 "가독성이 별로"라며 스토리로 설명하자고 했다. 아래 스토리 TV로 바꿨다. 창고에는 이제 `AWarehouseTv`가 있고, `AWarehouseInfoBoard`(세 쪽)는 코드에만 남아 있다.
+
+  스토리와 창고 TV(2026-12-01, `Docs/Claude/STORY.md`, 개발 일지 `2026-12-01_story-tv.md`, 진우: "나중에 다듬기로 하고" 올림):
+  - 진우가 정한 것
+    - 바탕은 새벽에만 있는 동네(새벽동), 분위기는 코믹 위주.
+    - 첫날 TV는 소리 있는 발표식 튜토리얼, 둘째 날부터는 아침 조회. 자리마다 안내문, 일지에 업무 수첩.
+    - 발표는 A VHS 교육 테이프, 목소리는 뽀로롱. 초안은 "이대로 진행".
+  - 만든 것
+    - `AWarehouseTv`와 `UWarehouseTvWidget`: 첫날 12장 교육 영상(타자 자막, 뽀로롱·띵동·징글), 2일차부터 조회.
+    - GameState `DeliveryDay`와 `-WPTvDay`, 매니페스트 `HandlingRule`.
+    - 그림과 소리 원본은 `SourceArt/tv_tutorial`이다. `make_tv_tutorial_art.py`로 만들고 `render_tv_tutorial_art.ps1`로 찍는다.
+    - 가져오기는 `configure_tv_tutorial_assets.py`를 `run_tv_tutorial_assets_editor.py`(에디터 실행)로 돌린다. `/Game/UI/TvTutorial`에 텍스처 14, 소리 3, `M_TvScreen`(발광, `ScreenGain` 3)이 들어간다. 이 스크립트는 커맨드릿에서 Slate assert로 멈춘다.
+  - 빌드는 진우가 했다(3회).
+  - 확인
+    - `-WPTvShot`으로 교육 영상 1·4·7·12장을, `-WPTvDay=2`로 조회 화면을 게임 화면으로 찍었다.
+    - 밝기는 흰 글자 134 → 194.
   - 남은 것
-    - PIE에서 직접 바꿔 보기(맞바꾸기, Esc 취소, 바꾼 키로 실제 조작).
-    - TV 안내판의 키 글자.
+    - **다음 단계:** 자리마다 안내문, 일지 업무 수첩(STORY.md 5·6절).
+    - PIE에서 소리 듣기(자동 테스트는 -nosound).
+    - 조회 메모에 특산 택배가 두 종류 이상이면 매점 소식 줄이 잘린다.
+    - 메인 메뉴 맵 TV.
 
 ### 2인 멀티 자동 테스트 (빌드·실행 완료, 커밋 안 함, 2026-11-18)
 - **실행 방법**: `Scripts/run_autotest.ps1`. 에디터를 끄고 실행한다. 창 없는 리슨 서버(DeliveryTestMap, 포트 7787)와 클라이언트 프로세스를 띄우고, 로그는 `Saved/Logs/AutoTest_Server.log`, `AutoTest_Client.log`에 남는다. 결과 줄은 `[WPAutoTest]`이고 `RESULT`, `FAIL`로 찾는다. 한 번에 약 2분 걸린다.
