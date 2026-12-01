@@ -3,6 +3,8 @@
 #include "WeirdPackagePlayerController.h"
 
 #include "Blueprint/UserWidget.h"
+#include "Components/CapsuleComponent.h"
+#include "Engine/Engine.h"
 #include "GameFramework/PawnMovementComponent.h"
 #include "GameFramework/PlayerInput.h"
 #include "TimerManager.h"
@@ -22,6 +24,7 @@
 #include "WeirdPackage/UI/ViewModels/DeliveryHUDViewModel.h"
 #include "WeirdPackage/Gameplay/DeliveryRoundEndZone.h"
 #include "WeirdPackage/Gameplay/Vehicles/DeliveryTruck.h"
+#include "WeirdPackage/Gameplay/Vehicles/DeliveryHandCart.h"
 #include "WeirdPackage/Gameplay/Data/ShopItemDefinition.h"
 #include "WeirdPackage/Gameplay/Shop/ShopCatalogTerminal.h"
 #include "WeirdPackage/Gameplay/Shop/ShopItemBox.h"
@@ -71,6 +74,10 @@ void AWeirdPackagePlayerController::BeginPlay()
 		if (FParse::Param(FCommandLine::Get(), TEXT("WPBoardShot")) && GetNetMode() == NM_Client)
 		{
 			GetWorldTimerManager().SetTimer(BoardShotTimerHandle, this, &AWeirdPackagePlayerController::RunBoardShotStep, 1.5f, true, 14.0f);
+		}
+		if (FParse::Param(FCommandLine::Get(), TEXT("WPCartShot")) && GetNetMode() == NM_Client)
+		{
+			GetWorldTimerManager().SetTimer(CartShotTimerHandle, this, &AWeirdPackagePlayerController::RunCartShotStep, 1.0f, true, 14.0f);
 		}
 		// The shop test runs on the joining client, so the orders go through the server RPCs.
 		if (FParse::Param(FCommandLine::Get(), TEXT("WPShopShot")) && GetNetMode() == NM_Client)
@@ -445,6 +452,294 @@ void AWeirdPackagePlayerController::RunShopShotStep()
 	default:
 		GetWorldTimerManager().ClearTimer(ShopShotTimerHandle);
 		break;
+	}
+}
+
+void AWeirdPackagePlayerController::ServerCartShot_Implementation(int32 Action)
+{
+	// -WPCartShot only (hand cart auto test).
+	AWeirdPackageCharacter* Courier = Cast<AWeirdPackageCharacter>(GetPawn());
+	UWorld* World = GetWorld();
+	if (!FParse::Param(FCommandLine::Get(), TEXT("WPCartShot")) || !Courier || !World)
+	{
+		return;
+	}
+	TActorIterator<ADeliveryTruck> TruckIt(World);
+	ADeliveryTruck* Truck = TruckIt ? *TruckIt : nullptr;
+	TActorIterator<ADeliveryHandCart> CartIt(World);
+	ADeliveryHandCart* Cart = CartIt ? *CartIt : nullptr;
+	const auto FloorAt = [World](const FVector& Point)
+	{
+		FHitResult Hit;
+		FCollisionQueryParams Params(SCENE_QUERY_STAT(CartShotFloor), false);
+		return World->LineTraceSingleByChannel(Hit, Point + FVector(0.0f, 0.0f, 200.0f), Point - FVector(0.0f, 0.0f, 500.0f), ECC_Visibility, Params)
+			? Hit.ImpactPoint.Z : Point.Z;
+	};
+	const float HalfHeight = Courier->GetCapsuleComponent()->GetScaledCapsuleHalfHeight();
+	switch (Action)
+	{
+	case 0:
+	{
+		// A cart in front of the courier with the two smallest free boxes stacked on it, already pushed.
+		const float Yaw = Courier->GetActorRotation().Yaw;
+		const FVector Forward = FRotator(0.0f, Yaw, 0.0f).Vector();
+		FVector Location = Courier->GetActorLocation() + Forward * 130.0f;
+		Location.Z = FloorAt(Location) + 1.0f;
+		FActorSpawnParameters Parameters;
+		Parameters.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+		Cart = World->SpawnActor<ADeliveryHandCart>(ADeliveryHandCart::StaticClass(), Location, FRotator(0.0f, Yaw, 0.0f), Parameters);
+		if (!Cart)
+		{
+			UE_LOG(LogTemp, Warning, TEXT("[CartShot] cart spawn failed"));
+			return;
+		}
+		TArray<ADeliveryPackage*> Packages;
+		for (TActorIterator<ADeliveryPackage> It(World); It; ++It)
+		{
+			if (!It->IsStoredInCargo() && !IsValid(It->HoldingCharacter) && !It->bIsMirrorDecoy && It->PackageMesh)
+			{
+				Packages.Add(*It);
+			}
+		}
+		Packages.Sort([](const ADeliveryPackage& A, const ADeliveryPackage& B) { return A.PackageSize < B.PackageSize; });
+		float Top = 21.0f;
+		for (int32 Index = 0; Index < FMath::Min(2, Packages.Num()); ++Index)
+		{
+			const float HalfZ = Packages[Index]->PackageMesh->Bounds.BoxExtent.Z;
+			const FVector At = Cart->GetActorTransform().TransformPosition(FVector(15.0f, 0.0f, Top + HalfZ + 1.0f));
+			Packages[Index]->SetActorLocationAndRotation(At, FRotator(0.0f, Yaw, 0.0f), false, nullptr, ETeleportType::ResetPhysics);
+			Top += HalfZ * 2.0f + 1.0f;
+			UE_LOG(LogTemp, Display, TEXT("[CartShot] box %s size %d on the cart"), *Packages[Index]->GetName(), static_cast<int32>(Packages[Index]->PackageSize));
+		}
+		UE_LOG(LogTemp, Display, TEXT("[CartShot] setup cart at %s pushed=%d"), *Location.ToCompactString(), Cart->StartPushing(Courier) ? 1 : 0);
+		break;
+	}
+	case 1:
+	{
+		// Behind the truck, facing it, with the cart in front: walking on pushes it up the ramp into the cargo area.
+		if (!Truck || !Cart)
+		{
+			UE_LOG(LogTemp, Warning, TEXT("[CartShot] truck %d cart %d"), Truck ? 1 : 0, Cart ? 1 : 0);
+			return;
+		}
+		Cart->StopPushing();
+		const float Yaw = Truck->GetActorRotation().Yaw;
+		const FTransform TruckFrame(FRotator(0.0f, Yaw, 0.0f), Truck->GetActorLocation());
+		FVector CourierAt = TruckFrame.TransformPosition(FVector(-860.0f, 0.0f, 0.0f));
+		CourierAt.Z = FloorAt(CourierAt) + HalfHeight + 2.0f;
+		Courier->TeleportTo(CourierAt, FRotator(0.0f, Yaw, 0.0f));
+		ClientSetRotation(FRotator(0.0f, Yaw, 0.0f));
+		FVector CartAt = TruckFrame.TransformPosition(FVector(-730.0f, 0.0f, 0.0f));
+		CartAt.Z = FloorAt(CartAt) + 1.0f;
+		Cart->SetActorLocationAndRotation(CartAt, FRotator(0.0f, Yaw, 0.0f), false, nullptr, ETeleportType::ResetPhysics);
+		UE_LOG(LogTemp, Display, TEXT("[CartShot] behind the truck: courier %s cart %s pushed=%d"), *CourierAt.ToCompactString(), *CartAt.ToCompactString(),
+			Cart->StartPushing(Courier) ? 1 : 0);
+		break;
+	}
+	case 2:
+	{
+		if (Cart)
+		{
+			UE_LOG(LogTemp, Display, TEXT("[CartShot] before dispatch docked=%d"), Cart->IsDocked() ? 1 : 0);
+		}
+		int32 Loaded = 0;
+		for (TActorIterator<ADeliveryPackage> It(World); It && Truck; ++It)
+		{
+			ADeliveryPackage* Package = *It;
+			if (Package->IsStoredInCargo() || !Package->bRequiredForRound)
+			{
+				continue;
+			}
+			if (IsValid(Package->HoldingCharacter))
+			{
+				Package->HoldingCharacter->ForceReleasePackage(Package);
+			}
+			for (int32 Slot = 0; Slot < Truck->GetCargoSlotCount(); ++Slot)
+			{
+				if (Truck->IsCargoSlotFree(Slot) && Truck->StorePackageInCargoSlot(Package, Slot, false))
+				{
+					++Loaded;
+					break;
+				}
+			}
+		}
+		AWeirdPackageGameMode* GameMode = World->GetAuthGameMode<AWeirdPackageGameMode>();
+		UE_LOG(LogTemp, Display, TEXT("[CartShot] RESULT dispatch=%d loaded=%d"), GameMode && Truck && GameMode->BeginDispatchFromTruck(Truck) ? 1 : 0, Loaded);
+		break;
+	}
+	case 3:
+	{
+		FTimerHandle QuitHandle;
+		World->GetTimerManager().SetTimer(QuitHandle, [World]() { GEngine->Exec(World, TEXT("QUIT")); }, 4.0f, false);
+		break;
+	}
+	default:
+		break;
+	}
+}
+
+static void CountPackagesOnCart(const UWorld* World, const ADeliveryHandCart* Cart, int32& OutOnCart)
+{
+	OutOnCart = 0;
+	for (TActorIterator<ADeliveryPackage> It(World); It && Cart; ++It)
+	{
+		const FVector Local = Cart->GetActorTransform().InverseTransformPosition(It->GetActorLocation());
+		OutOnCart += (FMath::Abs(Local.X) < 62.0 && FMath::Abs(Local.Y) < 42.0 && Local.Z > 18.0 && Local.Z < 200.0) ? 1 : 0;
+	}
+}
+
+void AWeirdPackagePlayerController::LogCartShotState(const TCHAR* When) const
+{
+	const AWeirdPackageCharacter* Courier = Cast<AWeirdPackageCharacter>(GetPawn());
+	const UWorld* World = GetWorld();
+	int32 Carts = 0;
+	for (TActorIterator<ADeliveryHandCart> It(World); It; ++It)
+	{
+		++Carts;
+		int32 OnCart = 0;
+		CountPackagesOnCart(World, *It, OnCart);
+		const ADeliveryTruck* Truck = It->GetDockedTruck();
+		UE_LOG(LogTemp, Display, TEXT("[CartShot] %s cart %s at %s yaw %.0f speed %.0f pusher=%s docked=%d%s boxes_on_cart=%d dist_to_me=%.0f my_walk=%.0f"),
+			When, *It->GetName(), *It->GetActorLocation().ToCompactString(), It->GetActorRotation().Yaw, It->GetVelocity().Size(),
+			*GetNameSafe(It->GetPusher()), Truck ? 1 : 0,
+			Truck ? *FString::Printf(TEXT(" rel %s"), *It->GetActorTransform().GetRelativeTransform(FTransform(Truck->GetActorQuat(), Truck->GetActorLocation())).GetLocation().ToCompactString()) : TEXT(""),
+			OnCart, Courier ? FVector::Dist2D(Courier->GetActorLocation(), It->GetActorLocation()) : -1.0f,
+			Courier && Courier->GetCharacterMovement() ? Courier->GetCharacterMovement()->MaxWalkSpeed : -1.0f);
+	}
+	UE_LOG(LogTemp, Display, TEXT("[CartShot] %s carts=%d pushing=%d"), When, Carts, Courier && Courier->IsPushingCart() ? 1 : 0);
+}
+
+void AWeirdPackagePlayerController::SetCartShotCamera(const FVector& From, const FVector& LookAt)
+{
+	ClearCartShotCamera();
+	if (ACameraActor* ShotCamera = GetWorld()->SpawnActor<ACameraActor>(From, (LookAt - From).Rotation()))
+	{
+		ShopShotCamera = ShotCamera;
+		if (AWeirdPackageCharacter* Courier = Cast<AWeirdPackageCharacter>(GetPawn()))
+		{
+			Courier->GetMesh()->SetOwnerNoSee(false);
+			Courier->FirstPersonArms->SetHiddenInGame(true);
+		}
+		SetViewTarget(ShotCamera);
+	}
+}
+
+void AWeirdPackagePlayerController::ClearCartShotCamera()
+{
+	if (!ShopShotCamera)
+	{
+		return;
+	}
+	if (AWeirdPackageCharacter* Courier = Cast<AWeirdPackageCharacter>(GetPawn()))
+	{
+		Courier->GetMesh()->SetOwnerNoSee(true);
+		Courier->FirstPersonArms->SetHiddenInGame(false);
+		SetViewTarget(Courier);
+	}
+	ShopShotCamera->Destroy();
+	ShopShotCamera = nullptr;
+}
+
+void AWeirdPackagePlayerController::RunCartShotStep()
+{
+	const auto Shot = [](const TCHAR* Name)
+	{
+		const FString Path = FString::Printf(TEXT("E:/unreal/.wp-claude/scratch/fpshots/%s.png"), Name);
+		FScreenshotRequest::RequestScreenshot(Path, true, false);
+		UE_LOG(LogTemp, Display, TEXT("[CartShot] SHOT %s"), *Path);
+	};
+	// Walking: movement input every frame-ish, turning slowly to the right when asked.
+	const auto Walk = [this](float TurnPerTick)
+	{
+		GetWorldTimerManager().SetTimer(CartWalkTimerHandle, [this, TurnPerTick]()
+		{
+			if (APawn* MyPawn = GetPawn())
+			{
+				SetControlRotation(GetControlRotation() + FRotator(0.0f, TurnPerTick, 0.0f));
+				MyPawn->AddMovementInput(FRotator(0.0f, GetControlRotation().Yaw, 0.0f).Vector(), 1.0f);
+			}
+		}, 0.02f, true);
+	};
+	AWeirdPackageCharacter* Courier = Cast<AWeirdPackageCharacter>(GetPawn());
+	const AWeirdPackageGameState* GameState = GetWorld()->GetGameState<AWeirdPackageGameState>();
+	const bool bNeighbourhood = GameState && GameState->DeliveryPhase != EDeliveryRoundPhase::PreDispatch;
+	TActorIterator<ADeliveryTruck> TruckIt(GetWorld());
+	const ADeliveryTruck* Truck = TruckIt ? *TruckIt : nullptr;
+	const FTransform TruckFrame = Truck ? FTransform(FRotator(0.0f, Truck->GetActorRotation().Yaw, 0.0f), Truck->GetActorLocation()) : FTransform::Identity;
+	TActorIterator<ADeliveryHandCart> CartIt(GetWorld());
+	const ADeliveryHandCart* Cart = CartIt ? *CartIt : nullptr;
+	if (!Courier)
+	{
+		return;
+	}
+	const int32 Step = CartShotStep++;
+	if (bNeighbourhood)
+	{
+		switch (Step)
+		{
+		case 0:
+		{
+			int32 Docked = 0, Carts = 0;
+			for (TActorIterator<ADeliveryHandCart> It(GetWorld()); It; ++It)
+			{
+				++Carts;
+				Docked += It->IsDocked() ? 1 : 0;
+			}
+			UE_LOG(LogTemp, Display, TEXT("[CartShot] RESULT neighbourhood carts=%d docked=%d"), Carts, Docked);
+			LogCartShotState(TEXT("arrived"));
+			if (Truck)
+			{
+				SetCartShotCamera(TruckFrame.TransformPosition(FVector(-760.0f, 160.0f, 260.0f)), TruckFrame.TransformPosition(FVector(-230.0f, 0.0f, 120.0f)));
+			}
+			break;
+		}
+		case 1: Shot(TEXT("cart_neighbourhood")); break;
+		case 2: ClearCartShotCamera(); ServerCartShot(3); break;
+		case 3: ConsoleCommand(TEXT("quit")); break;
+		default: break;
+		}
+		return;
+	}
+	switch (Step)
+	{
+	case 0: LogCartShotState(TEXT("start")); ServerCartShot(0); break;
+	case 1: break;
+	case 2: Shot(TEXT("cart_fp_push")); LogCartShotState(TEXT("pushed")); break;
+	case 3: Walk(0.25f); break;
+	case 4: break;
+	case 5: LogCartShotState(TEXT("walking")); break;
+	case 6: GetWorldTimerManager().ClearTimer(CartWalkTimerHandle); LogCartShotState(TEXT("walked")); break;
+	case 7:
+		if (Cart)
+		{
+			const FVector Right = FRotator(0.0f, Courier->GetActorRotation().Yaw, 0.0f).Quaternion().GetRightVector();
+			SetCartShotCamera(Cart->GetActorLocation() + Right * 330.0f + FVector(0.0f, 0.0f, 120.0f),
+				(Cart->GetActorLocation() + Courier->GetActorLocation()) * 0.5f + FVector(0.0f, 0.0f, 20.0f));
+		}
+		break;
+	case 8: Shot(TEXT("cart_tp_push")); break;
+	// Let go while walking: the cart rolls on at that speed and slows down by itself.
+	case 9: ClearCartShotCamera(); Walk(0.0f); break;
+	case 10: Courier->TryInteract(); GetWorldTimerManager().ClearTimer(CartWalkTimerHandle); LogCartShotState(TEXT("let_go")); break;
+	case 11: LogCartShotState(TEXT("coast_1s")); break;
+	case 12: LogCartShotState(TEXT("coast_2s")); Shot(TEXT("cart_coast")); break;
+	case 13: LogCartShotState(TEXT("coast_3s")); ServerCartShot(1); break;
+	case 14: Shot(TEXT("cart_truck_before")); Walk(0.0f); break;
+	case 15: LogCartShotState(TEXT("ramp")); break;
+	case 16: break;
+	case 17: GetWorldTimerManager().ClearTimer(CartWalkTimerHandle); LogCartShotState(TEXT("in_truck")); break;
+	case 18: Courier->TryInteract(); break;
+	case 19: break;
+	case 20:
+		LogCartShotState(TEXT("released"));
+		if (Truck)
+		{
+			SetCartShotCamera(TruckFrame.TransformPosition(FVector(-760.0f, 160.0f, 260.0f)), TruckFrame.TransformPosition(FVector(-230.0f, 0.0f, 120.0f)));
+		}
+		break;
+	case 21: Shot(TEXT("cart_in_truck")); break;
+	case 22: ClearCartShotCamera(); ServerCartShot(2); break;
+	default: break;
 	}
 }
 

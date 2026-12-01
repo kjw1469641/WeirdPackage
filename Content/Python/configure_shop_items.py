@@ -27,6 +27,9 @@ ITEMS = (
      200, "FLASHLIGHT_UPGRADE", 0.4, 2, (0.95, 0.9, 0.55)),
     ("DA_Shop_UniformColor", "UniformColor", "유니폼 색", "모자와 조끼 색을 바꿉니다. 색을 고르고 주문하세요. 게임 오버가 나도 남습니다.", "꾸미기",
      60, "UNIFORM_COLOR", 0.0, 1, (0.6, 0.6, 0.6)),
+    # Hand cart (2026-12-01): a team tool, the box rolls out a cart. Lost if left in the neighbourhood.
+    ("DA_Shop_HandCart", "HandCart", "손수레", "상자를 열면 손수레가 나옵니다. [E]로 잡고 밀다가 [E]로 놓으면 그대로 굴러갑니다. 트럭 짐칸에 실어 가세요. 동네에 두고 오면 잃어버립니다.", "도구",
+     300, "HAND_CART", 0.0, 2, (0.16, 0.42, 0.06)),
 )
 
 # Cosmetic colour choices (linear), in catalog order: red, orange, yellow, green, blue, purple.

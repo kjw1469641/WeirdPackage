@@ -35,6 +35,7 @@
 #include "UObject/ConstructorHelpers.h"
 #include "WeirdPackage/Gameplay/DeliveryPackage.h"
 #include "WeirdPackage/Gameplay/Vehicles/DeliveryTruck.h"
+#include "WeirdPackage/Gameplay/Vehicles/DeliveryHandCart.h"
 #include "WeirdPackage/Gameplay/Interaction/Interactable.h"
 #include "WeirdPackage/UI/InteractionPromptWidget.h"
 #include "WeirdPackage/Core/WeirdPackageGameUserSettings.h"
@@ -497,6 +498,20 @@ void AWeirdPackageCharacter::TryInteract()
 		else
 		{
 			ServerInteractWithActor(AttachedParent);
+		}
+		return;
+	}
+
+	// Pushing a hand cart: [E] lets go of it (nothing else is in reach of the hands).
+	if (IsValid(PushedCart))
+	{
+		if (HasAuthority())
+		{
+			IInteractable::Execute_Interact(PushedCart, this);
+		}
+		else
+		{
+			ServerInteractWithActor(PushedCart);
 		}
 		return;
 	}
@@ -1231,7 +1246,7 @@ void AWeirdPackageCharacter::UpdatePackageFocus()
 	ADeliveryPackage* NewFocusedPackage = nullptr;
 	AController* PlayerController = GetController();
 	UWorld* World = GetWorld();
-	if (!HasHeldPackage() && PlayerController && World)
+	if (!HasHeldPackage() && !IsValid(PushedCart) && PlayerController && World)
 	{
 		FVector ViewLocation;
 		FRotator ViewRotation;
@@ -1306,6 +1321,12 @@ void AWeirdPackageCharacter::UpdateWorldInteractionFocus()
 {
 	FocusedInteractable = nullptr;
 	AActor* HeldActor = NetworkHeldComponent ? NetworkHeldComponent->GetOwner() : nullptr;
+	// Pushing a hand cart: its "놓기" prompt stays up wherever the player looks.
+	if (IsValid(PushedCart))
+	{
+		FocusedInteractable = PushedCart;
+		return;
+	}
 
 	AController* PlayerController = GetController();
 	UWorld* World = GetWorld();
@@ -1496,8 +1517,11 @@ bool AWeirdPackageCharacter::GetHeldPackageHandIKTargetsInSpace(const USceneComp
 	LeftHandTarget = FTransform::Identity;
 	RightHandTarget = FTransform::Identity;
 	const ADeliveryPackage* Package = IsValid(NetworkHeldComponent) ? Cast<ADeliveryPackage>(NetworkHeldComponent->GetOwner()) : nullptr;
-	if (!IsValid(Package) || !Space || (HealthComponent && HealthComponent->bIsDowned)
-		|| !(bFirstPersonGrips ? GetFirstPersonGripWorldTransforms(LeftHandTarget, RightHandTarget)
+	// Pushing a hand cart: both hands on the handle's top bar (first and third person alike).
+	const bool bCartGrips = !IsValid(Package) && IsValid(PushedCart);
+	if ((!IsValid(Package) && !bCartGrips) || !Space || (HealthComponent && HealthComponent->bIsDowned)
+		|| !(bCartGrips ? PushedCart->GetHandleGripWorldTransforms(LeftHandTarget, RightHandTarget)
+			: bFirstPersonGrips ? GetFirstPersonGripWorldTransforms(LeftHandTarget, RightHandTarget)
 			: Package->GetHandGripWorldTransforms(LeftHandTarget, RightHandTarget, IsCarryingLowSideGrip())))
 	{
 		return false;
@@ -1956,9 +1980,36 @@ void AWeirdPackageCharacter::ApplyMovementSpeed()
 	if (UCharacterMovementComponent* MovementComponent = GetCharacterMovement())
 	{
 		const float SpeedMultiplier = StatsComponent ? StatsComponent->GetSpeedMultiplier() : 1.0f;
-		MovementComponent->MaxWalkSpeed = (bIsSprinting ? SprintSpeed : WalkSpeed) * SpeedMultiplier;
+		const float CartMultiplier = IsValid(PushedCart) ? PushedCart->PushSpeedScale : 1.0f;
+		MovementComponent->MaxWalkSpeed = (bIsSprinting ? SprintSpeed : WalkSpeed) * SpeedMultiplier * CartMultiplier;
 	}
 }
+
+bool AWeirdPackageCharacter::IsPushingCart() const
+{
+	return IsValid(PushedCart);
+}
+
+void AWeirdPackageCharacter::SetPushedCart(ADeliveryHandCart* Cart)
+{
+	if (!HasAuthority() || PushedCart == Cart)
+	{
+		return;
+	}
+	ADeliveryHandCart* OldCart = PushedCart;
+	PushedCart = Cart;
+	OnRep_PushedCart(OldCart);
+}
+
+void AWeirdPackageCharacter::OnRep_PushedCart(ADeliveryHandCart* OldCart)
+{
+	ApplyMovementSpeed();
+	if (IsLocallyControlled())
+	{
+		FocusedPackage = nullptr;
+	}
+}
+
 
 void AWeirdPackageCharacter::ApplyFlashlightState()
 {
@@ -2072,6 +2123,7 @@ void AWeirdPackageCharacter::GetLifetimeReplicatedProps(TArray<FLifetimeProperty
 	DOREPLIFETIME(AWeirdPackageCharacter, NetworkHeldComponent);
 	DOREPLIFETIME(AWeirdPackageCharacter, bIsSprinting);
 	DOREPLIFETIME(AWeirdPackageCharacter, bFlashlightOn);
+	DOREPLIFETIME(AWeirdPackageCharacter, PushedCart);
 }
 
 void AWeirdPackageCharacter::Landed(const FHitResult& Hit)

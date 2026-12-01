@@ -86,6 +86,21 @@ protected:
 	UFUNCTION(Server, Reliable)
 	void ServerShopShotUseTools();
 
+	/**
+	 * -WPCartShot (auto test, hand cart 2026-12-01): push a loaded cart, let go of it while walking (it rolls on), push it up the ramp into the truck,
+	 * let it dock, dispatch, and check it arrived in the neighbourhood truck. The server half is ServerCartShot.
+	 */
+	void RunCartShotStep();
+	/** 0 cart with boxes in front of this courier, pushed; 1 courier and cart behind the truck; 2 load and dispatch; 3 quit soon. */
+	UFUNCTION(Server, Reliable)
+	void ServerCartShot(int32 Action);
+	void SetCartShotCamera(const FVector& From, const FVector& LookAt);
+	void ClearCartShotCamera();
+	void LogCartShotState(const TCHAR* When) const;
+	FTimerHandle CartShotTimerHandle;
+	FTimerHandle CartWalkTimerHandle;
+	int32 CartShotStep = 0;
+
 	/** -WPShopShot (auto test): catalog picture, an order, then the box opened by this player. */
 	void RunShopShotStep();
 	FTimerHandle ShopShotTimerHandle;

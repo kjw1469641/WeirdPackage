@@ -13,6 +13,9 @@ public class WeirdPackage : ModuleRules
 		// Slate/SlateCore: fonts and colours for the code-built widgets. Sockets: the local address on the main menu.
 		PrivateDependencyModuleNames.AddRange(new string[] { "Slate", "SlateCore", "Sockets" });
 
+		// PhysicsCore: the hand cart's runtime physical material (UPhysicalMaterial).
+		PrivateDependencyModuleNames.Add("PhysicsCore");
+
 		// Editor-only helpers for Content/Python asset scripts (UCourierEditorTools).
 		if (Target.bBuildEditor)
 		{

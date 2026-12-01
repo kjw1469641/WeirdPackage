@@ -110,6 +110,8 @@ bool UCourierStatsComponent::CanApplyShopItem(const UShopItemDefinition* Item, F
 	case EShopItemEffect::Cushion: Current = Upgrades.CushionCount; bCarried = true; break;
 	case EShopItemEffect::Tape: Current = Upgrades.TapeCount; bCarried = true; break;
 	case EShopItemEffect::UniformColor: return true;
+	// A team tool: the box rolls out a cart (AShopItemBox); the team limit is checked when ordering.
+	case EShopItemEffect::HandCart: return true;
 	}
 	if (Current >= Item->MaxCount)
 	{
@@ -164,6 +166,9 @@ bool UCourierStatsComponent::ApplyShopItem(const UShopItemDefinition* Item, int3
 		Upgrades.UniformColor = Item->ColorChoices.IsValidIndex(ColorIndex) ? Item->ColorChoices[ColorIndex]
 			: (Item->ColorChoices.Num() > 0 ? Item->ColorChoices[0] : Item->BoxColor);
 		break;
+	case EShopItemEffect::HandCart:
+		// Not a courier upgrade (AShopItemBox spawns the cart).
+		return false;
 	}
 
 	ApplyUpgradeEffects();

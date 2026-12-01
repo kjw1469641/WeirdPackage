@@ -281,7 +281,8 @@ void FCourierAnimInstanceProxy::PreUpdate(UAnimInstance* InAnimInstance, float D
 	LandBlend.Alpha = LandAlpha;
 
 	// Carrying: arms forward, then the hands onto the box grips.
-	const bool bCarrying = Character && Character->HasHeldPackage();
+	// A hand cart's handle is held the same way (arms forward, hands on the grips).
+	const bool bCarrying = Character && (Character->HasHeldPackage() || Character->IsPushingCart());
 	CarryAlpha = FMath::FInterpTo(CarryAlpha, bCarrying ? 1.0f : 0.0f, Dt, 10.0f);
 	CarryLayer.BlendWeights[0] = CarryAlpha;
 	if (bCarrying)

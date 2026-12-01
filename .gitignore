@@ -23,3 +23,4 @@ Plugins/*/Intermediate/
 *.tmp
 *.log
 
+SourceArt/hand_cart/output/

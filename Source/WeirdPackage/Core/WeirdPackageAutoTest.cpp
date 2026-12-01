@@ -60,7 +60,9 @@ namespace
 bool UWeirdPackageAutoTestSubsystem::ShouldCreateSubsystem(UObject* Outer) const
 {
 	const UWorld* World = Cast<UWorld>(Outer);
-	return World && World->WorldType == EWorldType::Game && FParse::Param(FCommandLine::Get(), TEXT("WPAutoTest"));
+	// -WPCartShot runs its own hand cart scenario (WeirdPackagePlayerController::RunCartShotStep) instead.
+	return World && World->WorldType == EWorldType::Game && FParse::Param(FCommandLine::Get(), TEXT("WPAutoTest"))
+		&& !FParse::Param(FCommandLine::Get(), TEXT("WPCartShot"));
 }
 
 void UWeirdPackageAutoTestSubsystem::OnWorldBeginPlay(UWorld& InWorld)

@@ -183,6 +183,9 @@ public:
 	/** Server-only. One snapshot per seated package, keeping its slot index for the delivery map. */
 	void BuildLoadedPackageSnapshots(TArray<FDispatchPackageSnapshot>& OutSnapshots) const;
 
+	/** Whether a point (a hand cart's ground point) lies on the cargo floor, between the rear door and the seats. */
+	bool IsInCargoArea(const FVector& WorldLocation) const;
+
 	/** Character currently driving this truck. One truck accepts only one driver. */
 	UPROPERTY(ReplicatedUsing = OnRep_DriverCharacter, VisibleAnywhere, BlueprintReadOnly, Category = "Delivery Truck|Driver")
 	TObjectPtr<AWeirdPackageCharacter> DriverCharacter;

@@ -21,7 +21,9 @@ enum class EShopItemEffect : uint8
 	/** Upgrade: flashlight brighter by EffectAmount (0.4 = +40%), farther and wider. */
 	FlashlightUpgrade,
 	/** Cosmetic: cap and vest colour, picked from ColorChoices when ordering. Kept after a game over. */
-	UniformColor
+	UniformColor,
+	/** Team tool: opening the box rolls out a hand cart (ADeliveryHandCart). The team may own MaxCount of them. */
+	HandCart
 };
 
 /** One catalog entry of the warehouse shop (assets in /Game/Shop/). All numbers are meant to be tuned here. */

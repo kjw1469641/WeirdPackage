@@ -6,6 +6,7 @@
 #include "Components/StaticMeshComponent.h"
 #include "Engine/StaticMesh.h"
 #include "Engine/World.h"
+#include "EngineUtils.h"
 #include "Misc/CommandLine.h"
 #include "Misc/Parse.h"
 #include "TimerManager.h"
@@ -13,6 +14,7 @@
 #include "WeirdPackage/Core/WeirdPackageGameState.h"
 #include "WeirdPackage/Gameplay/Data/ShopItemDefinition.h"
 #include "WeirdPackage/Gameplay/Shop/ShopItemBox.h"
+#include "WeirdPackage/Gameplay/Vehicles/DeliveryHandCart.h"
 #include "WeirdPackage/Player/WeirdPackageCharacter.h"
 #include "WeirdPackage/Player/WeirdPackagePlayerController.h"
 
@@ -94,6 +96,28 @@ bool AShopCatalogTerminal::TryPurchase(AWeirdPackagePlayerController* Buyer, USh
 	{
 		OutMessage = LOCTEXT("TooFar", "단말기에서 너무 멉니다");
 		return false;
+	}
+	if (Item->Effect == EShopItemEffect::HandCart)
+	{
+		// A team tool: carts standing anywhere, boxes not opened yet and orders on the way all count.
+		int32 Owned = 0;
+		for (const UShopItemDefinition* Pending : PendingItems)
+		{
+			Owned += (Pending && Pending->Effect == EShopItemEffect::HandCart) ? 1 : 0;
+		}
+		for (TActorIterator<ADeliveryHandCart> It(GetWorld()); It; ++It)
+		{
+			++Owned;
+		}
+		for (TActorIterator<AShopItemBox> It(GetWorld()); It; ++It)
+		{
+			Owned += (!It->IsOpened() && It->GetItem() && It->GetItem()->Effect == EShopItemEffect::HandCart) ? 1 : 0;
+		}
+		if (Owned >= Item->MaxCount)
+		{
+			OutMessage = FText::Format(LOCTEXT("CartLimit", "손수레는 팀에 {0}대까지입니다"), Item->MaxCount);
+			return false;
+		}
 	}
 	AWeirdPackageGameState* GameState = GetWorld()->GetGameState<AWeirdPackageGameState>();
 	if (!GameState || !GameState->TrySpendTeamMoney(Item->Price))

@@ -7,6 +7,7 @@
 #include "Brushes/SlateRoundedBoxBrush.h"
 #include "Engine/Font.h"
 #include "Engine/World.h"
+#include "EngineUtils.h"
 #include "Styling/CoreStyle.h"
 #include "Widgets/Input/SButton.h"
 #include "Widgets/Layout/SBorder.h"
@@ -19,6 +20,7 @@
 #include "WeirdPackage/Core/KeyBindings.h"
 #include "WeirdPackage/Gameplay/Data/ShopItemDefinition.h"
 #include "WeirdPackage/Gameplay/Shop/ShopCatalogTerminal.h"
+#include "WeirdPackage/Gameplay/Vehicles/DeliveryHandCart.h"
 #include "WeirdPackage/Player/CourierStatsComponent.h"
 #include "WeirdPackage/Player/WeirdPackageCharacter.h"
 
@@ -89,6 +91,15 @@ FText UShopCatalogWidget::GetOwnedText(const UShopItemDefinition* Item) const
 		return FText::Format(LOCTEXT("Level", "내 단계 {0}/{1}"), Stats->Upgrades.FlashlightLevel, Item->MaxCount);
 	case EShopItemEffect::UniformColor:
 		return Stats->Upgrades.bHasUniformColor ? LOCTEXT("Dyed", "염색함") : LOCTEXT("NotDyed", "기본 색");
+	case EShopItemEffect::HandCart:
+	{
+		int32 Carts = 0;
+		for (TActorIterator<ADeliveryHandCart> It(GetWorld()); It; ++It)
+		{
+			++Carts;
+		}
+		return FText::Format(LOCTEXT("TeamCarts", "팀 보유 {0}/{1}"), Carts, Item->MaxCount);
+	}
 	}
 	return FText::GetEmpty();
 }

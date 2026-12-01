@@ -14,6 +14,8 @@
 #include "WeirdPackage/Gameplay/DeliveryPackageSpawnPoint.h"
 #include "WeirdPackage/Gameplay/DeliveryTruckArrivalAnchor.h"
 #include "WeirdPackage/Gameplay/Vehicles/DeliveryTruck.h"
+#include "WeirdPackage/Gameplay/Vehicles/DeliveryHandCart.h"
+#include "WeirdPackage/Gameplay/Shop/ShopCatalogTerminal.h"
 #include "EngineUtils.h"
 #include "UObject/ConstructorHelpers.h"
 #include "WeirdPackageGameInstance.h"
@@ -71,6 +73,7 @@ void AWeirdPackageGameMode::BeginPlay()
 	{
 		if (SpawnPendingDispatchPackages())
 		{
+			bOnDeliveryMap = true;
 			if (DeliveryGameState)
 			{
 				DeliveryGameState->BeginDeliveryPhase();
@@ -80,6 +83,92 @@ void AWeirdPackageGameMode::BeginPlay()
 	}
 
 	SpawnConfiguredRoundPackages();
+	TActorIterator<ADeliveryTruck> WarehouseTruck(GetWorld());
+	SpawnStoredHandCarts(WarehouseTruck ? *WarehouseTruck : nullptr, true);
+}
+
+void AWeirdPackageGameMode::SaveHandCarts(bool bLeavingWarehouse) const
+{
+	UWeirdPackageGameInstance* PackageGameInstance = GetGameInstance<UWeirdPackageGameInstance>();
+	if (!PackageGameInstance || !GetWorld())
+	{
+		return;
+	}
+	TArray<FTransform> InTruck;
+	int32 Standing = 0;
+	for (TActorIterator<ADeliveryHandCart> It(GetWorld()); It; ++It)
+	{
+		if (const ADeliveryTruck* Truck = It->GetDockedTruck())
+		{
+			const FTransform UnscaledTruck(Truck->GetActorQuat(), Truck->GetActorLocation());
+			InTruck.Add(It->GetActorTransform().GetRelativeTransform(UnscaledTruck));
+		}
+		else
+		{
+			++Standing;
+		}
+	}
+	if (bLeavingWarehouse)
+	{
+		PackageGameInstance->StoreHandCarts(InTruck, Standing);
+	}
+	else
+	{
+		// Carts left in the neighbourhood are lost; the warehouse ones stay where they were.
+		PackageGameInstance->StoreTruckHandCarts(InTruck);
+	}
+	UE_LOG(LogTemp, Display, TEXT("[HandCart] saved %d in the truck, %d %s"), InTruck.Num(), Standing,
+		bLeavingWarehouse ? TEXT("left in the warehouse") : TEXT("lost in the neighbourhood"));
+}
+
+void AWeirdPackageGameMode::SpawnStoredHandCarts(ADeliveryTruck* Truck, bool bInWarehouse)
+{
+	UWeirdPackageGameInstance* PackageGameInstance = GetGameInstance<UWeirdPackageGameInstance>();
+	UWorld* World = GetWorld();
+	if (!PackageGameInstance || !World)
+	{
+		return;
+	}
+	FActorSpawnParameters Parameters;
+	Parameters.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+	int32 Spawned = 0;
+	if (Truck)
+	{
+		const FTransform UnscaledTruck(Truck->GetActorQuat(), Truck->GetActorLocation());
+		for (const FTransform& Relative : PackageGameInstance->GetTruckHandCarts())
+		{
+			if (ADeliveryHandCart* Cart = World->SpawnActor<ADeliveryHandCart>(ADeliveryHandCart::StaticClass(), Relative * UnscaledTruck, Parameters))
+			{
+				Cart->DockInTruck(Truck);
+				++Spawned;
+			}
+		}
+	}
+	if (bInWarehouse && PackageGameInstance->GetWarehouseHandCarts() > 0)
+	{
+		// Standing in a row in front of the shop counter, handles toward it.
+		TActorIterator<AShopCatalogTerminal> Shop(World);
+		const FTransform Anchor = Shop ? FTransform(FRotator(0.0f, Shop->GetActorRotation().Yaw, 0.0f), Shop->GetActorLocation())
+			: FTransform(FRotator::ZeroRotator, FVector::ZeroVector);
+		for (int32 Index = 0; Index < PackageGameInstance->GetWarehouseHandCarts(); ++Index)
+		{
+			FVector Location = Anchor.TransformPosition(FVector(260.0f, -120.0f + Index * 120.0f, 0.0f));
+			FHitResult Floor;
+			FCollisionQueryParams FloorParams(SCENE_QUERY_STAT(HandCartSpawnFloor), false);
+			if (World->LineTraceSingleByChannel(Floor, Location + FVector(0.0f, 0.0f, 150.0f), Location - FVector(0.0f, 0.0f, 400.0f), ECC_Visibility, FloorParams))
+			{
+				Location.Z = Floor.ImpactPoint.Z + 1.0f;
+			}
+			if (World->SpawnActor<ADeliveryHandCart>(ADeliveryHandCart::StaticClass(), Location, Anchor.Rotator(), Parameters))
+			{
+				++Spawned;
+			}
+		}
+	}
+	if (Spawned > 0)
+	{
+		UE_LOG(LogTemp, Display, TEXT("[HandCart] restored %d carts (%d in the truck)"), Spawned, Truck ? PackageGameInstance->GetTruckHandCarts().Num() : 0);
+	}
 }
 
 void AWeirdPackageGameMode::HandleDeliveryFailure(AWeirdPackageGameState* DeliveryGameState)
@@ -115,6 +204,7 @@ void AWeirdPackageGameMode::RestartCurrentRound()
 		PackageGameInstance->ClearRoundDisplayAddresses();
 	}
 
+	SaveHandCarts(!bOnDeliveryMap);
 	// ServerTravel keeps connected clients; OpenLevel would drop them.
 	GetWorld()->ServerTravel(UGameplayStatics::GetCurrentLevelName(this, true));
 }
@@ -152,6 +242,7 @@ bool AWeirdPackageGameMode::BeginDispatchFromTruck(ADeliveryTruck* Truck)
 	}
 
 	PackageGameInstance->StorePendingDispatch(PackageSnapshots);
+	SaveHandCarts(true);
 	GetWorld()->ServerTravel(DeliveryMap.ToSoftObjectPath().GetLongPackageName());
 	return true;
 }
@@ -168,6 +259,8 @@ bool AWeirdPackageGameMode::ReturnToWarehouse()
 	}
 
 	bReturnToWarehouseRequested = true;
+	// Before ResetRun, so a failed run clears them again.
+	SaveHandCarts(false);
 	// The game only ends in failure: a failed round sends the team back to round 1 with a fresh rating.
 	if (DeliveryGameState->bDeliveryFailed)
 	{
@@ -939,6 +1032,8 @@ bool AWeirdPackageGameMode::SpawnPendingDispatchPackages()
 		}
 	}
 
+	// The hand carts loaded in the truck arrive with it.
+	SpawnStoredHandCarts(Truck, false);
 	PackageGameInstance->ClearPendingDispatch();
 	return true;
 }
