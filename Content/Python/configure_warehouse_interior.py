@@ -19,7 +19,7 @@ lights, no shadows) and a manual exposure post process.
 - Test leftovers removed: the three warehouse drop-off zones, the round end zone and the placed character.
 
 2026-11-27: shop corner on the entrance wall (catalog terminal, items from configure_shop_items.py).
-2026-12-01: the TV is AWarehouseTv (VHS training tape on day 1, morning briefing later; art from configure_tv_tutorial_assets.py).
+2026-12-01: six station signs (AWarehouseSign, STORY.md section 5); the TV is AWarehouseTv (VHS training tape on day 1, morning briefing later; art from configure_tv_tutorial_assets.py).
 
 Material instances go to /Game/Warehouse/Materials. Placed actors are labelled WH_* in the "Warehouse" outliner
 folder; re-running deletes and rebuilds them. The existing Floor actor gets the checker floor material. The sun and sky
@@ -54,6 +54,7 @@ AREAS = (
     ("Required", -700.0, "MI_WarehouseRed", "MI_WarehouseLampRed", ["Warehouse_{:02d}".format(i) for i in range(1, 13)]),
     ("Optional", 400.0, "MI_WarehouseBlue", "MI_WarehouseLampBlue", ["Warehouse_{:02d}".format(i) for i in range(13, 25)]),
 )
+SIGN_BRIGHTNESS = 2.4
 SHOP_Y = -1000.0  # shop corner on the entrance (-x) wall, 7 m from the door toward the shutter side
 SHOP_ITEMS = ("DA_Shop_HealthUpgrade", "DA_Shop_StaminaUpgrade", "DA_Shop_SpeedUpgrade", "DA_Shop_BrightFlashlight",
               "DA_Shop_HealKit", "DA_Shop_Cushion", "DA_Shop_Tape", "DA_Shop_UniformColor")
@@ -247,6 +248,38 @@ def build_shop():
     return terminal
 
 
+def build_signs():
+    """Station signs (STORY.md section 5, 2026-12-01): a short line where it is needed. AWarehouseSign, readable side
+    (+X) towards where the players stand; keys in brackets follow the player's settings."""
+    sign_class = getattr(unreal, "WarehouseSign", None)
+    if sign_class is None:
+        log("WarehouseSign class missing: build first (signs skipped)")
+        return 0
+    red, blue, yellow, green = (0.78, 0.21, 0.17), (0.18, 0.35, 0.66), (0.9, 0.72, 0.12), (0.24, 0.48, 0.23)
+    # (title, line, band, location, yaw, size, on a pole)
+    signs = (
+        ("꼭 갈 상자", "[E]로 들기 · 빨간 띠", red, (-700, Y1 - 6, 290), -90, (140, 60), False),
+        ("가면 좋은 상자", "[E]로 들기 · 수당 +70", blue, (400, Y1 - 6, 290), -90, (150, 60), False),
+        ("트럭 선반", "선반을 보고 [E]로 꽂기 · 빨간 띠를 다 실어야 출발", red, (-830, -1440, 190), 90, (160, 70), True),
+        ("출발 버튼", "다 실었으면 누르세요 · 새벽동행", red, (X1 - 6, BUTTON_Y, 265), 180, (120, 52), False),
+        ("사내 매점", "[E]로 주문 · 지갑은 팀에 하나", yellow, (X0 + 10, SHOP_Y, 235), 0, (130, 55), False),
+        ("출근 완료", "퇴근은 해가 뜨면", green, (X0 + 10, DOOR_Y + 160, 175), 0, (110, 50), False),
+    )
+    for title, line, band, location, yaw, size, stand in signs:
+        sign = actor_subsystem.spawn_actor_from_class(sign_class, unreal.Vector(*location), unreal.Rotator(roll=0, pitch=0, yaw=yaw))
+        counter["n"] += 1
+        sign.set_actor_label("WH_Sign_{:03d}".format(counter["n"]))
+        sign.set_folder_path("Warehouse/Signs")
+        sign.set_editor_property("title", title)
+        sign.set_editor_property("line", line)
+        sign.set_editor_property("band_color", unreal.LinearColor(band[0], band[1], band[2], 1.0))
+        sign.set_editor_property("size", unreal.Vector2D(size[0], size[1]))
+        sign.set_editor_property("stand", stand)
+        # 0.55 (the C++ default) looked grey-brown under the warehouse exposure (2026-12-01 shots); paper should read white.
+        sign.set_editor_property("brightness", SIGN_BRIGHTNESS)
+    return len(signs)
+
+
 def build_entrance():
     """The door the couriers came in by: closed, on the -x wall, opposite the shutter."""
     x = X0
@@ -336,6 +369,7 @@ def main():
     build_entrance()
     build_info_board()
     shop = build_shop()
+    sign_count = build_signs()
 
     spawn_by_id = {}
     for actor in actor_subsystem.get_all_level_actors():
@@ -420,6 +454,8 @@ def main():
           and set(needed) <= set(spawn_ids) and terminal_ok and len(starts) >= 1 and not left_tests and floor_ok
           and kinds.get("Conveyor", 0) > 0 and kinds.get("Door", 0) > 0 and kinds.get("Button", 0) == 4
           and kinds.get("Board") == 1)
+    log("signs placed {}".format(kinds.get("Sign", 0)))
+    ok = ok and kinds.get("Sign", 0) == sign_count
     if shop is not None:
         shop_items = len(shop.get_editor_property("catalog_items"))
         log("shop terminal at {}, catalog items {}".format(shop.get_actor_location(), shop_items))
