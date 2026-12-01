@@ -74,6 +74,9 @@ void UWeirdPackageGameInstance::ResetRun()
 		Kept.UniformColor = Pair.Value.UniformColor;
 		Pair.Value = Kept;
 	}
+	// Hand carts are shop purchases too: gone with the run.
+	TruckHandCarts.Reset();
+	WarehouseHandCarts = 0;
 	DeliveryRoundNumber = 1;
 	RoundWorldSeed = 0;
 	bDebugStartRoundApplied = false;

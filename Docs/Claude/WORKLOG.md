@@ -702,6 +702,22 @@
     - 안내문 작은 줄이 작다.
     - TV 소리 크기와 느낌, 조회 메모 매점 소식 줄 잘림, 메인 메뉴 맵 TV.
 
+### 손수레 (빌드·에셋·자동 테스트 완료, **PIE 미확인**, 커밋함, 2026-12-02)
+- 개발 일지 `Docs/DevLog/2026-12-02_hand-cart.md`. 진우가 정한 것: 물리 수레, 매점에서 사기, 트럭에 직접 싣기, 계단은 접지 않고 알아서, 색 A(사진처럼), 동네에 두고 오거나 잃어버리면 소실.
+- 모델: `SourceArt/hand_cart/build_hand_cart.py`(블렌더, `--render --variant A|B`로 시안 렌더). 출력 폴더는 gitignore. 가져오기는 `run_hand_cart_assets_editor.py` → `/Game/Vehicles/HandCart`(SM 3개, MI 6개).
+- 코드
+  - `ADeliveryHandCart`: 서버가 미는 사람 앞으로 끌고 감(바닥 높이 3곳 중 최고), 판 붙잡기(`GripCargo`), 짐칸 고정(`DockInTruck`, 트럭 `IsInCargoArea`), 바퀴 연출.
+  - 캐릭터 `PushedCart`(복제): [E] 놓기, 속도 ×0.9, 손 IK는 손잡이(애님 인스턴스도 들기 자세).
+  - 놓으면 그 속도로 굴러가다 `CoastDeceleration` 160 cm/s²로 멈춤(`UpdateCoasting`). 밀어 보내기([좌클릭])는 진우 요청으로 없앰(12-02).
+  - GameMode `SaveHandCarts`/`SpawnStoredHandCarts`, GameInstance `TruckHandCarts`/`WarehouseHandCarts`(ResetRun에서 비움).
+  - 매점: `EShopItemEffect::HandCart`, `DA_Shop_HandCart` 300원 최대 2, 상자 열면 수레, 주문 때 팀 수 검사. 창고 매점 목록 9개.
+  - Build.cs에 PhysicsCore 추가.
+- 자동 테스트 `-WPCartShot`(AutoTest 시나리오는 끔): 밀기·돌기(상자 2개 유지), 걷다 놓기(약 1.6 m 굴러가 멈춤), 경사로로 짐칸 고정, 출발 → 동네 트럭에 복원까지 통과.
+- 남은 것
+  - 멈추는 빠르기 PIE에서 조절.
+  - 빌라 계단 오르내리기 미확인. 1인칭에서 "손수레 놓기" 안내가 화면 가운데를 가림.
+  - 클라이언트 예측이 없어 미는 사람 화면에서 수레가 약간 늦게 따라올 수 있음(PIE 확인).
+
 ### 2인 멀티 자동 테스트 (빌드·실행 완료, 커밋 안 함, 2026-11-18)
 - **실행 방법**: `Scripts/run_autotest.ps1`. 에디터를 끄고 실행한다. 창 없는 리슨 서버(DeliveryTestMap, 포트 7787)와 클라이언트 프로세스를 띄우고, 로그는 `Saved/Logs/AutoTest_Server.log`, `AutoTest_Client.log`에 남는다. 결과 줄은 `[WPAutoTest]`이고 `RESULT`, `FAIL`로 찾는다. 한 번에 약 2분 걸린다.
 - 코드는 `Core/WeirdPackageAutoTest.h/.cpp` `UWeirdPackageAutoTestSubsystem`(TickableWorldSubsystem). 명령줄에 `-WPAutoTest`가 있고 Game 월드일 때만 생긴다(PIE와 일반 플레이에는 없음). 캐릭터 RPC를 쓰려고 `AWeirdPackageCharacter`에 friend를 걸었다.

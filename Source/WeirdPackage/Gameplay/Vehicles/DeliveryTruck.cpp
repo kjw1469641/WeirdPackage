@@ -1261,6 +1261,14 @@ bool ADeliveryTruck::TryBeginDelivery()
 	return DeliveryGameMode && DeliveryGameMode->BeginDispatchFromTruck(this);
 }
 
+bool ADeliveryTruck::IsInCargoArea(const FVector& WorldLocation) const
+{
+	// Truck space (unscaled): the cargo floor is at z 95.6 (shelf pivots), the rear door at x -344, the cargo seats
+	// at x -25, the walls at y +-125.
+	const FVector Local = FTransform(GetActorQuat(), GetActorLocation()).InverseTransformPosition(WorldLocation);
+	return Local.X > -350.0 && Local.X < -40.0 && FMath::Abs(Local.Y) < 125.0 && Local.Z > 70.0 && Local.Z < 150.0;
+}
+
 void ADeliveryTruck::BuildLoadedPackageSnapshots(TArray<FDispatchPackageSnapshot>& OutSnapshots) const
 {
 	OutSnapshots.Reset();

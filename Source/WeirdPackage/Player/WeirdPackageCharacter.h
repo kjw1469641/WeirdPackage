@@ -22,6 +22,7 @@ class UPlayerHealthComponent;
 class UCourierStatsComponent;
 class ADeliveryPackage;
 class ADeliveryTruck;
+class ADeliveryHandCart;
 class AController;
 class UInteractionPromptWidget;
 struct FDamageEvent;
@@ -39,8 +40,20 @@ class WEIRDPACKAGE_API AWeirdPackageCharacter : public ACharacter
 	friend class UWeirdPackageAutoTestSubsystem;
 	/** Reads the sprint state and refreshes the movement speed after upgrades. */
 	friend class UCourierStatsComponent;
+	/** Refreshes the movement speed when it is taken or let go. */
+	friend class ADeliveryHandCart;
 
 public:
+	/** The hand cart this courier pushes (replicated; set by ADeliveryHandCart on the server), or null. */
+	UPROPERTY(ReplicatedUsing = OnRep_PushedCart, VisibleInstanceOnly, BlueprintReadOnly, Category = "Interaction|Hand Cart")
+	TObjectPtr<ADeliveryHandCart> PushedCart;
+
+	UFUNCTION(BlueprintPure, Category = "Interaction|Hand Cart")
+	bool IsPushingCart() const;
+
+	/** Server: called by the cart when this courier takes or lets go of its handle. */
+	void SetPushedCart(ADeliveryHandCart* Cart);
+
 	AWeirdPackageCharacter(const FObjectInitializer& ObjectInitializer);
 
 	virtual float TakeDamage(float DamageAmount, FDamageEvent const& DamageEvent, AController* EventInstigator, AActor* DamageCauser) override;
@@ -390,6 +403,9 @@ protected:
 
 	UFUNCTION(Server, Reliable)
 	void ServerThrowHeldPackage(FVector_NetQuantizeNormal ThrowDirection);
+
+	UFUNCTION()
+	void OnRep_PushedCart(ADeliveryHandCart* OldCart);
 
 	UFUNCTION(Server, Reliable)
 	void ServerInteractWithActor(AActor* InteractableActor);

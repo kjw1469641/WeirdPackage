@@ -43,6 +43,15 @@ public:
 	void StoreCourierUpgrades(const FString& PlayerKey, const FCourierUpgradeState& State) { CourierUpgrades.Add(PlayerKey, State); }
 	const FCourierUpgradeState* FindCourierUpgrades(const FString& PlayerKey) const { return CourierUpgrades.Find(PlayerKey); }
 
+	/**
+	 * Hand carts the team owns (2026-12-01): the ones docked in the truck (transforms relative to the truck, they
+	 * travel with it both ways) and the ones left standing in the warehouse. A cart left anywhere else is lost.
+	 */
+	void StoreHandCarts(const TArray<FTransform>& InTruck, int32 InWarehouse) { TruckHandCarts = InTruck; WarehouseHandCarts = FMath::Max(0, InWarehouse); }
+	void StoreTruckHandCarts(const TArray<FTransform>& InTruck) { TruckHandCarts = InTruck; }
+	const TArray<FTransform>& GetTruckHandCarts() const { return TruckHandCarts; }
+	int32 GetWarehouseHandCarts() const { return WarehouseHandCarts; }
+
 	int32 GetDeliveryRoundNumber() const { return DeliveryRoundNumber; }
 	void AdvanceDeliveryRoundNumber();
 
@@ -121,6 +130,12 @@ private:
 
 	UPROPERTY(Transient)
 	TMap<FString, FCourierUpgradeState> CourierUpgrades;
+
+	UPROPERTY(Transient)
+	TArray<FTransform> TruckHandCarts;
+
+	UPROPERTY(Transient)
+	int32 WarehouseHandCarts = 0;
 
 	UPROPERTY(Transient)
 	int32 DeliveryRoundNumber = 1;

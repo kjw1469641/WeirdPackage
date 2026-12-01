@@ -9,6 +9,7 @@
 #include "Net/UnrealNetwork.h"
 #include "UObject/ConstructorHelpers.h"
 #include "WeirdPackage/Gameplay/Data/ShopItemDefinition.h"
+#include "WeirdPackage/Gameplay/Vehicles/DeliveryHandCart.h"
 #include "WeirdPackage/Player/CourierStatsComponent.h"
 #include "WeirdPackage/Player/WeirdPackageCharacter.h"
 
@@ -100,7 +101,19 @@ void AShopItemBox::Interact_Implementation(AWeirdPackageCharacter* InteractingCh
 	{
 		return;
 	}
-	if (!InteractingCharacter->StatsComponent->ApplyShopItem(Item, ColorIndex))
+	if (Item->Effect == EShopItemEffect::HandCart)
+	{
+		// The box opens into a hand cart standing where the box was, handle toward the opener.
+		const FVector Location = FVector(GetActorLocation().X, GetActorLocation().Y, GetActorLocation().Z - Mesh->Bounds.BoxExtent.Z + 1.0f);
+		const FRotator Facing(0.0f, (Location - InteractingCharacter->GetActorLocation()).Rotation().Yaw, 0.0f);
+		FActorSpawnParameters Parameters;
+		Parameters.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AdjustIfPossibleButAlwaysSpawn;
+		if (!GetWorld()->SpawnActor<ADeliveryHandCart>(ADeliveryHandCart::StaticClass(), Location, Facing, Parameters))
+		{
+			return;
+		}
+	}
+	else if (!InteractingCharacter->StatsComponent->ApplyShopItem(Item, ColorIndex))
 	{
 		return;
 	}

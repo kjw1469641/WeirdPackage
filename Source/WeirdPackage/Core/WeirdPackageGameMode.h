@@ -120,6 +120,18 @@ protected:
 	bool SpawnPendingDispatchPackages();
 	ADeliveryTruckArrivalAnchor* FindDeliveryTruckArrivalAnchor() const;
 	ADeliveryTruck* FindOrSpawnDeliveryTruck(const ADeliveryTruckArrivalAnchor* ArrivalAnchor);
+
+	/**
+	 * Hand carts across maps (2026-12-01, 진우: lost if left in the neighbourhood). Before every travel the carts docked
+	 * in the truck are written to the GameInstance; leaving the warehouse also counts the carts left standing there.
+	 */
+	void SaveHandCarts(bool bLeavingWarehouse) const;
+	/** After the map loads: the truck's carts back in it, and in the warehouse the ones left there by the shop. */
+	void SpawnStoredHandCarts(ADeliveryTruck* Truck, bool bInWarehouse);
+
+	/** This map was entered with a dispatched truck (the neighbourhood), not the warehouse. */
+	bool bOnDeliveryMap = false;
+
 	void ScheduleRoundRestart();
 	void InitializeReturnToWarehouseVote();
 	void EvaluateReturnToWarehouseVote();

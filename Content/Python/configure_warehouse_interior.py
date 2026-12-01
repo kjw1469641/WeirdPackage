@@ -57,7 +57,7 @@ AREAS = (
 SIGN_BRIGHTNESS = 2.4
 SHOP_Y = -1000.0  # shop corner on the entrance (-x) wall, 7 m from the door toward the shutter side
 SHOP_ITEMS = ("DA_Shop_HealthUpgrade", "DA_Shop_StaminaUpgrade", "DA_Shop_SpeedUpgrade", "DA_Shop_BrightFlashlight",
-              "DA_Shop_HealKit", "DA_Shop_Cushion", "DA_Shop_Tape", "DA_Shop_UniformColor")
+              "DA_Shop_HealKit", "DA_Shop_Cushion", "DA_Shop_Tape", "DA_Shop_HandCart", "DA_Shop_UniformColor")
 TEST_CLASSES = ("BP_DeliveryDropoffZone_C", "BP_DeliveryRoundEndZone_C", "BP_DeliveryCharacter_C")
 LIGHT_COLOR = unreal.Color(r=214, g=237, b=255, a=255)  # cold white
 
