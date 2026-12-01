@@ -34,6 +34,7 @@
 #include "Camera/CameraActor.h"
 #include "WeirdPackage/Gameplay/WarehouseInfoBoard.h"
 #include "WeirdPackage/Gameplay/WarehouseTv.h"
+#include "WeirdPackage/Gameplay/WarehouseSign.h"
 #include "WeirdPackage/Core/KeyBindings.h"
 #include "WeirdPackage/Player/WeirdPackageLocalPlayer.h"
 #include "InputAction.h"
@@ -63,7 +64,7 @@ void AWeirdPackagePlayerController::BeginPlay()
 		{
 			GetWorldTimerManager().SetTimer(JournalShotTimerHandle, this, &AWeirdPackagePlayerController::RunJournalShotStep, 1.5f, true, 22.0f);
 		}
-		if (FParse::Param(FCommandLine::Get(), TEXT("WPTvShot")) && GetNetMode() == NM_Client)
+		if ((FParse::Param(FCommandLine::Get(), TEXT("WPTvShot")) || FParse::Param(FCommandLine::Get(), TEXT("WPSignShot"))) && GetNetMode() == NM_Client)
 		{
 			GetWorldTimerManager().SetTimer(TvShotTimerHandle, this, &AWeirdPackagePlayerController::RunTvShotStep, 1.5f, true, 12.0f);
 		}
@@ -455,6 +456,48 @@ void AWeirdPackagePlayerController::RunTvShotStep()
 		Tv = *It;
 		break;
 	}
+	// -WPSignShot (instead of the TV): every station sign from 2.5 m in front (STORY.md section 5).
+	static const bool bSignShots = FParse::Param(FCommandLine::Get(), TEXT("WPSignShot"));
+	if (bSignShots && !FParse::Param(FCommandLine::Get(), TEXT("WPTvShot")))
+	{
+		TArray<AWarehouseSign*> Signs;
+		for (TActorIterator<AWarehouseSign> It(GetWorld()); It; ++It)
+		{
+			Signs.Add(*It);
+		}
+		Signs.Sort([](const AWarehouseSign& A, const AWarehouseSign& B) { return A.GetName() < B.GetName(); });
+		const int32 SignStep = TvShotStep++;
+		const int32 SignIndex = SignStep / 2;
+		if (!Signs.IsValidIndex(SignIndex))
+		{
+			GetWorldTimerManager().ClearTimer(TvShotTimerHandle);
+			if (ShopShotCamera)
+			{
+				SetViewTarget(GetPawn());
+				ShopShotCamera->Destroy();
+				ShopShotCamera = nullptr;
+			}
+			return;
+		}
+		AWarehouseSign* Sign = Signs[SignIndex];
+		if (SignStep % 2 == 0)
+		{
+			const FVector From = Sign->GetActorLocation() + Sign->GetActorForwardVector() * 250.0f;
+			if (!ShopShotCamera)
+			{
+				ShopShotCamera = GetWorld()->SpawnActor<ACameraActor>(From, (Sign->GetActorLocation() - From).Rotation());
+				SetViewTarget(ShopShotCamera);
+			}
+			ShopShotCamera->SetActorLocationAndRotation(From, (Sign->GetActorLocation() - From).Rotation());
+		}
+		else
+		{
+			const FString Path = FString::Printf(TEXT("E:/unreal/.wp-claude/scratch/fpshots/sign_%d.png"), SignIndex + 1);
+			FScreenshotRequest::RequestScreenshot(Path, false, false);
+			UE_LOG(LogTemp, Display, TEXT("[SignShot] SHOT %s (%s)"), *Path, *Sign->Title.ToString());
+		}
+		return;
+	}
 	const int32 Step = TvShotStep++;
 	// Tape: slides 1, 4, 7, 12. Briefing: the greeting and today's first caution.
 	const TArray<int32> Shown = (!Tv || Tv->IsPlayingTape()) ? TArray<int32>{ 0, 3, 6, 11 } : TArray<int32>{ 0, 2 };
@@ -566,6 +609,22 @@ void AWeirdPackagePlayerController::RunJournalShotStep()
 	case 2:
 		if (DeliveryJournalWidget)
 		{
+			// The other tabs (STORY.md section 6): 업무 수첩, then 특산 택배 도감.
+			DeliveryJournalWidget->SelectTab(1);
+		}
+		break;
+	case 3: Shot(TEXT("journal_handbook")); break;
+	case 4:
+		if (DeliveryJournalWidget)
+		{
+			DeliveryJournalWidget->SelectTab(2);
+		}
+		break;
+	case 5: Shot(TEXT("journal_guide")); break;
+	case 6:
+		if (DeliveryJournalWidget)
+		{
+			DeliveryJournalWidget->SelectTab(0);
 			DeliveryJournalWidget->SetJournalOpen(false);
 		}
 		CreateRoundEndConfirmationWidget();
@@ -574,7 +633,7 @@ void AWeirdPackagePlayerController::RunJournalShotStep()
 			RoundEndConfirmationWidget->OpenConfirmation();
 		}
 		break;
-	case 3: Shot(TEXT("round_end_confirm")); break;
+	case 7: Shot(TEXT("round_end_confirm")); break;
 	default:
 		GetWorldTimerManager().ClearTimer(JournalShotTimerHandle);
 		if (RoundEndConfirmationWidget)
