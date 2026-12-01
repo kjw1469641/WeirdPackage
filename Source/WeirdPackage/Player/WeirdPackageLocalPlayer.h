@@ -18,4 +18,8 @@ class WEIRDPACKAGE_API UWeirdPackageLocalPlayer : public ULocalPlayer
 
 public:
 	virtual FString GetNickname() const override;
+
+	/** IMC_Player copy with the player's keys (WPKeyBindings::ApplyToPlayer); held here so it stays alive. */
+	UPROPERTY(Transient)
+	TObjectPtr<class UInputMappingContext> RemappedInputContext;
 };

@@ -4,6 +4,7 @@
 
 #include "CoreMinimal.h"
 #include "GameFramework/GameUserSettings.h"
+#include "InputCoreTypes.h"
 #include "WeirdPackageGameUserSettings.generated.h"
 
 /**
@@ -45,4 +46,7 @@ public:
 
 	/** Shown to the other players; empty = the computer name. */
 	UPROPERTY(Config) FString PlayerName;
+
+	/** Keys the player changed, by binding id (WPKeyBindings::All); missing = the default key. */
+	UPROPERTY(Config) TMap<FName, FKey> KeyOverrides;
 };

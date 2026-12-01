@@ -38,6 +38,7 @@
 #include "WeirdPackage/Gameplay/Interaction/Interactable.h"
 #include "WeirdPackage/UI/InteractionPromptWidget.h"
 #include "WeirdPackage/Core/WeirdPackageGameUserSettings.h"
+#include "WeirdPackage/Core/KeyBindings.h"
 #include "WeirdPackage/Core/WeirdPackageGameState.h"
 
 AWeirdPackageCharacter::AWeirdPackageCharacter(const FObjectInitializer& ObjectInitializer)
@@ -1176,7 +1177,12 @@ void AWeirdPackageCharacter::BeginPlay()
 		{
 			if (UEnhancedInputLocalPlayerSubsystem* InputSubsystem = ULocalPlayer::GetSubsystem<UEnhancedInputLocalPlayerSubsystem>(LocalPlayer))
 			{
-				if (PlayerMappingContext)
+				// IMC_Player goes on as a copy with the player's keys (settings, 키 바꾸기); another context as it is.
+				if (PlayerMappingContext && PlayerMappingContext->GetPathName() == TEXT("/Game/EnhancedInput/IMC_Player.IMC_Player"))
+				{
+					WPKeyBindings::ApplyToPlayer(PlayerController);
+				}
+				else if (PlayerMappingContext)
 				{
 					InputSubsystem->AddMappingContext(PlayerMappingContext, 0);
 				}
@@ -1433,7 +1439,8 @@ void AWeirdPackageCharacter::SetInteractionPromptText(const FText& PromptText)
 	InteractionPromptWidget->InitWidget();
 	if (UInteractionPromptWidget* PromptWidget = Cast<UInteractionPromptWidget>(InteractionPromptWidget->GetUserWidgetObject()))
 	{
-		PromptWidget->SetPromptText(PromptText);
+		// "[E]" shows the player's own key when it was changed in the settings.
+		PromptWidget->SetPromptText(WPKeyBindings::ReplaceKeyLabels(PromptText));
 	}
 }
 

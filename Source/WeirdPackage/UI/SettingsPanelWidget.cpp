@@ -8,6 +8,7 @@
 #include "Engine/Font.h"
 #include "Kismet/KismetSystemLibrary.h"
 #include "WeirdPackage/Core/WeirdPackageGameUserSettings.h"
+#include "WeirdPackage/Core/KeyBindings.h"
 #include "Widgets/Input/SButton.h"
 #include "Widgets/Input/SEditableTextBox.h"
 #include "Widgets/Input/SSlider.h"
@@ -77,6 +78,80 @@ void USettingsPanelWidget::LoadPending()
 	Pending.MouseSensitivity = Settings->MouseSensitivity;
 	Pending.bInvertY = Settings->bInvertMouseY;
 	Pending.PlayerName = Settings->PlayerName;
+	Pending.Keys.Reset();
+	for (const FWPKeyBinding& Binding : WPKeyBindings::All())
+	{
+		Pending.Keys.Add(Binding.Id, WPKeyBindings::GetKey(Binding.Id));
+	}
+}
+
+void USettingsPanelWidget::FillDefaultKeys()
+{
+	Pending.Keys.Reset();
+	for (const FWPKeyBinding& Binding : WPKeyBindings::All())
+	{
+		Pending.Keys.Add(Binding.Id, Binding.DefaultKey);
+	}
+}
+
+void USettingsPanelWidget::SetPendingKey(FName BindingId, const FKey& Key)
+{
+	const FWPKeyBinding* Binding = WPKeyBindings::Find(BindingId);
+	if (!Binding)
+	{
+		return;
+	}
+	if (WPKeyBindings::IsReserved(Key))
+	{
+		StatusText = FText::Format(LOCTEXT("KeyReserved", "{0} 키는 쓸 수 없습니다."), WPKeyBindings::KeyLabel(Key));
+		return;
+	}
+	const FKey Old = Pending.Keys.FindRef(BindingId);
+	for (TPair<FName, FKey>& Pair : Pending.Keys)
+	{
+		if (Pair.Key != BindingId && Pair.Value == Key)
+		{
+			// The key was in use: the two bindings trade keys.
+			Pair.Value = Old;
+			const FWPKeyBinding* Other = WPKeyBindings::Find(Pair.Key);
+			StatusText = FText::Format(LOCTEXT("KeySwapped", "{0}와(과) {1} 키를 맞바꿨습니다."), Binding->Label, Other ? Other->Label : FText::GetEmpty());
+			Pending.Keys.Add(BindingId, Key);
+			return;
+		}
+	}
+	Pending.Keys.Add(BindingId, Key);
+	StatusText = FText::Format(LOCTEXT("KeySet", "{0}: {1}. 적용을 누르면 저장됩니다."), Binding->Label, WPKeyBindings::KeyLabel(Key));
+}
+
+FReply USettingsPanelWidget::NativeOnPreviewKeyDown(const FGeometry& InGeometry, const FKeyEvent& InKeyEvent)
+{
+	if (CapturingKeyId.IsNone())
+	{
+		return Super::NativeOnPreviewKeyDown(InGeometry, InKeyEvent);
+	}
+	const FName Id = CapturingKeyId;
+	CapturingKeyId = NAME_None;
+	if (InKeyEvent.GetKey() == EKeys::Escape)
+	{
+		StatusText = LOCTEXT("KeyCancel", "키 바꾸기를 취소했습니다.");
+	}
+	else
+	{
+		SetPendingKey(Id, InKeyEvent.GetKey());
+	}
+	return FReply::Handled();
+}
+
+FReply USettingsPanelWidget::NativeOnPreviewMouseButtonDown(const FGeometry& InGeometry, const FPointerEvent& InMouseEvent)
+{
+	if (CapturingKeyId.IsNone())
+	{
+		return Super::NativeOnPreviewMouseButtonDown(InGeometry, InMouseEvent);
+	}
+	const FName Id = CapturingKeyId;
+	CapturingKeyId = NAME_None;
+	SetPendingKey(Id, InMouseEvent.GetEffectingButton());
+	return FReply::Handled();
 }
 
 void USettingsPanelWidget::ApplyPending()
@@ -104,6 +179,15 @@ void USettingsPanelWidget::ApplyPending()
 	Settings->MouseSensitivity = Pending.MouseSensitivity;
 	Settings->bInvertMouseY = Pending.bInvertY;
 	Settings->PlayerName = Pending.PlayerName.TrimStartAndEnd().Left(16);
+	Settings->KeyOverrides.Reset();
+	for (const FWPKeyBinding& Binding : WPKeyBindings::All())
+	{
+		const FKey Key = Pending.Keys.FindRef(Binding.Id);
+		if (Key.IsValid() && Key != Binding.DefaultKey)
+		{
+			Settings->KeyOverrides.Add(Binding.Id, Key);
+		}
+	}
 	Settings->ApplySettings(false);
 	Settings->ApplyCustomSettings(GetWorld());
 	Settings->SaveSettings();
@@ -121,6 +205,8 @@ void USettingsPanelWidget::ResetToDefaults()
 	Pending = FPending();
 	Pending.ResolutionIndex = Resolutions.IndexOfByKey(Keep);
 	Pending.PlayerName = KeepName;
+	FillDefaultKeys();
+	CapturingKeyId = NAME_None;
 	StatusText = LOCTEXT("Defaults", "기본값으로 바꿨습니다. 적용을 누르면 저장됩니다.");
 }
 
@@ -137,6 +223,15 @@ void USettingsPanelWidget::ReleaseSlateResources(bool bReleaseChildren)
 {
 	Super::ReleaseSlateResources(bReleaseChildren);
 	PanelRoot.Reset();
+	ScrollBox.Reset();
+}
+
+void USettingsPanelWidget::ScrollToKeys()
+{
+	if (ScrollBox.IsValid())
+	{
+		ScrollBox->ScrollToEnd();
+	}
 }
 
 TSharedRef<SWidget> USettingsPanelWidget::MakeHeading(const FText& Text) const
@@ -231,8 +326,47 @@ TSharedRef<SWidget> USettingsPanelWidget::MakeTextRow(const FText& Label, FStrin
 		];
 }
 
+TSharedRef<SWidget> USettingsPanelWidget::MakeKeyRow(FName BindingId, const FText& Label)
+{
+	return SNew(SHorizontalBox)
+		+ SHorizontalBox::Slot().FillWidth(0.55f).VAlign(VAlign_Center)
+		[
+			SNew(STextBlock).Text(Label).Font(MakeFont(19)).ColorAndOpacity(FSlateColor(SettingsLook::Ink))
+		]
+		+ SHorizontalBox::Slot().FillWidth(0.45f).VAlign(VAlign_Center)
+		[
+			SNew(SButton)
+			.ButtonStyle(&StepButton)
+			.ContentPadding(FMargin(12.0f, 3.0f))
+			.HAlign(HAlign_Center)
+			.OnClicked_Lambda([this, BindingId]()
+			{
+				CapturingKeyId = BindingId;
+				StatusText = LOCTEXT("KeyPress", "새 키를 누르세요. Esc는 취소.");
+				SetKeyboardFocus();
+				return FReply::Handled();
+			})
+			[
+				SNew(SBorder).BorderImage(&RuleBrush).Padding(FMargin(18.0f, 4.0f)).HAlign(HAlign_Center)
+				[
+					SNew(STextBlock).Font(MakeFont(19, true))
+					.Text_Lambda([this, BindingId]()
+					{
+						return CapturingKeyId == BindingId ? LOCTEXT("KeyWaiting", "키를 누르세요")
+							: WPKeyBindings::KeyLabel(Pending.Keys.FindRef(BindingId));
+					})
+					.ColorAndOpacity_Lambda([this, BindingId]()
+					{
+						return FSlateColor(CapturingKeyId == BindingId ? SettingsLook::Red : SettingsLook::Ink);
+					})
+				]
+			]
+		];
+}
+
 TSharedRef<SWidget> USettingsPanelWidget::RebuildWidget()
 {
+	SetIsFocusable(true);
 	LoadedBodyFont = BodyFont.LoadSynchronous();
 	DimBrush = FSlateColorBrush(FLinearColor(0.0f, 0.0f, 0.0f, 0.45f));
 	PaperBrush = FSlateColorBrush(SettingsLook::Paper);
@@ -279,8 +413,12 @@ TSharedRef<SWidget> USettingsPanelWidget::RebuildWidget()
 		[this]() { FNumberFormattingOptions Two; Two.SetMinimumFractionalDigits(1); Two.SetMaximumFractionalDigits(1); return FText::AsNumber(Pending.MouseSensitivity, &Two); }));
 	AddRow(MakeSelectorRow(LOCTEXT("InvertY", "상하 반전"), [this, OnOff]() { return OnOff(Pending.bInvertY); }, [this](int32) { Pending.bInvertY = !Pending.bInvertY; }));
 	AddRow(SNew(STextBlock)
-		.Text(LOCTEXT("Keys", "이동 WASD · 달리기 Shift · 점프 Space · 들기/놓기/꽂기 E · 던지기 좌클릭\n손전등 F · 일지 J · 복귀 투표 Enter · 메뉴 Esc (에디터에서는 P)\n키 바꾸기는 다음에 붙입니다."))
+		.Text(LOCTEXT("Keys", "키를 누른 뒤 새 키를 누르세요. 이미 쓰는 키면 서로 맞바꿉니다. 메뉴는 Esc (에디터에서는 P)."))
 		.Font(MakeFont(17)).ColorAndOpacity(FSlateColor(SettingsLook::FadedInk)).AutoWrapText(true));
+	for (const FWPKeyBinding& Binding : WPKeyBindings::All())
+	{
+		AddRow(MakeKeyRow(Binding.Id, Binding.Label));
+	}
 
 	AddRow(MakeHeading(LOCTEXT("Game", "게임")));
 	AddRow(MakeTextRow(LOCTEXT("Name", "닉네임"), &Pending.PlayerName));
@@ -296,7 +434,7 @@ TSharedRef<SWidget> USettingsPanelWidget::RebuildWidget()
 			]
 			+ SVerticalBox::Slot().FillHeight(1.0f)
 			[
-				SNew(SScrollBox) + SScrollBox::Slot()[Rows]
+				SAssignNew(ScrollBox, SScrollBox) + SScrollBox::Slot()[Rows]
 			]
 			+ SVerticalBox::Slot().AutoHeight().Padding(0.0f, 20.0f, 0.0f, 0.0f)
 			[
