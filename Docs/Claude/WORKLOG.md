@@ -646,6 +646,23 @@
     - 완충재를 감은 상자의 겉모습이 그대로다.
     - 손수레는 나중에 따로 한다.
 
+  키 바꾸기(2026-12-01, 개발 일지 `2026-12-01_key-rebinding.md`, PIE 전에 진우 요청으로 올림):
+  - 만든 것
+    - `WPKeyBindings`에 15개 키(IMC 10개, 컨트롤러 5개). Esc·P는 고정.
+    - `GameUserSettings::KeyOverrides`에 저장한다.
+    - `IMC_Player` 복사본을 `UWeirdPackageLocalPlayer`가 들고 있다.
+    - 컨트롤러는 `AnyKey`로 받고 입력을 먹지 않는다.
+    - 화면 표시는 `ReplaceKeyLabels`로 바꾼다.
+    - 설정 창에 키 줄과 맞바꾸기를 넣었다.
+  - 빌드는 진우가 했다.
+  - 확인: `-WPPauseShot -WPKeyTest` 2인 자동 테스트. 매핑 R·Ctrl, 안내 문구 [R]·[K], 맵 이동 뒤에도 적용, 기존 흐름 통과.
+  - 주의
+    - 엔진이 종료할 때 GameUserSettings를 저장해서 테스트 키가 `Saved/Config/WindowsEditor/GameUserSettings.ini`에 남았다. 그 줄은 지웠다.
+    - 테스트가 키를 되돌리는 코드(일시정지 사진 6단계)는 **다음 빌드에 들어간다.** 그 전에 `-WPKeyTest`를 다시 돌리면 ini에서 `KeyOverrides=` 줄을 지울 것.
+  - 남은 것
+    - PIE에서 직접 바꿔 보기(맞바꾸기, Esc 취소, 바꾼 키로 실제 조작).
+    - TV 안내판의 키 글자.
+
 ### 2인 멀티 자동 테스트 (빌드·실행 완료, 커밋 안 함, 2026-11-18)
 - **실행 방법**: `Scripts/run_autotest.ps1`. 에디터를 끄고 실행한다. 창 없는 리슨 서버(DeliveryTestMap, 포트 7787)와 클라이언트 프로세스를 띄우고, 로그는 `Saved/Logs/AutoTest_Server.log`, `AutoTest_Client.log`에 남는다. 결과 줄은 `[WPAutoTest]`이고 `RESULT`, `FAIL`로 찾는다. 한 번에 약 2분 걸린다.
 - 코드는 `Core/WeirdPackageAutoTest.h/.cpp` `UWeirdPackageAutoTestSubsystem`(TickableWorldSubsystem). 명령줄에 `-WPAutoTest`가 있고 Game 월드일 때만 생긴다(PIE와 일반 플레이에는 없음). 캐릭터 RPC를 쓰려고 `AWeirdPackageCharacter`에 friend를 걸었다.

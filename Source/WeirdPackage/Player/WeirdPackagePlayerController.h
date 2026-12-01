@@ -100,6 +100,9 @@ protected:
 	/** Enter on the round-result screen votes to return to the warehouse (no result button is wired yet). */
 	void HandleReturnVoteKey();
 
+	/** Every key press: runs the controller actions whose (rebindable) key it is. */
+	void HandleAnyKeyPressed(FKey Key);
+
 	/** Frees a truck seat first so a disconnecting driver does not destroy the truck. */
 	virtual void PawnLeavingGame() override;
 

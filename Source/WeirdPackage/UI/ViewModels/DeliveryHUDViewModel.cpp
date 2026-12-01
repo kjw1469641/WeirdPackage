@@ -7,6 +7,7 @@
 #include "WeirdPackage/Gameplay/DeliveryPackage.h"
 #include "WeirdPackage/Player/PlayerHealthComponent.h"
 #include "WeirdPackage/Player/WeirdPackageCharacter.h"
+#include "WeirdPackage/Core/KeyBindings.h"
 
 #define LOCTEXT_NAMESPACE "DeliveryHUDViewModel"
 
@@ -366,9 +367,9 @@ void UDeliveryHUDViewModel::RefreshRoundResultText()
 	RefreshWarehouseReturnVoteText();
 	UE_MVVM_SET_PROPERTY_VALUE(RoundResultText, WarehouseReturnVoteText.IsEmpty()
 		? ResultBody
-		: FText::Format(GameStateSource->bDeliveryFailed
+		: WPKeyBindings::ReplaceKeyLabels(FText::Format(GameStateSource->bDeliveryFailed
 			? LOCTEXT("RoundResultWithRestartVoteFormat", "{0}\n\n[Enter] 1라운드부터 다시 시작 찬성\n{1}")
-			: LOCTEXT("RoundResultWithReturnVoteFormat", "{0}\n\n[Enter] 창고 복귀 찬성\n{1}"), ResultBody, WarehouseReturnVoteText));
+			: LOCTEXT("RoundResultWithReturnVoteFormat", "{0}\n\n[Enter] 창고 복귀 찬성\n{1}"), ResultBody, WarehouseReturnVoteText)));
 }
 
 void UDeliveryHUDViewModel::RefreshHealthDisplayText()

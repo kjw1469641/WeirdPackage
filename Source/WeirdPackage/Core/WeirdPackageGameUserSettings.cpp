@@ -8,6 +8,7 @@
 #include "Engine/World.h"
 #include "GameFramework/Pawn.h"
 #include "GameFramework/PlayerController.h"
+#include "KeyBindings.h"
 
 UWeirdPackageGameUserSettings* UWeirdPackageGameUserSettings::Get()
 {
@@ -22,12 +23,16 @@ void UWeirdPackageGameUserSettings::SetToDefaults()
 	MasterVolume = 1.0f;
 	MouseSensitivity = 1.0f;
 	bInvertMouseY = false;
+	KeyOverrides.Reset();
 }
 
 void UWeirdPackageGameUserSettings::ApplySettings(bool bCheckForCommandLineOverrides)
 {
 	Super::ApplySettings(bCheckForCommandLineOverrides);
-	ApplyCustomSettings(GEngine ? GEngine->GetCurrentPlayWorld() : nullptr);
+	UWorld* World = GEngine ? GEngine->GetCurrentPlayWorld() : nullptr;
+	ApplyCustomSettings(World);
+	// Changed keys take effect at once (a new copy of the player's input mapping).
+	WPKeyBindings::ApplyToAllLocalPlayers(World);
 }
 
 void UWeirdPackageGameUserSettings::ApplyCustomSettings(UWorld* World) const

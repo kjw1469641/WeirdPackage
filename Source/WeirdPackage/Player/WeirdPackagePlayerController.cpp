@@ -32,6 +32,10 @@
 #include "WeirdPackage/Gameplay/Data/PackageDefinition.h"
 #include "Components/SpotLightComponent.h"
 #include "Camera/CameraActor.h"
+#include "WeirdPackage/Core/KeyBindings.h"
+#include "WeirdPackage/Player/WeirdPackageLocalPlayer.h"
+#include "InputAction.h"
+#include "InputMappingContext.h"
 #include "EngineUtils.h"
 #include "GameFramework/CharacterMovementComponent.h"
 
@@ -482,10 +486,51 @@ void AWeirdPackagePlayerController::RunPauseShotStep()
 	};
 	switch (PauseShotStep++)
 	{
-	case 0: OpenPauseMenu(); break;
+	case 0:
+		if (FParse::Param(FCommandLine::Get(), TEXT("WPKeyTest")))
+		{
+			// Key rebinding test (not saved): interact R, heal kit K, sprint Ctrl, then the input mapping copy is checked.
+			if (UWeirdPackageGameUserSettings* Settings = UWeirdPackageGameUserSettings::Get())
+			{
+				Settings->KeyOverrides.Add(TEXT("Interact"), EKeys::R);
+				Settings->KeyOverrides.Add(TEXT("HealKit"), EKeys::K);
+				Settings->KeyOverrides.Add(TEXT("Sprint"), EKeys::LeftControl);
+				WPKeyBindings::ApplyToPlayer(this);
+			}
+			if (const UWeirdPackageLocalPlayer* WeirdLocalPlayer = Cast<UWeirdPackageLocalPlayer>(GetLocalPlayer()); WeirdLocalPlayer && WeirdLocalPlayer->RemappedInputContext)
+			{
+				for (const FEnhancedActionKeyMapping& Mapping : WeirdLocalPlayer->RemappedInputContext->GetMappings())
+				{
+					UE_LOG(LogTemp, Display, TEXT("[KeyTest] %s -> %s"), Mapping.Action ? *Mapping.Action->GetName() : TEXT("-"), *Mapping.Key.ToString());
+				}
+			}
+			UE_LOG(LogTemp, Display, TEXT("[KeyTest] prompt '%s', heal key %s"),
+				*WPKeyBindings::ReplaceKeyLabels(NSLOCTEXT("KeyTest", "Prompt", "잡기 [E] · [H] 회복 키트")).ToString(),
+				*WPKeyBindings::GetKey(TEXT("HealKit")).ToString());
+		}
+		OpenPauseMenu();
+		break;
 	case 1: Shot(TEXT("pause_menu")); break;
 	case 2: OpenSettingsPanel(); break;
 	case 3: Shot(TEXT("pause_settings")); break;
+	case 4:
+		if (SettingsPanelWidget)
+		{
+			SettingsPanelWidget->ScrollToKeys();
+		}
+		break;
+	case 5: Shot(TEXT("pause_settings_keys")); break;
+	case 6:
+		// The engine saves the settings when it quits: put the test keys back so they never reach the ini.
+		if (FParse::Param(FCommandLine::Get(), TEXT("WPKeyTest")))
+		{
+			if (UWeirdPackageGameUserSettings* Settings = UWeirdPackageGameUserSettings::Get())
+			{
+				Settings->KeyOverrides.Reset();
+				WPKeyBindings::ApplyToPlayer(this);
+			}
+		}
+		break;
 	default:
 		GetWorldTimerManager().ClearTimer(PauseShotTimerHandle);
 		ClosePauseMenu();
@@ -638,14 +683,37 @@ void AWeirdPackagePlayerController::SetupInputComponent()
 	Super::SetupInputComponent();
 	if (InputComponent)
 	{
-		InputComponent->BindKey(EKeys::Enter, IE_Pressed, this, &AWeirdPackagePlayerController::HandleReturnVoteKey);
 		// Esc opens the pause menu; P too, because Esc stops PIE in the editor.
 		InputComponent->BindKey(EKeys::Escape, IE_Pressed, this, &AWeirdPackagePlayerController::TogglePauseMenu);
 		InputComponent->BindKey(EKeys::P, IE_Pressed, this, &AWeirdPackagePlayerController::TogglePauseMenu);
-		InputComponent->BindKey(EKeys::H, IE_Pressed, this, &AWeirdPackagePlayerController::HandleHealKitKey);
-		InputComponent->BindKey(EKeys::One, IE_Pressed, this, &AWeirdPackagePlayerController::HandleToolSlot1Key);
-		InputComponent->BindKey(EKeys::Two, IE_Pressed, this, &AWeirdPackagePlayerController::HandleToolSlot2Key);
-		InputComponent->BindKey(EKeys::G, IE_Pressed, this, &AWeirdPackagePlayerController::HandleUseToolKey);
+		// Rebindable controller keys (return vote, heal kit, tool slots, use tool): every key press is checked against
+		// the player's keys (WPKeyBindings), without consuming it, so the pawn's input still gets it.
+		FInputKeyBinding& AnyKey = InputComponent->BindKey(EKeys::AnyKey, IE_Pressed, this, &AWeirdPackagePlayerController::HandleAnyKeyPressed);
+		AnyKey.bConsumeInput = false;
+	}
+}
+
+void AWeirdPackagePlayerController::HandleAnyKeyPressed(FKey Key)
+{
+	if (Key == WPKeyBindings::GetKey(TEXT("ReturnVote")))
+	{
+		HandleReturnVoteKey();
+	}
+	if (Key == WPKeyBindings::GetKey(TEXT("HealKit")))
+	{
+		HandleHealKitKey();
+	}
+	if (Key == WPKeyBindings::GetKey(TEXT("ToolSlot1")))
+	{
+		HandleToolSlot1Key();
+	}
+	if (Key == WPKeyBindings::GetKey(TEXT("ToolSlot2")))
+	{
+		HandleToolSlot2Key();
+	}
+	if (Key == WPKeyBindings::GetKey(TEXT("UseTool")))
+	{
+		HandleUseToolKey();
 	}
 }
 

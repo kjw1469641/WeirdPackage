@@ -20,6 +20,7 @@
 #include "WeirdPackage/Gameplay/DeliveryPackage.h"
 #include "WeirdPackage/Player/PlayerHealthComponent.h"
 #include "WeirdPackage/Player/CourierStatsComponent.h"
+#include "WeirdPackage/Core/KeyBindings.h"
 #include "WeirdPackage/Player/WeirdPackageCharacter.h"
 #include "WeirdPackage/UI/ViewModels/DeliveryHUDViewModel.h"
 
@@ -446,8 +447,10 @@ void UDeliveryPaperHUDWidget::BuildReceipt(UCanvasPanel* Root)
 	}
 }
 
-void UDeliveryPaperHUDWidget::SetTextIfChanged(UTextBlock* Block, const FText& Text)
+void UDeliveryPaperHUDWidget::SetTextIfChanged(UTextBlock* Block, const FText& InText)
 {
+	// "[H]", "[Enter]" ... show the player's own keys when they were changed in the settings.
+	const FText Text = WPKeyBindings::ReplaceKeyLabels(InText);
 	if (Block && !Block->GetText().EqualTo(Text))
 	{
 		Block->SetText(Text);
@@ -563,7 +566,8 @@ void UDeliveryPaperHUDWidget::RefreshHealth()
 			const bool bSelected = Stats->SelectedToolSlot == Index;
 			SetTextIfChanged(ToolTexts[Index], bAnyTool
 				? FText::Format(bSelected ? LOCTEXT("ToolSelected", "> [{0}] {1} {2}") : LOCTEXT("ToolSlot", "[{0}] {1} {2}"),
-					Index + 1, Name, Stats->GetToolCount(Tools[Index]))
+					WPKeyBindings::KeyLabel(WPKeyBindings::GetKey(Index == 0 ? FName(TEXT("ToolSlot1")) : FName(TEXT("ToolSlot2")))),
+					Name, Stats->GetToolCount(Tools[Index]))
 				: FText::GetEmpty());
 			ToolTexts[Index]->SetColorAndOpacity(FSlateColor(bSelected ? PaperHUD::Ink : PaperHUD::FadedInk));
 		}

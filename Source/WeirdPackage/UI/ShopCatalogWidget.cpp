@@ -16,6 +16,7 @@
 #include "Widgets/SOverlay.h"
 #include "Widgets/Text/STextBlock.h"
 #include "WeirdPackage/Core/WeirdPackageGameState.h"
+#include "WeirdPackage/Core/KeyBindings.h"
 #include "WeirdPackage/Gameplay/Data/ShopItemDefinition.h"
 #include "WeirdPackage/Gameplay/Shop/ShopCatalogTerminal.h"
 #include "WeirdPackage/Player/CourierStatsComponent.h"
@@ -157,7 +158,7 @@ TSharedRef<SWidget> UShopCatalogWidget::MakeItemRow(UShopItemDefinition* Item)
 				]
 				+ SVerticalBox::Slot().AutoHeight()
 				[
-					SNew(STextBlock).Text(Item->Description).Font(MakeFont(LoadedBodyFont, 15, false)).ColorAndOpacity(FSlateColor(ShopLook::FadedInk))
+					SNew(STextBlock).Text(WPKeyBindings::ReplaceKeyLabels(Item->Description)).Font(MakeFont(LoadedBodyFont, 15, false)).ColorAndOpacity(FSlateColor(ShopLook::FadedInk))
 					.AutoWrapText(true)
 				]
 				+ SVerticalBox::Slot().AutoHeight()[ColorRow]

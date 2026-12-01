@@ -12,6 +12,7 @@
 #include "Components/ScrollBox.h"
 #include "Components/VerticalBoxSlot.h"
 #include "WeirdPackage/UI/PaperWidgetStyle.h"
+#include "WeirdPackage/Core/KeyBindings.h"
 
 #define LOCTEXT_NAMESPACE "DeliveryJournal"
 
@@ -72,7 +73,7 @@ TSharedRef<SWidget> UDeliveryJournalWidget::RebuildWidget()
 		{
 			ScrollSlot->SetSize(FSlateChildSize(ESlateSizeRule::Fill));
 		}
-		if (UVerticalBoxSlot* HintSlot = SheetLines->AddChildToVerticalBox(Text(WidgetTree, LOCTEXT("Hint", "[J] 닫기"), 18, FadedInk)))
+		if (UVerticalBoxSlot* HintSlot = SheetLines->AddChildToVerticalBox(Text(WidgetTree, WPKeyBindings::ReplaceKeyLabels(LOCTEXT("Hint", "[J] 닫기")), 18, FadedInk)))
 		{
 			HintSlot->SetHorizontalAlignment(HAlign_Right);
 			HintSlot->SetPadding(FMargin(0.0f, 8.0f, 0.0f, 0.0f));
