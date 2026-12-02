@@ -461,6 +461,13 @@ protected:
 	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "Interaction")
 	FVector InteractionPromptWorldOffset = FVector(0.0f, 0.0f, 65.0f);
 
+	/**
+	 * While pushing a hand cart its prompt ("손수레 놓기") sits at the bottom centre of the screen instead of on top of the
+	 * cart, where it covered the middle of the view (진우 picked A, 2026-12-03). Screen height: 0 top, 1 bottom.
+	 */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "Interaction", meta = (ClampMin = "0.5", ClampMax = "0.98"))
+	float CartPromptScreenHeight = 0.86f;
+
 	/** Replicated state of the component currently held by this character. */
 	UPROPERTY(Replicated, VisibleAnywhere, BlueprintReadOnly, Category = "Interaction")
 	TObjectPtr<UPrimitiveComponent> NetworkHeldComponent;

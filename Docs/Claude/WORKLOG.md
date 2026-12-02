@@ -714,7 +714,9 @@
 - 4 TV 소리 (빌드·진우 PIE 확인 완료, 커밋 안 함): 띵동·징글 삭제(뽁뽁만), `SoundVolume` 0.4, 설정 전체 음량을 모든 오디오 장치에(PIE는 월드마다 장치가 따로라 안 먹었음).
 - 5 유니폼 색 옅음 (에셋·사진 확인 완료, PIE 미확인, 커밋 안 함): 매점 6색이 sRGB 숫자인데 선형으로 들어가 옅었음. `configure_shop_items.py`가 `UNIFORM_COLORS_SRGB`를 선형으로 바꿔 저장(`DA_Shop_UniformColor`만 바뀜). 노랑은 그대로(진우: "6색 바로잡기만"). 테스트 `-WPUniformShot`.
 - 6 완충재 표시 (빌드·자동 테스트 완료, PIE·멀티 미확인, 커밋 안 함): 진우 "b로 가자" → 모서리 보호대 8개 + 흰 띠. `SM_CushionPad` 하나를 `ADeliveryPackage::RefreshCushionVisual`이 크기 맞춰 붙임(`OnRep_Cushioned`, BeginPlay, ApplyCushion). 에셋 `/Game/Shop/Cushion`, `run_cushion_assets_editor.py`. 테스트 `-WPCushionShot`(단독).
-- 남은 순서: 손수레 안내 글 → 손수레 계단.
+- 7 손수레 안내 글 (빌드·자동 테스트 사진 완료, PIE 미확인, 커밋 안 함): 진우 "A 아래 가운데" → 미는 동안 안내 위젯을 카메라에 붙여 화면 높이 `CartPromptScreenHeight` 0.86에. 테스트 `scratch/cart_shot.ps1`.
+  - **발견**: `-WPCartShot`에서 수레가 트럭 경사로를 못 올라 짐칸 고정 실패(2번 연속, 12-02엔 통과). 원인 미확인. 서버 쪽 문제라 안내 글 변경과 무관.
+- 남은 순서: 손수레 계단(+ 경사로 실패 원인).
 
 ### 손수레 (빌드·에셋·자동 테스트 완료, **PIE 미확인**, 커밋함, 2026-12-02)
 - 개발 일지 `Docs/DevLog/2026-12-02_hand-cart.md`. 진우가 정한 것: 물리 수레, 매점에서 사기, 트럭에 직접 싣기, 계단은 접지 않고 알아서, 색 A(사진처럼), 동네에 두고 오거나 잃어버리면 소실.
