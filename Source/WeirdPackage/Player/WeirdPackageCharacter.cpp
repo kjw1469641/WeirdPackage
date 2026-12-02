@@ -3,6 +3,7 @@
 #include "WeirdPackageCharacter.h"
 
 #include "Camera/CameraComponent.h"
+#include "Camera/PlayerCameraManager.h"
 #include "Components/CapsuleComponent.h"
 #include "Components/PrimitiveComponent.h"
 #include "Components/SceneComponent.h"
@@ -1424,6 +1425,7 @@ void AWeirdPackageCharacter::UpdateInteractionPromptWidget()
 	FText PromptText;
 	FVector PromptLocation = FVector::ZeroVector;
 	bool bShouldShowPrompt = false;
+	bool bPromptOnScreenBottom = false;
 
 	if (IsValid(FocusedCargoTruck) && FocusedCargoSlot != INDEX_NONE)
 	{
@@ -1439,6 +1441,7 @@ void AWeirdPackageCharacter::UpdateInteractionPromptWidget()
 		PromptLocation = BoundsOrigin + FVector(0.0f, 0.0f, BoundsExtent.Z + 20.0f);
 		PromptText = IInteractable::Execute_GetInteractionPrompt(FocusedInteractable, this);
 		bShouldShowPrompt = true;
+		bPromptOnScreenBottom = IsPushingCart() && FocusedInteractable == PushedCart;
 	}
 	else if (IsValid(FocusedPackage) && HasFocusedPackage() && !HasHeldPackage())
 	{
@@ -1450,7 +1453,36 @@ void AWeirdPackageCharacter::UpdateInteractionPromptWidget()
 	InteractionPromptWidget->SetVisibility(bShouldShowPrompt);
 	if (bShouldShowPrompt)
 	{
-		InteractionPromptWidget->SetWorldLocation(PromptLocation);
+		// Bottom centre of the screen: carried on the camera, so it does not lag a frame behind when turning.
+		UCameraComponent* Camera = bPromptOnScreenBottom ? FindComponentByClass<UCameraComponent>() : nullptr;
+		const APlayerController* PlayerController = Cast<APlayerController>(GetController());
+		int32 ViewportX = 0;
+		int32 ViewportY = 0;
+		if (PlayerController)
+		{
+			PlayerController->GetViewportSize(ViewportX, ViewportY);
+		}
+		if (Camera && PlayerController && PlayerController->PlayerCameraManager && ViewportX > 0 && ViewportY > 0)
+		{
+			if (InteractionPromptWidget->GetAttachParent() != Camera)
+			{
+				InteractionPromptWidget->AttachToComponent(Camera, FAttachmentTransformRules::KeepWorldTransform);
+			}
+			// The horizontal field of view is kept, so the vertical one follows the viewport's aspect.
+			const float Distance = 60.0f;
+			const float TanHalfVertical = FMath::Tan(FMath::DegreesToRadians(PlayerController->PlayerCameraManager->GetFOVAngle() * 0.5f))
+				* float(ViewportY) / float(ViewportX);
+			const float Down = (CartPromptScreenHeight - 0.5f) * 2.0f * TanHalfVertical * Distance;
+			InteractionPromptWidget->SetRelativeLocation(FVector(Distance, 0.0f, -Down));
+		}
+		else
+		{
+			if (InteractionPromptWidget->GetAttachParent() != GetRootComponent())
+			{
+				InteractionPromptWidget->AttachToComponent(GetRootComponent(), FAttachmentTransformRules::KeepWorldTransform);
+			}
+			InteractionPromptWidget->SetWorldLocation(PromptLocation);
+		}
 		SetInteractionPromptText(PromptText);
 	}
 }
