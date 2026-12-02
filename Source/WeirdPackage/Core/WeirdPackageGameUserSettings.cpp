@@ -3,6 +3,7 @@
 #include "WeirdPackageGameUserSettings.h"
 
 #include "AudioDevice.h"
+#include "AudioDeviceManager.h"
 #include "Camera/CameraComponent.h"
 #include "Engine/Engine.h"
 #include "Engine/World.h"
@@ -42,9 +43,22 @@ void UWeirdPackageGameUserSettings::ApplyCustomSettings(UWorld* World) const
 		return;
 	}
 	GEngine->DisplayGamma = 2.2f * FMath::Clamp(Brightness, 0.6f, 1.4f);
-	if (FAudioDeviceHandle AudioDevice = GEngine->GetMainAudioDevice())
+	// Every audio device, not only the main one: in PIE each play world has its own device, so the main device's
+	// volume did not reach the world's sounds (진우 PIE 12-02: "설정의 소리 조절이 [TV]한테는 안 먹히더라").
+	const float Volume = FMath::Clamp(MasterVolume, 0.0f, 1.0f);
+	if (FAudioDeviceManager* DeviceManager = GEngine->GetAudioDeviceManager())
 	{
-		AudioDevice->SetTransientPrimaryVolume(FMath::Clamp(MasterVolume, 0.0f, 1.0f));
+		DeviceManager->IterateOverAllDevices([Volume](Audio::FDeviceId, FAudioDevice* Device)
+		{
+			if (Device)
+			{
+				Device->SetTransientPrimaryVolume(Volume);
+			}
+		});
+	}
+	else if (FAudioDeviceHandle AudioDevice = GEngine->GetMainAudioDevice())
+	{
+		AudioDevice->SetTransientPrimaryVolume(Volume);
 	}
 	if (!World)
 	{

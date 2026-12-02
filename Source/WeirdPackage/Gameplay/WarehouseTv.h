@@ -45,8 +45,8 @@ struct FWarehouseTvPackageNote
 
 /**
  * The warehouse TV (STORY.md). Day 1 of a run (and after a game over): 「꿈결물류 신입 배송원 교육」, a VHS training tape
- * of 12 slides that loops; 상자 반장 "talks" in a blip voice while his subtitle is typed out, a chime on each slide, the
- * company jingle at the start and end. From day 2: the morning briefing (day, yesterday's result, today's weird
+ * of 12 slides that loops; 상자 반장 "talks" in a blip voice while his subtitle is typed out (the only sound since
+ * 2026-12-02: no chime, no jingle). From day 2: the morning briefing (day, yesterday's result, today's weird
  * packages, a shop note, a joke). Purely visual: every machine runs its own copy (not replicated), from the
  * replicated GameState (DeliveryDay, manifest, rating, money). The readable side faces the actor's +X.
  */
@@ -94,6 +94,10 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "TV|Briefing")
 	TSoftObjectPtr<UTexture2D> ChiefPicture;
 
+	/** Main menu backdrop (L_MainMenu, 2026-12-02 진우: "대기 화면"): this still picture, no sound. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "TV|Briefing")
+	TSoftObjectPtr<UTexture2D> IdlePicture;
+
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "TV|Briefing")
 	TArray<FWarehouseTvPackageNote> PackageNotes;
 
@@ -104,14 +108,9 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "TV|Briefing")
 	TArray<FText> Jokes;
 
+	/** 상자 반장's voice, the only TV sound (2026-12-02, 진우: "띵동 소리는 없애고 글자 뽁뽁 하는 소리만"). */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "TV|Sound")
 	TSoftObjectPtr<USoundBase> BlipSound;
-
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "TV|Sound")
-	TSoftObjectPtr<USoundBase> ChimeSound;
-
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "TV|Sound")
-	TSoftObjectPtr<USoundBase> JingleSound;
 
 	/** Subtitle typing speed (letters per second). */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "TV", meta = (ClampMin = "1.0"))
@@ -133,8 +132,9 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "TV", meta = (ClampMin = "0.0"))
 	float LoopPauseSeconds = 4.0f;
 
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "TV|Sound")
-	float SoundVolume = 0.8f;
+	/** Blip volume (2026-12-02: 0.8 was too loud). The settings' master volume applies on top. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "TV|Sound", meta = (ClampMin = "0.0"))
+	float SoundVolume = 0.4f;
 
 	/** Auto test: jumps to a line (slide on the tape, line in the briefing) with the whole line typed. */
 	void DebugShowLine(int32 LineIndex);
@@ -149,6 +149,8 @@ private:
 	/** Waits for the replicated day, then starts the tape (day 1) or the briefing. */
 	void TryStart();
 	void StartTape();
+	/** The main menu: the idle picture with "■ 대기" at the top, nothing plays. */
+	void StartIdle();
 	void StartBriefing();
 	void StartLine(int32 Index);
 	void PlaySound(const TSoftObjectPtr<USoundBase>& Sound, float Pitch = 1.0f);

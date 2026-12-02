@@ -132,6 +132,22 @@ def write_slides():
                 + '<div class="pic"' + pic_style + ">" + picture + '</div><div class="scan"></div>')
         with open(os.path.join(SLIDES, "slide_%02d.html" % index), "w", encoding="utf-8") as f:
             f.write(page(body))
+    # Idle picture for the main menu backdrop (2026-12-02, 진우: "대기 화면"): the company card, 상자 반장 dozing.
+    idle = ('<div class="screen"></div>'
+            '<div style="position:absolute;left:0;right:0;top:250px;text-align:center;color:#fff6c8">'
+            '<div style="font-size:120px">🌙</div>'
+            '<div style="font-size:130px;font-weight:700;text-shadow:0 0 24px rgba(255,240,170,0.5),5px 5px 0 #23324a">꿈결물류</div>'
+            '<div style="font-size:52px;color:#9fd0ff;margin-top:6px">새벽배송부 아침 조회</div>'
+            '<div style="font-size:44px;margin-top:70px;letter-spacing:4px">곧 시작합니다 · · ·</div></div>'
+            '<div style="position:absolute;right:150px;bottom:110px;width:230px;transform:rotate(6deg);opacity:0.9">'
+            + CHIEF_SVG.replace('<ellipse cx="54" cy="100" rx="7" ry="9" fill="#1b1b1b"/>',
+                                '<path d="M46 102 Q54 110 62 102" stroke="#1b1b1b" stroke-width="4" fill="none" stroke-linecap="round"/>')
+                       .replace('<ellipse cx="82" cy="112" rx="7" ry="9" fill="#1b1b1b"/>',
+                                '<path d="M74 114 Q82 122 90 114" stroke="#1b1b1b" stroke-width="4" fill="none" stroke-linecap="round"/>')
+            + '</div><div style="position:absolute;right:120px;bottom:330px;color:#9fd0ff;font-size:54px;'
+            'font-family:Pen;transform:rotate(-10deg)">Z z z</div><div class="scan"></div>')
+    with open(os.path.join(SLIDES, "idle.html"), "w", encoding="utf-8") as f:
+        f.write(page(idle))
     # Plain tape background for the morning briefing (the game draws 상자 반장 and the notes on it).
     with open(os.path.join(SLIDES, "background.html"), "w", encoding="utf-8") as f:
         f.write(page('<div class="screen"></div><div class="scan"></div>'))
