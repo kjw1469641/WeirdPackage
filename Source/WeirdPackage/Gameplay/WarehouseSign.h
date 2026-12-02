@@ -20,7 +20,8 @@ class WEIRDPACKAGE_API UWarehouseSignWidget : public UUserWidget
 	GENERATED_BODY()
 
 public:
-	void SetContent(const FText& InTitle, const FText& InLine, const FLinearColor& InBand);
+	/** LineScale: size of the small line relative to its default (52 px). */
+	void SetContent(const FText& InTitle, const FText& InLine, const FLinearColor& InBand, float LineScale = 1.0f);
 
 protected:
 	virtual TSharedRef<SWidget> RebuildWidget() override;
@@ -72,6 +73,18 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Sign")
 	FVector2D Size = FVector2D(120.0f, 60.0f);
 
+	/** Everything printed on the paper (band, lines, margins) this much bigger; Size should grow with it. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Sign", meta = (ClampMin = "0.2"))
+	float TextScale = 1.0f;
+
+	/** The small line alone this much bigger (on top of TextScale). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Sign", meta = (ClampMin = "0.2"))
+	float LineScale = 1.0f;
+
+	/** Shown on day 1 only (진우 2026-12-02: only the important signs stay from day 2 on). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Sign")
+	bool bFirstDayOnly = false;
+
 	/** Stands on a pole down to the floor (the actor origin is the paper's centre). */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Sign")
 	bool bStand = false;
@@ -89,6 +102,11 @@ protected:
 private:
 	void ApplyLayout();
 	void ApplyText();
+	/** Hides a first-day-only sign once the (replicated) delivery day is known and past day 1. */
+	void ApplyDayVisibility();
+
+	FTimerHandle DayCheckTimer;
+	int32 DayChecks = 0;
 
 	UPROPERTY()
 	TObjectPtr<UMaterialInterface> ShapeMaterial;

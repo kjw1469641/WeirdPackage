@@ -14,8 +14,10 @@
 #include "Components/WidgetComponent.h"
 #include "Engine/StaticMesh.h"
 #include "Materials/MaterialInstanceDynamic.h"
+#include "TimerManager.h"
 #include "UObject/ConstructorHelpers.h"
 #include "WeirdPackage/Core/KeyBindings.h"
+#include "WeirdPackage/Core/WeirdPackageGameState.h"
 #include "WeirdPackage/UI/PaperWidgetStyle.h"
 
 namespace
@@ -60,7 +62,7 @@ TSharedRef<SWidget> UWarehouseSignWidget::RebuildWidget()
 	return Super::RebuildWidget();
 }
 
-void UWarehouseSignWidget::SetContent(const FText& InTitle, const FText& InLine, const FLinearColor& InBand)
+void UWarehouseSignWidget::SetContent(const FText& InTitle, const FText& InLine, const FLinearColor& InBand, float LineScale)
 {
 	if (!TitleText)
 	{
@@ -70,6 +72,9 @@ void UWarehouseSignWidget::SetContent(const FText& InTitle, const FText& InLine,
 	{
 		TitleText->SetText(InTitle);
 		LineText->SetText(InLine);
+		FSlateFontInfo LineFont = LineText->GetFont();
+		LineFont.Size = FMath::RoundToInt(52.0f * FMath::Max(LineScale, 0.2f));
+		LineText->SetFont(LineFont);
 		LineText->SetVisibility(InLine.IsEmpty() ? ESlateVisibility::Collapsed : ESlateVisibility::HitTestInvisible);
 		Band->SetBrushColor(InBand);
 	}
@@ -130,6 +135,28 @@ void AWarehouseSign::BeginPlay()
 		Paper->InitWidget();
 		ApplyText();
 	}
+	if (bFirstDayOnly)
+	{
+		// The day arrives with the replicated GameState: look again until it is known (or give up after 15 s).
+		GetWorldTimerManager().SetTimer(DayCheckTimer, this, &AWarehouseSign::ApplyDayVisibility, 0.5f, true, 0.0f);
+	}
+}
+
+void AWarehouseSign::ApplyDayVisibility()
+{
+	const AWeirdPackageGameState* GameState = GetWorld() ? GetWorld()->GetGameState<AWeirdPackageGameState>() : nullptr;
+	if (GameState && GameState->DeliveryDay > 0)
+	{
+		const bool bHide = GameState->DeliveryDay > 1;
+		SetActorHiddenInGame(bHide);
+		SetActorEnableCollision(!bHide);
+		GetWorldTimerManager().ClearTimer(DayCheckTimer);
+		return;
+	}
+	if (++DayChecks > 30)
+	{
+		GetWorldTimerManager().ClearTimer(DayCheckTimer);
+	}
 }
 
 void AWarehouseSign::ApplyLayout()
@@ -157,10 +184,12 @@ void AWarehouseSign::ApplyLayout()
 	Pole->SetRelativeLocation(FVector(-Depth, 0.0f, -Size.Y * 0.5f - PoleLength * 0.5f));
 	Pole->SetRelativeScale3D(FVector(0.06f, 0.06f, PoleLength / 100.0f));
 
-	const FVector2D DrawSize = Size * SignPixelsPerCm;
+	// Fewer widget pixels per cm print everything bigger on the same paper.
+	const float PixelsPerCm = SignPixelsPerCm / FMath::Max(TextScale, 0.2f);
+	const FVector2D DrawSize = Size * PixelsPerCm;
 	Paper->SetDrawSize(DrawSize);
 	Paper->SetRelativeLocation(FVector(1.0f, 0.0f, 0.0f));
-	Paper->SetRelativeScale3D(FVector(1.0f, 1.0f / SignPixelsPerCm, 1.0f / SignPixelsPerCm));
+	Paper->SetRelativeScale3D(FVector(1.0f, 1.0f / PixelsPerCm, 1.0f / PixelsPerCm));
 	if (UMaterialInterface* Material = PaperMaterial.LoadSynchronous())
 	{
 		Paper->SetMaterial(0, Material);
@@ -172,6 +201,6 @@ void AWarehouseSign::ApplyText()
 {
 	if (UWarehouseSignWidget* Widget = Cast<UWarehouseSignWidget>(Paper->GetUserWidgetObject()))
 	{
-		Widget->SetContent(WPKeyBindings::ReplaceKeyLabels(Title), WPKeyBindings::ReplaceKeyLabels(Line), BandColor);
+		Widget->SetContent(WPKeyBindings::ReplaceKeyLabels(Title), WPKeyBindings::ReplaceKeyLabels(Line), BandColor, LineScale);
 	}
 }

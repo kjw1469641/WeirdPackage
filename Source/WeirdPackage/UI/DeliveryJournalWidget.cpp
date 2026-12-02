@@ -3,6 +3,9 @@
 #include "DeliveryJournalWidget.h"
 
 #include "Components/VerticalBox.h"
+#include "Misc/CommandLine.h"
+#include "Misc/Parse.h"
+#include "WeirdPackage/Core/WeirdPackageGameInstance.h"
 #include "WeirdPackage/Core/WeirdPackageGameState.h"
 #include "WeirdPackage/UI/DeliveryJournalEntryWidget.h"
 #include "Components/HorizontalBox.h"
@@ -184,8 +187,9 @@ void UDeliveryJournalWidget::SetJournalOpen(bool bOpen)
 {
 	if (bOpen)
 	{
-		// Keys may have been changed in the settings since the last time.
+		// Keys may have been changed in the settings since the last time, and weird packages seen since.
 		RefreshHandbook();
+		BuildGuide();
 	}
 	SetVisibility(bOpen ? ESlateVisibility::Visible : ESlateVisibility::Collapsed);
 }
@@ -265,39 +269,51 @@ void UDeliveryJournalWidget::BuildGuide()
 		return;
 	}
 	using namespace PaperStyle;
-	struct FGuideRow { FText Name; FText Rule; FText Handle; FLinearColor Chip; };
+	// Rebuilt each time the journal opens. Only what this player has seen a kind do (this run) is written down:
+	// before that it is "???", after it the plain name and what they saw, never how to handle it (2026-12-02).
+	GuideBox->ClearChildren();
+	const UWeirdPackageGameInstance* GameInstance = GetGameInstance<UWeirdPackageGameInstance>();
+	const AWeirdPackageGameState* GameState = GetWorld() ? GetWorld()->GetGameState<AWeirdPackageGameState>() : nullptr;
+	const int32 RunId = GameState ? GameState->RunId : 0;
+	struct FGuideRow { EPackageHandlingRule Rule; FText Name; FText Warning; FText Outcome; FText Both; FLinearColor Chip; };
 	const FGuideRow Rows[] = {
-		{ LOCTEXT("CarbonatedName", "성질 급한 탄산"), LOCTEXT("CarbonatedRule", "충격이 쌓이면 압력 경고, 너무 세게 부딪히면 펑! 옆 사람도 다친다."),
-		  LOCTEXT("CarbonatedHandle", "던지지 말 것. 완충재를 감으면 충격이 절반."), FLinearColor::FromSRGBColor(FColor(214, 60, 120)) },
-		{ LOCTEXT("GlassName", "바닥 공포증 유리"), LOCTEXT("GlassRule", "바닥에 5초 두면 떨기 시작하고, 10초면 깨진다."),
-		  LOCTEXT("GlassHandle", "들고 다니거나 트럭 선반에. 바닥에 내려놓지 말 것."), FLinearColor::FromSRGBColor(FColor(120, 190, 220)) },
-		{ LOCTEXT("FlowersName", "어둠 먹는 꽃"), LOCTEXT("FlowersRule", "어둡고 막힌 곳에서 8초면 경고, 15초면 너무 자란다."),
-		  LOCTEXT("FlowersHandle", "밝은 곳으로. 정전된 집에서는 손전등을 켤 것."), FLinearColor::FromSRGBColor(FColor(200, 80, 170)) },
-		{ LOCTEXT("MirrorName", "수다쟁이 거울"), LOCTEXT("MirrorRule", "비치는 곳에 두면 가짜 상자 친구를 만든다."),
-		  LOCTEXT("MirrorHandle", "라벨이 진짜인지 볼 것. 가짜는 배달해도 소용없다."), FLinearColor::FromSRGBColor(FColor(230, 190, 70)) },
-		{ LOCTEXT("ToyName", "잠꾸러기 인형"), LOCTEXT("ToyRule", "받는 분 이름을 들으면 깬다."),
-		  LOCTEXT("ToyHandle", "인터폰으로 이름을 부를 때 조심할 것."), FLinearColor::FromSRGBColor(FColor(190, 130, 80)) },
+		{ EPackageHandlingRule::Carbonated, LOCTEXT("CarbonatedName", "탄산음료"), LOCTEXT("CarbonatedWarning", "안에서 뭔가 부글거렸다."),
+		  LOCTEXT("CarbonatedOutcome", "펑 터졌다."), LOCTEXT("CarbonatedBoth", "부글거리다가 펑 터졌다."), FLinearColor::FromSRGBColor(FColor(214, 60, 120)) },
+		{ EPackageHandlingRule::FragileGlass, LOCTEXT("GlassName", "유리 공예품"), LOCTEXT("GlassWarning", "덜덜 떨었다."),
+		  LOCTEXT("GlassOutcome", "와장창 깨졌다."), LOCTEXT("GlassBoth", "덜덜 떨다가 와장창 깨졌다."), FLinearColor::FromSRGBColor(FColor(120, 190, 220)) },
+		{ EPackageHandlingRule::VentilationSensitiveFlowers, LOCTEXT("FlowersName", "생화"), LOCTEXT("FlowersWarning", "상자 안에서 뭔가 꿈틀거렸다."),
+		  LOCTEXT("FlowersOutcome", "덩굴이 마구 자라났다."), LOCTEXT("FlowersBoth", "꿈틀거리다가 덩굴이 마구 자라났다."), FLinearColor::FromSRGBColor(FColor(200, 80, 170)) },
+		{ EPackageHandlingRule::VintageMirror, LOCTEXT("MirrorName", "골동품 거울"), FText::GetEmpty(),
+		  LOCTEXT("MirrorOutcome", "똑같은 상자가 하나 더 생겼다."), FText::GetEmpty(), FLinearColor::FromSRGBColor(FColor(230, 190, 70)) },
+		{ EPackageHandlingRule::RecipientNameToy, LOCTEXT("ToyName", "봉제 인형"), FText::GetEmpty(),
+		  LOCTEXT("ToyOutcome", "깨어났다."), FText::GetEmpty(), FLinearColor::FromSRGBColor(FColor(190, 130, 80)) },
 	};
+	const bool bKnowAll = FParse::Param(FCommandLine::Get(), TEXT("WPTvKnownAll"));
 	for (const FGuideRow& Row : Rows)
 	{
+		const uint8 Seen = static_cast<uint8>(bKnowAll ? (EPackageWitness::Warning | EPackageWitness::Outcome)
+			: GameInstance ? GameInstance->GetWitnessedPackage(RunId, Row.Rule) : 0);
+		const bool bWarning = (Seen & EPackageWitness::Warning) != 0 && !Row.Warning.IsEmpty();
+		const bool bOutcome = (Seen & EPackageWitness::Outcome) != 0 || (Seen != 0 && Row.Warning.IsEmpty());
+		const FText Name = Seen ? Row.Name : LOCTEXT("UnknownName", "???");
+		const FText What = !Seen ? LOCTEXT("UnknownSeen", "아직 아무 일도 못 봤다.")
+			: FText::Format(LOCTEXT("SeenFormat", "본 것: {0}"), bWarning && bOutcome ? Row.Both : bOutcome ? Row.Outcome : Row.Warning);
+		const FLinearColor ChipColor = Seen ? Row.Chip : FLinearColor(0.55f, 0.55f, 0.55f);
 		UHorizontalBox* Line = WidgetTree->ConstructWidget<UHorizontalBox>(UHorizontalBox::StaticClass());
 		USizeBox* Chip = WidgetTree->ConstructWidget<USizeBox>(USizeBox::StaticClass());
 		Chip->SetWidthOverride(22.0f);
 		Chip->SetHeightOverride(22.0f);
-		Chip->SetContent(Flat(WidgetTree, Row.Chip));
+		Chip->SetContent(Flat(WidgetTree, ChipColor));
 		if (UHorizontalBoxSlot* ChipSlot = Line->AddChildToHorizontalBox(Chip))
 		{
 			ChipSlot->SetVerticalAlignment(VAlign_Top);
 			ChipSlot->SetPadding(FMargin(0.0f, 10.0f, 18.0f, 0.0f));
 		}
 		UVerticalBox* Texts = WidgetTree->ConstructWidget<UVerticalBox>(UVerticalBox::StaticClass());
-		Texts->AddChildToVerticalBox(Text(WidgetTree, Row.Name, 28, Ink, true));
-		UTextBlock* RuleText = Text(WidgetTree, Row.Rule, 21, Ink);
-		RuleText->SetAutoWrapText(true);
-		Texts->AddChildToVerticalBox(RuleText);
-		UTextBlock* HandleText = Text(WidgetTree, FText::Format(LOCTEXT("HandleFormat", "다루는 법: {0}"), Row.Handle), 21, Blue);
-		HandleText->SetAutoWrapText(true);
-		Texts->AddChildToVerticalBox(HandleText);
+		Texts->AddChildToVerticalBox(Text(WidgetTree, Name, 28, Ink, true));
+		UTextBlock* SeenText = Text(WidgetTree, What, 21, Ink);
+		SeenText->SetAutoWrapText(true);
+		Texts->AddChildToVerticalBox(SeenText);
 		if (UHorizontalBoxSlot* TextsSlot = Line->AddChildToHorizontalBox(Texts))
 		{
 			TextsSlot->SetSize(FSlateChildSize(ESlateSizeRule::Fill));

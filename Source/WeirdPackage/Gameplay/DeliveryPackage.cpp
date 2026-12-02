@@ -14,7 +14,9 @@
 #include "PhysicsReplicationInterface.h"
 #include "PackageEnvironmentVolume.h"
 #include "PhysicsEngine/RadialForceComponent.h"
+#include "GameFramework/PlayerController.h"
 #include "TimerManager.h"
+#include "WeirdPackage/Core/WeirdPackageGameInstance.h"
 #include "WeirdPackage/Core/WeirdPackageGameState.h"
 #include "WeirdPackage/Gameplay/Data/PackageDefinition.h"
 #include "WeirdPackage/Gameplay/Data/WorldFeedbackCue.h"
@@ -385,6 +387,7 @@ bool ADeliveryPackage::HearSpokenRecipientName(const FText& SpokenName, const FV
 	OnToyAwakened.Broadcast(this);
 	PlayConfiguredFeedback(PackageDefinition->OutcomeFeedback);
 	BP_OnToyAwakenedEffect();
+	NoteWitnessed(EPackageWitness::Outcome);
 	ForceNetUpdate();
 
 	if (bShowRuleStateDebug && GEngine)
@@ -964,6 +967,10 @@ void ADeliveryPackage::NotifyCarbonatedPressureStateChanged()
 		}
 	}
 	BP_OnCarbonatedPressureStateChanged(CarbonatedPressureState);
+	if (CarbonatedPressureState != ECarbonatedPressureState::Stable)
+	{
+		NoteWitnessed(EPackageWitness::Warning);
+	}
 
 	if (bShowRuleStateDebug && GEngine && CarbonatedPressureState != ECarbonatedPressureState::Stable)
 	{
@@ -1208,6 +1215,7 @@ void ADeliveryPackage::SpawnMirrorDecoy()
 		PlayConfiguredFeedback(PackageDefinition->OutcomeFeedback, DecoyPackage);
 	}
 	BP_OnMirrorDuplicatedEffect(DecoyPackage);
+	NoteWitnessed(EPackageWitness::Outcome);
 	ForceNetUpdate();
 	DecoyPackage->ForceNetUpdate();
 
@@ -1299,6 +1307,7 @@ void ADeliveryPackage::NotifyFlowerWarning()
 		PlayConfiguredFeedback(PackageDefinition->WarningFeedback);
 	}
 	BP_OnFlowerWarningEffect();
+	NoteWitnessed(EPackageWitness::Warning);
 }
 
 void ADeliveryPackage::NotifyFlowerOvergrown()
@@ -1314,6 +1323,7 @@ void ADeliveryPackage::NotifyFlowerOvergrown()
 		PlayConfiguredFeedback(PackageDefinition->OutcomeFeedback);
 	}
 	BP_OnFlowerOvergrownEffect();
+	NoteWitnessed(EPackageWitness::Outcome);
 }
 
 void ADeliveryPackage::OnRep_FlowerWarningTriggered()
@@ -1347,6 +1357,7 @@ void ADeliveryPackage::OnRep_MirrorDecoyPackage()
 			PlayConfiguredFeedback(PackageDefinition->OutcomeFeedback, MirrorDecoyPackage.Get());
 		}
 		BP_OnMirrorDuplicatedEffect(MirrorDecoyPackage.Get());
+		NoteWitnessed(EPackageWitness::Outcome);
 	}
 }
 
@@ -1360,6 +1371,7 @@ void ADeliveryPackage::OnRep_ToyAwakened()
 			PlayConfiguredFeedback(PackageDefinition->OutcomeFeedback);
 		}
 		BP_OnToyAwakenedEffect();
+		NoteWitnessed(EPackageWitness::Outcome);
 
 		if (bShowRuleStateDebug && GEngine)
 		{
@@ -1429,6 +1441,7 @@ void ADeliveryPackage::MulticastGlassWarning_Implementation()
 		PlayConfiguredFeedback(PackageDefinition->WarningFeedback);
 	}
 	BP_OnGlassWarningEffect();
+	NoteWitnessed(EPackageWitness::Warning);
 }
 
 void ADeliveryPackage::MulticastGlassBroken_Implementation()
@@ -1439,6 +1452,7 @@ void ADeliveryPackage::MulticastGlassBroken_Implementation()
 		PlayConfiguredFeedback(PackageDefinition->OutcomeFeedback);
 	}
 	BP_OnGlassBrokenEffect();
+	NoteWitnessed(EPackageWitness::Outcome);
 }
 
 void ADeliveryPackage::MulticastCarbonatedDetonated_Implementation()
@@ -1449,6 +1463,71 @@ void ADeliveryPackage::MulticastCarbonatedDetonated_Implementation()
 		PlayConfiguredFeedback(PackageDefinition->OutcomeFeedback);
 	}
 	BP_OnCarbonatedDetonatedEffect();
+	NoteWitnessed(EPackageWitness::Outcome);
+}
+
+void ADeliveryPackage::NoteWitnessed(uint8 EventBits)
+{
+	if (IsRunningDedicatedServer() || bIsMirrorDecoy || !PackageDefinition
+		|| PackageDefinition->HandlingRule == EPackageHandlingRule::Standard || !GetWorld())
+	{
+		return;
+	}
+	PendingWitnessBits |= EventBits;
+	WitnessChecksLeft = FMath::Max(1, FMath::CeilToInt(WitnessLingerSeconds / 0.5f));
+	RecheckWitness();
+	if (PendingWitnessBits != 0 && !GetWorldTimerManager().IsTimerActive(WitnessTimerHandle))
+	{
+		GetWorldTimerManager().SetTimer(WitnessTimerHandle, this, &ADeliveryPackage::RecheckWitness, 0.5f, true);
+	}
+}
+
+void ADeliveryPackage::RecheckWitness()
+{
+	UWorld* World = GetWorld();
+	UWeirdPackageGameInstance* GameInstance = World ? World->GetGameInstance<UWeirdPackageGameInstance>() : nullptr;
+	const AWeirdPackageGameState* GameState = World ? World->GetGameState<AWeirdPackageGameState>() : nullptr;
+	const bool bSeen = GameInstance && GameState && PackageDefinition
+		&& (IsSeenByLocalPlayer(this) || IsSeenByLocalPlayer(MirrorDecoyPackage.Get()));
+	if (bSeen)
+	{
+		GameInstance->NoteWitnessedPackage(GameState->RunId, PackageDefinition->HandlingRule, PendingWitnessBits);
+	}
+	if (bSeen || --WitnessChecksLeft <= 0 || !GameInstance)
+	{
+		PendingWitnessBits = 0;
+		GetWorldTimerManager().ClearTimer(WitnessTimerHandle);
+	}
+}
+
+bool ADeliveryPackage::IsSeenByLocalPlayer(const AActor* Target) const
+{
+	UWorld* World = GetWorld();
+	APlayerController* Controller = World ? World->GetFirstPlayerController() : nullptr;
+	const APawn* Pawn = Controller && Controller->IsLocalController() ? Controller->GetPawn() : nullptr;
+	if (!Pawn || !IsValid(Target))
+	{
+		return false;
+	}
+	if (Target == this && HoldingCharacter.Get() == Pawn)
+	{
+		return true;
+	}
+	FVector EyeLocation;
+	FRotator EyeRotation;
+	Controller->GetPlayerViewPoint(EyeLocation, EyeRotation);
+	const FVector ToTarget = Target->GetActorLocation() - EyeLocation;
+	if (ToTarget.SizeSquared() > FMath::Square(WitnessDistance)
+		|| FVector::DotProduct(ToTarget.GetSafeNormal(), EyeRotation.Vector()) < FMath::Cos(FMath::DegreesToRadians(WitnessViewAngle)))
+	{
+		return false;
+	}
+	FCollisionQueryParams Params(SCENE_QUERY_STAT(PackageWitness), false);
+	Params.AddIgnoredActor(Pawn);
+	Params.AddIgnoredActor(Target);
+	Params.AddIgnoredActor(this);
+	FHitResult Hit;
+	return !World->LineTraceSingleByChannel(Hit, EyeLocation, Target->GetActorLocation(), ECC_Visibility, Params);
 }
 
 bool ADeliveryPackage::ApplyCushion(float ImpactScale)

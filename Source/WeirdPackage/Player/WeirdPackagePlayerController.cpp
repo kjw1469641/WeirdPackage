@@ -10,6 +10,7 @@
 #include "TimerManager.h"
 #include "View/MVVMView.h"
 #include "WeirdPackage/Core/WeirdPackageGameMode.h"
+#include "WeirdPackage/Core/WeirdPackageGameInstance.h"
 #include "WeirdPackage/Core/WeirdPackageGameState.h"
 #include "WeirdPackage/Player/WeirdPackageCharacter.h"
 #include "WeirdPackage/UI/DeliveryJournalWidget.h"
@@ -78,6 +79,10 @@ void AWeirdPackagePlayerController::BeginPlay()
 		if (FParse::Param(FCommandLine::Get(), TEXT("WPCartShot")) && GetNetMode() == NM_Client)
 		{
 			GetWorldTimerManager().SetTimer(CartShotTimerHandle, this, &AWeirdPackagePlayerController::RunCartShotStep, 1.0f, true, 14.0f);
+		}
+		if (FParse::Param(FCommandLine::Get(), TEXT("WPWitnessShot")) && GetNetMode() == NM_Client)
+		{
+			GetWorldTimerManager().SetTimer(WitnessShotTimerHandle, this, &AWeirdPackagePlayerController::RunWitnessShotStep, 1.0f, true, 14.0f);
 		}
 		// The shop test runs on the joining client, so the orders go through the server RPCs.
 		if (FParse::Param(FCommandLine::Get(), TEXT("WPShopShot")) && GetNetMode() == NM_Client)
@@ -455,6 +460,82 @@ void AWeirdPackagePlayerController::RunShopShotStep()
 	}
 }
 
+void AWeirdPackagePlayerController::RunWitnessShotStep()
+{
+	const auto Shot = [](const TCHAR* Name)
+	{
+		const FString Path = FString::Printf(TEXT("E:/unreal/.wp-claude/scratch/fpshots/%s.png"), Name);
+		FScreenshotRequest::RequestScreenshot(Path, true, false);
+		UE_LOG(LogTemp, Display, TEXT("[WitnessShot] SHOT %s"), *Path);
+	};
+	switch (WitnessShotStep++)
+	{
+	case 0:
+		LogWitnessShot(TEXT("start"));
+		ServerWitnessShotBreakGlass();
+		break;
+	case 3:
+		// Broken 2 s ago behind the courier: not seen yet.
+		LogWitnessShot(TEXT("behind"));
+		break;
+	case 4:
+		SetControlRotation(GetControlRotation() + FRotator(0.0f, 180.0f, 0.0f));
+		break;
+	case 5:
+		Shot(TEXT("witness_view"));
+		break;
+	case 6:
+		LogWitnessShot(TEXT("turned"));
+		if (DeliveryJournalWidget)
+		{
+			DeliveryJournalWidget->SetJournalOpen(true);
+			DeliveryJournalWidget->SelectTab(2);
+		}
+		break;
+	case 7: Shot(TEXT("witness_guide")); break;
+	case 9:
+		UE_LOG(LogTemp, Display, TEXT("[WitnessShot] DONE"));
+		GetWorldTimerManager().ClearTimer(WitnessShotTimerHandle);
+		ConsoleCommand(TEXT("quit"));
+		break;
+	default: break;
+	}
+}
+
+void AWeirdPackagePlayerController::LogWitnessShot(const TCHAR* When) const
+{
+	const UWeirdPackageGameInstance* GameInstance = GetGameInstance<UWeirdPackageGameInstance>();
+	const AWeirdPackageGameState* GameState = GetWorld() ? GetWorld()->GetGameState<AWeirdPackageGameState>() : nullptr;
+	const int32 RunId = GameState ? GameState->RunId : 0;
+	UE_LOG(LogTemp, Display, TEXT("[WitnessShot] %s run=%d glass=%d carbonated=%d"), When, RunId,
+		GameInstance ? GameInstance->GetWitnessedPackage(RunId, EPackageHandlingRule::FragileGlass) : -1,
+		GameInstance ? GameInstance->GetWitnessedPackage(RunId, EPackageHandlingRule::Carbonated) : -1);
+}
+
+void AWeirdPackagePlayerController::ServerWitnessShotBreakGlass_Implementation()
+{
+	AWeirdPackageCharacter* Courier = Cast<AWeirdPackageCharacter>(GetPawn());
+	UClass* GlassClass = LoadClass<ADeliveryPackage>(nullptr, TEXT("/Game/testBP/BP_Package_FragileGlass.BP_Package_FragileGlass_C"));
+	if (!FParse::Param(FCommandLine::Get(), TEXT("WPWitnessShot")) || !Courier || !GlassClass)
+	{
+		UE_LOG(LogTemp, Warning, TEXT("[WitnessShot] could not spawn the glass package"));
+		return;
+	}
+	// 2.5 m behind the courier (out of view), on the floor, then broken.
+	const FVector Behind = -FRotator(0.0f, GetControlRotation().Yaw, 0.0f).Vector();
+	FVector Location = Courier->GetActorLocation() + Behind * 250.0f;
+	Location.Z -= Courier->GetCapsuleComponent()->GetScaledCapsuleHalfHeight() - 30.0f;
+	FActorSpawnParameters Parameters;
+	Parameters.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AdjustIfPossibleButAlwaysSpawn;
+	ADeliveryPackage* Glass = GetWorld()->SpawnActor<ADeliveryPackage>(GlassClass, Location, FRotator::ZeroRotator, Parameters);
+	if (Glass)
+	{
+		FTimerHandle BreakTimer;
+		GetWorldTimerManager().SetTimer(BreakTimer, FTimerDelegate::CreateWeakLambda(Glass, [Glass]() { Glass->DebugForceDamage(); }), 1.0f, false);
+	}
+	UE_LOG(LogTemp, Display, TEXT("[WitnessShot] glass spawned %s at %s"), Glass ? *Glass->GetName() : TEXT("none"), *Location.ToString());
+}
+
 void AWeirdPackagePlayerController::ServerCartShot_Implementation(int32 Action)
 {
 	// -WPCartShot only (hand cart auto test).
@@ -762,7 +843,9 @@ void AWeirdPackagePlayerController::RunTvShotStep()
 		}
 		Signs.Sort([](const AWarehouseSign& A, const AWarehouseSign& B) { return A.GetName() < B.GetName(); });
 		const int32 SignStep = TvShotStep++;
-		const int32 SignIndex = SignStep / 2;
+		// Each sign twice: 2.5 m straight in front, then where a player reads it (5 m away, eyes 1.6 m above the floor).
+		const int32 SignIndex = SignStep / 4;
+		const bool bFar = (SignStep / 2) % 2 == 1;
 		if (!Signs.IsValidIndex(SignIndex))
 		{
 			GetWorldTimerManager().ClearTimer(TvShotTimerHandle);
@@ -777,7 +860,11 @@ void AWeirdPackagePlayerController::RunTvShotStep()
 		AWarehouseSign* Sign = Signs[SignIndex];
 		if (SignStep % 2 == 0)
 		{
-			const FVector From = Sign->GetActorLocation() + Sign->GetActorForwardVector() * 250.0f;
+			FVector From = Sign->GetActorLocation() + Sign->GetActorForwardVector() * (bFar ? 500.0f : 250.0f);
+			if (bFar)
+			{
+				From.Z = 160.0f;
+			}
 			if (!ShopShotCamera)
 			{
 				ShopShotCamera = GetWorld()->SpawnActor<ACameraActor>(From, (Sign->GetActorLocation() - From).Rotation());
@@ -787,7 +874,7 @@ void AWeirdPackagePlayerController::RunTvShotStep()
 		}
 		else
 		{
-			const FString Path = FString::Printf(TEXT("E:/unreal/.wp-claude/scratch/fpshots/sign_%d.png"), SignIndex + 1);
+			const FString Path = FString::Printf(TEXT("E:/unreal/.wp-claude/scratch/fpshots/sign_%d%s.png"), SignIndex + 1, bFar ? TEXT("_far") : TEXT(""));
 			FScreenshotRequest::RequestScreenshot(Path, false, false);
 			UE_LOG(LogTemp, Display, TEXT("[SignShot] SHOT %s (%s)"), *Path, *Sign->Title.ToString());
 		}
