@@ -64,6 +64,10 @@ void AWeirdPackagePlayerController::BeginPlay()
 		{
 			GetWorldTimerManager().SetTimer(PauseShotTimerHandle, this, &AWeirdPackagePlayerController::RunPauseShotStep, 1.5f, true, 14.0f);
 		}
+		if (FParse::Param(FCommandLine::Get(), TEXT("WPUniformShot")))
+		{
+			GetWorldTimerManager().SetTimer(UniformShotTimerHandle, this, &AWeirdPackagePlayerController::RunUniformShotStep, 1.0f, true, 12.0f);
+		}
 		if (FParse::Param(FCommandLine::Get(), TEXT("WPJournalShot")))
 		{
 			GetWorldTimerManager().SetTimer(JournalShotTimerHandle, this, &AWeirdPackagePlayerController::RunJournalShotStep, 1.5f, true, 22.0f);
@@ -457,6 +461,57 @@ void AWeirdPackagePlayerController::RunShopShotStep()
 	default:
 		GetWorldTimerManager().ClearTimer(ShopShotTimerHandle);
 		break;
+	}
+}
+
+void AWeirdPackagePlayerController::RunUniformShotStep()
+{
+	AWeirdPackageCharacter* Courier = Cast<AWeirdPackageCharacter>(GetPawn());
+	const UShopItemDefinition* Item = LoadObject<UShopItemDefinition>(nullptr, TEXT("/Game/Shop/DA_Shop_UniformColor.DA_Shop_UniformColor"));
+	if (!Courier || !Item || Item->ColorChoices.Num() == 0)
+	{
+		UE_LOG(LogTemp, Warning, TEXT("[UniformShot] no courier or uniform item"));
+		GetWorldTimerManager().ClearTimer(UniformShotTimerHandle);
+		return;
+	}
+	const int32 Count = Item->ColorChoices.Num();
+	const int32 Step = UniformShotStep++;
+	if (Step == 0)
+	{
+		// From the front, as in -WPShopShot (the body is normally hidden from its owner).
+		const FVector Forward = Courier->GetActorForwardVector();
+		const FVector From = Courier->GetActorLocation() + Forward * 230.0f + FVector(0.0f, 0.0f, 40.0f);
+		const FRotator Look = (Courier->GetActorLocation() + FVector(0.0f, 0.0f, 20.0f) - From).Rotation();
+		if (ACameraActor* ShotCamera = GetWorld()->SpawnActor<ACameraActor>(From, Look))
+		{
+			ShopShotCamera = ShotCamera;
+			Courier->GetMesh()->SetOwnerNoSee(false);
+			Courier->FirstPersonArms->SetHiddenInGame(true);
+			SetViewTarget(ShotCamera);
+		}
+		return;
+	}
+	// Odd steps set a colour, even steps photograph it: Count stored colours, then Count read as sRGB.
+	const int32 Index = (Step - 1) / 2;
+	if (Index >= Count * 2)
+	{
+		UE_LOG(LogTemp, Display, TEXT("[UniformShot] DONE"));
+		GetWorldTimerManager().ClearTimer(UniformShotTimerHandle);
+		ConsoleCommand(TEXT("quit"));
+		return;
+	}
+	const bool bSRGB = Index >= Count;
+	const FLinearColor Stored = Item->ColorChoices[Index % Count];
+	if ((Step - 1) % 2 == 0)
+	{
+		const FLinearColor Color = bSRGB ? FLinearColor::FromSRGBColor(Stored.ToFColor(false)) : Stored;
+		Courier->ApplyShopLook(0.0f, true, Color);
+		UE_LOG(LogTemp, Display, TEXT("[UniformShot] %s %d stored %s applied %s"), bSRGB ? TEXT("srgb") : TEXT("now"), Index % Count, *Stored.ToString(), *Color.ToString());
+	}
+	else
+	{
+		const FString Path = FString::Printf(TEXT("E:/unreal/.wp-claude/scratch/fpshots/uniform_%s_%d.png"), bSRGB ? TEXT("srgb") : TEXT("now"), Index % Count);
+		FScreenshotRequest::RequestScreenshot(Path, false, false);
 	}
 }
 

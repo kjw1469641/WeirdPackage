@@ -113,6 +113,14 @@ protected:
 	FTimerHandle WitnessShotTimerHandle;
 	int32 WitnessShotStep = 0;
 
+	/**
+	 * -WPUniformShot (auto test, 2026-12-02 "유니폼 색 옅음"): this courier from the front in each catalog uniform colour,
+	 * as stored (uniform_now_N) and read as sRGB (uniform_srgb_N), then quit.
+	 */
+	void RunUniformShotStep();
+	FTimerHandle UniformShotTimerHandle;
+	int32 UniformShotStep = 0;
+
 	/** -WPShopShot (auto test): catalog picture, an order, then the box opened by this player. */
 	void RunShopShotStep();
 	FTimerHandle ShopShotTimerHandle;
