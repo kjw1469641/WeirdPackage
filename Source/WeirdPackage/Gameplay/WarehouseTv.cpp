@@ -16,6 +16,7 @@
 #include "TimerManager.h"
 #include "UObject/ConstructorHelpers.h"
 #include "WeirdPackage/Core/KeyBindings.h"
+#include "WeirdPackage/Core/MainMenuGameMode.h"
 #include "WeirdPackage/Core/WeirdPackageGameInstance.h"
 #include "WeirdPackage/Core/WeirdPackageGameState.h"
 #include "WeirdPackage/UI/WarehouseTvWidget.h"
@@ -73,9 +74,8 @@ AWarehouseTv::AWarehouseTv()
 	ScreenMaterial = TvAsset<UMaterialInterface>(TEXT("M_TvScreen"));
 	BriefingBackground = TvAsset<UTexture2D>(TEXT("T_TvBackground"));
 	ChiefPicture = TvAsset<UTexture2D>(TEXT("T_TvChief"));
+	IdlePicture = TvAsset<UTexture2D>(TEXT("T_TvIdle"));
 	BlipSound = TvAsset<USoundBase>(TEXT("SW_TvBlip"));
-	ChimeSound = TvAsset<USoundBase>(TEXT("SW_TvChime"));
-	JingleSound = TvAsset<USoundBase>(TEXT("SW_TvJingle"));
 
 	// 「꿈결물류 신입 배송원 교육」 (STORY.md section 3). Keys in brackets show the player's own keys.
 	const FText TapeLines[] = {
@@ -191,6 +191,13 @@ UWarehouseTvWidget* AWarehouseTv::GetTvWidget() const
 
 void AWarehouseTv::TryStart()
 {
+	// The main menu map is a copy of the warehouse: there the TV only shows its idle picture.
+	if (Cast<AMainMenuGameMode>(GetWorld()->GetAuthGameMode()))
+	{
+		GetWorldTimerManager().ClearTimer(StartTimerHandle);
+		StartIdle();
+		return;
+	}
 	// The day comes with the GameState (replicated); after a few seconds without it, act as day 1.
 	const AWeirdPackageGameState* GameState = GetWorld() ? GetWorld()->GetGameState<AWeirdPackageGameState>() : nullptr;
 	const bool bKnown = GameState && GameState->DeliveryDay > 0;
@@ -210,6 +217,19 @@ void AWarehouseTv::TryStart()
 	{
 		StartBriefing();
 	}
+}
+
+void AWarehouseTv::StartIdle()
+{
+	// bStarted stays false and Lines empty: Tick does nothing, no voice.
+	UWarehouseTvWidget* Widget = GetTvWidget();
+	if (!Widget)
+	{
+		return;
+	}
+	Widget->ShowSlide(IdlePicture.LoadSynchronous());
+	Widget->SetOsd(LOCTEXT("Idle", "■ 대기"), FLinearColor(0.75f, 0.78f, 0.82f), FText::FromString(TEXT("03:58 AM")));
+	Widget->SetSubtitle(FText::GetEmpty(), FText::GetEmpty());
 }
 
 void AWarehouseTv::StartTape()
@@ -345,7 +365,6 @@ void AWarehouseTv::StartLine(int32 Index)
 	{
 		Widget->SetSubtitle(LOCTEXT("Speaker", "상자 반장:"), FText::GetEmpty());
 	}
-	PlaySound(Index == 0 ? JingleSound : ChimeSound);
 	UpdateOsd();
 }
 
@@ -451,10 +470,6 @@ void AWarehouseTv::Tick(float DeltaSeconds)
 		}
 		else
 		{
-			if (bTapeMode)
-			{
-				PlaySound(JingleSound);
-			}
 			LineIndex = -1;
 			LoopPause = LoopPauseSeconds;
 			if (UWarehouseTvWidget* Widget = GetTvWidget())

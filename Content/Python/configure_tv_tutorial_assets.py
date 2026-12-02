@@ -1,7 +1,8 @@
 """Imports the warehouse TV art and sounds into /Game/UI/TvTutorial (STORY.md, 2026-12-01).
 
 Sources: SourceArt/tv_tutorial (make_tv_tutorial_art.py + render_tv_tutorial_art.ps1):
-- slides/png/slide_01..12.png -> T_TvSlide_01..12, background.png -> T_TvBackground, chief.png -> T_TvChief
+- slides/png/slide_01..12.png -> T_TvSlide_01..12, background.png -> T_TvBackground, chief.png -> T_TvChief,
+  idle.png -> T_TvIdle (main menu backdrop)
   (UI textures: no mipmaps, UI group, never streamed, UserInterface2D compression)
 - sounds/blip.wav, chime.wav, jingle.wav -> SW_TvBlip, SW_TvChime, SW_TvJingle
 - M_TvScreen: the TV screen material (widget picture x tint, unclamped so the screen can glow)
@@ -15,7 +16,8 @@ SRC = os.path.join(unreal.Paths.convert_relative_path_to_full(unreal.Paths.proje
 eal = unreal.EditorAssetLibrary
 
 TEXTURES = [("slides/png/slide_%02d.png" % i, "T_TvSlide_%02d" % i) for i in range(1, 13)]
-TEXTURES += [("slides/png/background.png", "T_TvBackground"), ("slides/png/chief.png", "T_TvChief")]
+TEXTURES += [("slides/png/background.png", "T_TvBackground"), ("slides/png/chief.png", "T_TvChief"),
+             ("slides/png/idle.png", "T_TvIdle")]
 SCREEN_GAIN = float(os.environ.get("WP_TV_GAIN", "3.0"))
 SOUNDS = [("sounds/blip.wav", "SW_TvBlip"), ("sounds/chime.wav", "SW_TvChime"), ("sounds/jingle.wav", "SW_TvJingle")]
 
