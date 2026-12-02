@@ -11,6 +11,8 @@ class UPrimitiveComponent;
 class USceneComponent;
 class URadialForceComponent;
 class UStaticMeshComponent;
+class UStaticMesh;
+class UMaterialInterface;
 class UPackageDefinition;
 class AWeirdPackageCharacter;
 class ADeliveryDropoffZone;
@@ -313,8 +315,36 @@ public:
 	bool bIsDamaged = false;
 
 	/** Wrapped in shop cushioning: impacts count at CushionImpactScale (damage and carbonated pressure). Kept across dispatch. */
-	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Replicated, Category = "Package|Damage")
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, ReplicatedUsing = OnRep_Cushioned, Category = "Package|Damage")
 	bool bCushioned = false;
+
+	/**
+	 * Look of a cushioned box (2026-12-03, 진우 picked mockup B): foam guards on the eight corners and a strap round
+	 * the middle, all made from one rounded pad mesh fitted to the box's bounds. Local presentation only.
+	 */
+	UPROPERTY(EditDefaultsOnly, Category = "Package|Cushion")
+	TObjectPtr<UStaticMesh> CushionPadMesh;
+
+	UPROPERTY(EditDefaultsOnly, Category = "Package|Cushion")
+	TObjectPtr<UMaterialInterface> CushionCornerMaterial;
+
+	UPROPERTY(EditDefaultsOnly, Category = "Package|Cushion")
+	TObjectPtr<UMaterialInterface> CushionStrapMaterial;
+
+	/** Corner guard edge as a fraction of the box's shortest side (about 15 cm on a 51.2 cm box). */
+	UPROPERTY(EditDefaultsOnly, Category = "Package|Cushion", meta = (ClampMin = "0.05", ClampMax = "0.5"))
+	float CushionCornerFraction = 0.29f;
+
+	/** How far the corner guards stand out past the box faces, cm at full size. */
+	UPROPERTY(EditDefaultsOnly, Category = "Package|Cushion", meta = (ClampMin = "0.0"))
+	float CushionCornerOutset = 1.4f;
+
+	/** Strap height and thickness, cm (the pads grow and shrink with the box after they are made). */
+	UPROPERTY(EditDefaultsOnly, Category = "Package|Cushion", meta = (ClampMin = "0.1"))
+	float CushionStrapWidth = 5.0f;
+
+	UPROPERTY(EditDefaultsOnly, Category = "Package|Cushion", meta = (ClampMin = "0.1"))
+	float CushionStrapThickness = 1.2f;
 
 	/** Impact multiplier while cushioned (set from the cushioning item). */
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Replicated, Category = "Package|Damage")
@@ -606,6 +636,15 @@ protected:
 
 	UFUNCTION()
 	void OnRep_IsLost();
+
+	UFUNCTION()
+	void OnRep_Cushioned();
+
+	/** Makes the corner guards and strap once bCushioned is set (not on a dedicated server). */
+	void RefreshCushionVisual();
+
+	UPROPERTY(Transient)
+	TArray<TObjectPtr<UStaticMeshComponent>> CushionPads;
 
 	UFUNCTION()
 	void OnRep_SwallowedBy();

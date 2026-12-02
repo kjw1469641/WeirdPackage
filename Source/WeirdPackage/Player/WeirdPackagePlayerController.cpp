@@ -45,6 +45,7 @@
 #include "InputMappingContext.h"
 #include "EngineUtils.h"
 #include "GameFramework/CharacterMovementComponent.h"
+#include "Kismet/GameplayStatics.h"
 
 void AWeirdPackagePlayerController::BeginPlay()
 {
@@ -67,6 +68,11 @@ void AWeirdPackagePlayerController::BeginPlay()
 		if (FParse::Param(FCommandLine::Get(), TEXT("WPUniformShot")))
 		{
 			GetWorldTimerManager().SetTimer(UniformShotTimerHandle, this, &AWeirdPackagePlayerController::RunUniformShotStep, 1.0f, true, 12.0f);
+		}
+		// Standalone only: it spawns and cushions boxes itself.
+		if (FParse::Param(FCommandLine::Get(), TEXT("WPCushionShot")) && GetNetMode() == NM_Standalone)
+		{
+			GetWorldTimerManager().SetTimer(CushionShotTimerHandle, this, &AWeirdPackagePlayerController::RunCushionShotStep, 1.0f, true, 12.0f);
 		}
 		if (FParse::Param(FCommandLine::Get(), TEXT("WPJournalShot")))
 		{
@@ -512,6 +518,105 @@ void AWeirdPackagePlayerController::RunUniformShotStep()
 	{
 		const FString Path = FString::Printf(TEXT("E:/unreal/.wp-claude/scratch/fpshots/uniform_%s_%d.png"), bSRGB ? TEXT("srgb") : TEXT("now"), Index % Count);
 		FScreenshotRequest::RequestScreenshot(Path, false, false);
+	}
+}
+
+void AWeirdPackagePlayerController::RunCushionShotStep()
+{
+	AWeirdPackageCharacter* Courier = Cast<AWeirdPackageCharacter>(GetPawn());
+	UClass* PackageClass = LoadClass<ADeliveryPackage>(nullptr, TEXT("/Game/testBP/BP_Package_Documents.BP_Package_Documents_C"));
+	if (!Courier || !PackageClass)
+	{
+		UE_LOG(LogTemp, Warning, TEXT("[CushionShot] no courier or package class"));
+		GetWorldTimerManager().ClearTimer(CushionShotTimerHandle);
+		return;
+	}
+	const auto Shot = [](const TCHAR* Name)
+	{
+		const FString Path = FString::Printf(TEXT("E:/unreal/.wp-claude/scratch/fpshots/%s.png"), Name);
+		FScreenshotRequest::RequestScreenshot(Path, false, false);
+		UE_LOG(LogTemp, Display, TEXT("[CushionShot] SHOT %s"), *Path);
+	};
+	const FRotator Yaw(0.0f, GetControlRotation().Yaw, 0.0f);
+	const FVector Forward = Yaw.Vector();
+	const FVector Right = FRotationMatrix(Yaw).GetUnitAxis(EAxis::Y);
+	FVector Feet = Courier->GetActorLocation();
+	Feet.Z -= Courier->GetCapsuleComponent()->GetScaledCapsuleHalfHeight();
+	const FVector Middle = Feet + Forward * 260.0f;
+
+	switch (CushionShotStep++)
+	{
+	case 0:
+	{
+		// Left to right: a plain small box, a cushioned small box, a cushioned large box.
+		const struct { float Side; EPackageSize Size; bool bCushion; } Boxes[] = {
+			{ -95.0f, EPackageSize::Small, false }, { 0.0f, EPackageSize::Small, true }, { 120.0f, EPackageSize::Large, true } };
+		for (const auto& Box : Boxes)
+		{
+			const FTransform Where(Yaw, Middle + Right * Box.Side + FVector(0.0f, 0.0f, Box.Size == EPackageSize::Large ? 60.0f : 35.0f));
+			ADeliveryPackage* Package = GetWorld()->SpawnActorDeferred<ADeliveryPackage>(PackageClass, Where, nullptr, nullptr,
+				ESpawnActorCollisionHandlingMethod::AdjustIfPossibleButAlwaysSpawn);
+			if (!Package)
+			{
+				continue;
+			}
+			Package->PackageSize = Box.Size;
+			UGameplayStatics::FinishSpawningActor(Package, Where);
+			const bool bCushioned = Box.bCushion && Package->ApplyCushion(0.5f);
+			if (Box.Side == 0.0f)
+			{
+				CushionShotHeld = Package;
+			}
+			UE_LOG(LogTemp, Display, TEXT("[CushionShot] spawned %s size=%d cushioned=%d scale=%s"), *Package->GetName(),
+				int32(Box.Size), bCushioned, *Package->PackageMesh->GetComponentScale().ToString());
+		}
+		break;
+	}
+	case 3:
+	{
+		const FVector From = Middle - Forward * 150.0f + Right * 170.0f + FVector(0.0f, 0.0f, 150.0f);
+		if (ACameraActor* ShotCamera = GetWorld()->SpawnActor<ACameraActor>(From, (Middle + Right * 20.0f + FVector(0.0f, 0.0f, 30.0f) - From).Rotation()))
+		{
+			ShopShotCamera = ShotCamera;
+			SetViewTarget(ShotCamera);
+		}
+		break;
+	}
+	case 4: Shot(TEXT("cushion_side")); break;
+	case 5:
+		if (ShopShotCamera)
+		{
+			const FVector From = Middle + Forward * 170.0f - Right * 120.0f + FVector(0.0f, 0.0f, 170.0f);
+			ShopShotCamera->SetActorLocationAndRotation(From, (Middle + FVector(0.0f, 0.0f, 30.0f) - From).Rotation());
+		}
+		break;
+	case 6: Shot(TEXT("cushion_back")); break;
+	case 7:
+		// First person, holding the cushioned small box (the grab RPC runs locally in standalone).
+		SetViewTarget(Courier);
+		if (ShopShotCamera)
+		{
+			ShopShotCamera->Destroy();
+			ShopShotCamera = nullptr;
+		}
+		Courier->SetActorLocation(Courier->GetActorLocation() + Forward * 140.0f);
+		if (UFunction* Grab = Courier->FindFunction(TEXT("ServerRequestGrabPackage")))
+		{
+			struct { ADeliveryPackage* Package; } Params{ CushionShotHeld.Get() };
+			Courier->ProcessEvent(Grab, &Params);
+		}
+		SetControlRotation(FRotator(-12.0f, GetControlRotation().Yaw, 0.0f));
+		break;
+	case 9:
+		UE_LOG(LogTemp, Display, TEXT("[CushionShot] held=%s"), Courier->GetHeldPackage() ? *Courier->GetHeldPackage()->GetName() : TEXT("none"));
+		Shot(TEXT("cushion_held"));
+		break;
+	case 11:
+		UE_LOG(LogTemp, Display, TEXT("[CushionShot] DONE"));
+		GetWorldTimerManager().ClearTimer(CushionShotTimerHandle);
+		ConsoleCommand(TEXT("quit"));
+		break;
+	default: break;
 	}
 }
 

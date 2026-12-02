@@ -16,6 +16,9 @@
 #include "PhysicsEngine/RadialForceComponent.h"
 #include "GameFramework/PlayerController.h"
 #include "TimerManager.h"
+#include "Engine/StaticMesh.h"
+#include "Materials/MaterialInterface.h"
+#include "UObject/ConstructorHelpers.h"
 #include "WeirdPackage/Core/WeirdPackageGameInstance.h"
 #include "WeirdPackage/Core/WeirdPackageGameState.h"
 #include "WeirdPackage/Gameplay/Data/PackageDefinition.h"
@@ -47,6 +50,13 @@ ADeliveryPackage::ADeliveryPackage()
 	ExplosionForce->SetupAttachment(PackageMesh);
 	ExplosionForce->bAutoActivate = false;
 	ExplosionForce->bImpulseVelChange = true;
+
+	static ConstructorHelpers::FObjectFinder<UStaticMesh> PadMesh(TEXT("/Game/Shop/Cushion/SM_CushionPad.SM_CushionPad"));
+	static ConstructorHelpers::FObjectFinder<UMaterialInterface> FoamMaterial(TEXT("/Game/Shop/Cushion/MI_Cushion_Foam.MI_Cushion_Foam"));
+	static ConstructorHelpers::FObjectFinder<UMaterialInterface> StrapMaterial(TEXT("/Game/Shop/Cushion/MI_Cushion_Strap.MI_Cushion_Strap"));
+	CushionPadMesh = PadMesh.Object;
+	CushionCornerMaterial = FoamMaterial.Object;
+	CushionStrapMaterial = StrapMaterial.Object;
 }
 
 bool ADeliveryPackage::GetHandGripWorldTransforms(FTransform& LeftGrip, FTransform& RightGrip, bool bForceLowSideGrip) const
@@ -199,6 +209,8 @@ void ADeliveryPackage::BeginPlay()
 			PackageMesh->SetWorldScale3D(GetFullSizeMeshScale());
 		}
 	}
+	// A restored (dispatched) box or a mirror copy of a cushioned one has bCushioned before it starts.
+	RefreshCushionVisual();
 
 	SetActorTickEnabled(HasAuthority() && !bIsMirrorDecoy && !bIsLost && UsesTimedPackageRule());
 	if (bIsLost)
@@ -1199,6 +1211,9 @@ void ADeliveryPackage::SpawnMirrorDecoy()
 	DecoyPackage->bRequiredForRound = false;
 	DecoyPackage->DeliveryRatingReward = 0.0f;
 	DecoyPackage->bIsMirrorDecoy = true;
+	// Looks and behaves like the real box, cushioning included.
+	DecoyPackage->bCushioned = bCushioned;
+	DecoyPackage->CushionImpactScale = CushionImpactScale;
 	DecoyPackage->PackageSize = PackageSize;
 	DecoyPackage->BaseMeshScale = GetBaseMeshScale();
 	UGameplayStatics::FinishSpawningActor(DecoyPackage, DecoyTransform);
@@ -1538,9 +1553,75 @@ bool ADeliveryPackage::ApplyCushion(float ImpactScale)
 	}
 	bCushioned = true;
 	CushionImpactScale = FMath::Clamp(ImpactScale, 0.0f, 1.0f);
+	RefreshCushionVisual();
 	MulticastShopToolApplied(false);
 	ForceNetUpdate();
 	return true;
+}
+
+void ADeliveryPackage::OnRep_Cushioned()
+{
+	RefreshCushionVisual();
+}
+
+void ADeliveryPackage::RefreshCushionVisual()
+{
+	if (!bCushioned || CushionPads.Num() > 0 || GetNetMode() == NM_DedicatedServer || !HasActorBegunPlay()
+		|| !PackageMesh || !PackageMesh->GetStaticMesh() || !CushionPadMesh)
+	{
+		return;
+	}
+
+	// Everything is worked out in world centimetres, then turned into the mesh's local space (the pads are its children,
+	// so they grow and shrink with the box afterwards).
+	FVector Min, Max;
+	PackageMesh->GetLocalBounds(Min, Max);
+	const FVector Center = (Min + Max) * 0.5;
+	const FVector Scale = PackageMesh->GetComponentScale().GetAbs().ComponentMax(FVector(UE_KINDA_SMALL_NUMBER));
+	const FVector Size = (Max - Min) * Scale;
+	const FVector PadSize = CushionPadMesh->GetBoundingBox().GetSize().ComponentMax(FVector(1.0));
+	const FVector PadCenter = CushionPadMesh->GetBoundingBox().GetCenter();
+
+	auto AddPad = [&](const FVector& Offset, const FVector& WorldSize, UMaterialInterface* Material)
+	{
+		UStaticMeshComponent* Pad = NewObject<UStaticMeshComponent>(this, NAME_None, RF_Transient);
+		Pad->SetStaticMesh(CushionPadMesh);
+		if (Material)
+		{
+			Pad->SetMaterial(0, Material);
+		}
+		Pad->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+		Pad->SetGenerateOverlapEvents(false);
+		Pad->SetCanEverAffectNavigation(false);
+		Pad->SetupAttachment(PackageMesh);
+		const FVector RelativeScale = WorldSize / (PadSize * Scale);
+		Pad->SetRelativeScale3D(RelativeScale);
+		Pad->SetRelativeLocation(Center + Offset / Scale - PadCenter * RelativeScale);
+		Pad->RegisterComponent();
+		CushionPads.Add(Pad);
+	};
+
+	const double Corner = Size.GetMin() * CushionCornerFraction;
+	const FVector CornerOffset = Size * 0.5 - FVector(Corner * 0.5 - CushionCornerOutset);
+	for (int32 SX = -1; SX <= 1; SX += 2)
+	{
+		for (int32 SY = -1; SY <= 1; SY += 2)
+		{
+			for (int32 SZ = -1; SZ <= 1; SZ += 2)
+			{
+				AddPad(CornerOffset * FVector(double(SX), double(SY), double(SZ)), FVector(Corner), CushionCornerMaterial);
+			}
+		}
+	}
+
+	// The strap: four bars lying on the side faces, round the middle.
+	const double T = CushionStrapThickness;
+	const double W = CushionStrapWidth;
+	for (int32 S = -1; S <= 1; S += 2)
+	{
+		AddPad(FVector(S * (Size.X + T) * 0.5, 0.0, 0.0), FVector(T, Size.Y + 2.0 * T, W), CushionStrapMaterial);
+		AddPad(FVector(0.0, S * (Size.Y + T) * 0.5, 0.0), FVector(Size.X + 2.0 * T, T, W), CushionStrapMaterial);
+	}
 }
 
 bool ADeliveryPackage::CanBeRepaired() const
