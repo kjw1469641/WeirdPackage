@@ -32,9 +32,18 @@ ITEMS = (
      300, "HAND_CART", 0.0, 2, (0.16, 0.42, 0.06)),
 )
 
-# Cosmetic colour choices (linear), in catalog order: red, orange, yellow, green, blue, purple.
-UNIFORM_COLORS = ((0.75, 0.10, 0.08), (0.90, 0.40, 0.06), (0.90, 0.75, 0.12), (0.15, 0.50, 0.20), (0.12, 0.30, 0.80),
-                  (0.42, 0.16, 0.62))
+# Cosmetic colour choices, in catalog order: red, orange, yellow, green, blue, purple. Written as sRGB (how they look) and
+# stored as linear (what the material and Slate expect). Until 2026-12-02 the sRGB numbers went in as linear, so the
+# uniforms came out pale ("유니폼 색 옅음").
+UNIFORM_COLORS_SRGB = ((0.75, 0.10, 0.08), (0.90, 0.40, 0.06), (0.90, 0.75, 0.12), (0.15, 0.50, 0.20), (0.12, 0.30, 0.80),
+                       (0.42, 0.16, 0.62))
+
+
+def srgb_to_linear(c):
+    return c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4
+
+
+UNIFORM_COLORS = tuple(tuple(round(srgb_to_linear(c), 4) for c in rgb) for rgb in UNIFORM_COLORS_SRGB)
 
 
 def log(message):
@@ -72,7 +81,10 @@ def main():
         good = (str(check.get_editor_property("item_id")) == item_id and check.get_editor_property("price") == price
                 and str(check.get_editor_property("display_name")) == name
                 and check.get_editor_property("effect") == getattr(unreal.ShopItemEffect, effect)
-                and (effect != "UNIFORM_COLOR" or len(check.get_editor_property("color_choices")) == len(UNIFORM_COLORS)))
+                and (effect != "UNIFORM_COLOR" or [(round(c.r, 4), round(c.g, 4), round(c.b, 4))
+                                                   for c in check.get_editor_property("color_choices")] == list(UNIFORM_COLORS)))
+        if effect == "UNIFORM_COLOR":
+            log("uniform colours (linear) {}".format(UNIFORM_COLORS))
         log("{} {} price {} amount {} max {} -> {}".format(asset, name, price, amount, max_count, "ok" if good else "BAD"))
         ok = ok and good
     log("SUCCESS" if ok else "FAILED: read-back mismatch")
