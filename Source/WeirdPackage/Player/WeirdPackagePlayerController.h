@@ -121,6 +121,16 @@ protected:
 	FTimerHandle UniformShotTimerHandle;
 	int32 UniformShotStep = 0;
 
+	/**
+	 * -WPCushionShot (auto test, standalone, 2026-12-03 "완충재 표시"): a plain box beside a cushioned small and large one,
+	 * photographed from two sides, then the cushioned small one held in first person.
+	 */
+	void RunCushionShotStep();
+	FTimerHandle CushionShotTimerHandle;
+	int32 CushionShotStep = 0;
+	UPROPERTY(Transient)
+	TObjectPtr<class ADeliveryPackage> CushionShotHeld;
+
 	/** -WPShopShot (auto test): catalog picture, an order, then the box opened by this player. */
 	void RunShopShotStep();
 	FTimerHandle ShopShotTimerHandle;

@@ -713,7 +713,8 @@
 - 3 메인 메뉴 맵 (빌드·촬영 완료, 커밋 안 함): `configure_main_menu_map.py` 재실행으로 지금 창고 복사(옛 안내판 없어짐). 메뉴에선 TV가 `StartIdle()` 대기 그림 `T_TvIdle`만(소리 없음, 진우: "대기 화면").
 - 4 TV 소리 (빌드·진우 PIE 확인 완료, 커밋 안 함): 띵동·징글 삭제(뽁뽁만), `SoundVolume` 0.4, 설정 전체 음량을 모든 오디오 장치에(PIE는 월드마다 장치가 따로라 안 먹었음).
 - 5 유니폼 색 옅음 (에셋·사진 확인 완료, PIE 미확인, 커밋 안 함): 매점 6색이 sRGB 숫자인데 선형으로 들어가 옅었음. `configure_shop_items.py`가 `UNIFORM_COLORS_SRGB`를 선형으로 바꿔 저장(`DA_Shop_UniformColor`만 바뀜). 노랑은 그대로(진우: "6색 바로잡기만"). 테스트 `-WPUniformShot`.
-- 남은 순서: 완충재 표시 → 손수레 안내 글 → 손수레 계단.
+- 6 완충재 표시 (빌드·자동 테스트 완료, PIE·멀티 미확인, 커밋 안 함): 진우 "b로 가자" → 모서리 보호대 8개 + 흰 띠. `SM_CushionPad` 하나를 `ADeliveryPackage::RefreshCushionVisual`이 크기 맞춰 붙임(`OnRep_Cushioned`, BeginPlay, ApplyCushion). 에셋 `/Game/Shop/Cushion`, `run_cushion_assets_editor.py`. 테스트 `-WPCushionShot`(단독).
+- 남은 순서: 손수레 안내 글 → 손수레 계단.
 
 ### 손수레 (빌드·에셋·자동 테스트 완료, **PIE 미확인**, 커밋함, 2026-12-02)
 - 개발 일지 `Docs/DevLog/2026-12-02_hand-cart.md`. 진우가 정한 것: 물리 수레, 매점에서 사기, 트럭에 직접 싣기, 계단은 접지 않고 알아서, 색 A(사진처럼), 동네에 두고 오거나 잃어버리면 소실.
