@@ -9,6 +9,8 @@
 #include "Components/Image.h"
 #include "Components/Overlay.h"
 #include "Components/OverlaySlot.h"
+#include "Components/ScaleBox.h"
+#include "Components/ScaleBoxSlot.h"
 #include "Components/SizeBox.h"
 #include "Components/TextBlock.h"
 #include "Components/VerticalBox.h"
@@ -88,11 +90,24 @@ void UWarehouseTvWidget::BuildTree()
 	}
 	UBorder* NotesFrame = PaperStyle::Outlined(WidgetTree, FLinearColor(0.16f, 0.24f, 0.32f, 0.85f), 0.0f, TvLook::Cream, 8.0f);
 	NotesFrame->SetPadding(FMargin(48.0f, 30.0f));
-	// A long briefing never spills over the subtitle below.
+	// A long briefing (many weird packages, a long shop line) shrinks to fit instead of being cut off (2026-12-02).
+	// The text wraps at the frame's inner width (1920 - 2x110 margin - 420 chief - 60 gap - 2x48 padding).
 	NotesFrame->SetClipping(EWidgetClipping::ClipToBounds);
+	NotesFrame->SetHorizontalAlignment(HAlign_Left);
+	NotesFrame->SetVerticalAlignment(VAlign_Top);
+	UScaleBox* NotesFit = WidgetTree->ConstructWidget<UScaleBox>(UScaleBox::StaticClass());
+	NotesFit->SetStretch(EStretch::ScaleToFit);
+	NotesFit->SetStretchDirection(EStretchDirection::DownOnly);
 	BriefingNotes = MakeText(36, TvLook::White, false);
-	BriefingNotes->SetAutoWrapText(true);
-	NotesFrame->SetContent(BriefingNotes);
+	BriefingNotes->SetAutoWrapText(false);
+	BriefingNotes->SetWrapTextAt(1120.0f);
+	if (UScaleBoxSlot* FitSlot = Cast<UScaleBoxSlot>(NotesFit->AddChild(BriefingNotes)))
+	{
+		// Shrunk notes stay at the top left of the frame (not floating in its middle).
+		FitSlot->SetHorizontalAlignment(HAlign_Left);
+		FitSlot->SetVerticalAlignment(VAlign_Top);
+	}
+	NotesFrame->SetContent(NotesFit);
 	if (UHorizontalBoxSlot* NotesSlot = Row->AddChildToHorizontalBox(NotesFrame))
 	{
 		NotesSlot->SetSize(FSlateChildSize(ESlateSizeRule::Fill));

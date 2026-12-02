@@ -8,12 +8,15 @@
 #include "Engine/Texture2D.h"
 #include "Engine/World.h"
 #include "Kismet/GameplayStatics.h"
+#include "Misc/CommandLine.h"
+#include "Misc/Parse.h"
 #include "Materials/MaterialInstanceDynamic.h"
 #include "Sound/SoundAttenuation.h"
 #include "Sound/SoundBase.h"
 #include "TimerManager.h"
 #include "UObject/ConstructorHelpers.h"
 #include "WeirdPackage/Core/KeyBindings.h"
+#include "WeirdPackage/Core/WeirdPackageGameInstance.h"
 #include "WeirdPackage/Core/WeirdPackageGameState.h"
 #include "WeirdPackage/UI/WarehouseTvWidget.h"
 
@@ -82,7 +85,7 @@ AWarehouseTv::AWarehouseTv()
 		LOCTEXT("Tape04", "상자는 [E]로 들어요. 들고 아래를 보면 주소가 보입니다. 주소는 매일 바뀌어요. 저도 헷갈려요."),
 		LOCTEXT("Tape05", "트럭 선반을 보고 [E]로 꽂아요. 빨간 띠를 다 실어야 출발할 수 있어요."),
 		LOCTEXT("Tape06", "다 실었으면 셔터 옆 빨간 버튼! 누르면 새벽동으로 갑니다. 안전벨트는 없습니다."),
-		LOCTEXT("Tape07", "새벽동 특산 택배는 성격이 있어요. 탄산은 흔들지 말고, 유리는 바닥에 두지 마세요. 나머지는 수첩에!"),
+		LOCTEXT("Tape07", "새벽동 특산 택배는 성격이 있어요. 무슨 성격이냐고요? 그건… 겪어 보면 알아요!"),
 		LOCTEXT("Tape08", "주민 만족도는 별 셋에서 시작해요. 별 하나가 되면… 새벽동이 우리를 잊어요. 하하! 하…"),
 		LOCTEXT("Tape09", "잘 배달하면 새벽 수당! 만족도가 높을수록 두둑해요."),
 		LOCTEXT("Tape10", "수당은 입구 옆 노란 단말기, 사내 매점에서 씁니다. 지갑은 팀에 하나!"),
@@ -96,23 +99,23 @@ AWarehouseTv::AWarehouseTv()
 		Slide.Line = TapeLines[Index];
 	}
 
-	const auto Note = [](EPackageHandlingRule Rule, const FText& Name, const FText& Tip)
+	const auto Note = [](EPackageHandlingRule Rule, const FText& Name)
 	{
 		FWarehouseTvPackageNote Result;
 		Result.Rule = Rule;
 		Result.Name = Name;
-		Result.Tip = Tip;
 		return Result;
 	};
+	// Plain names only: what each one does is for the couriers to find out.
 	PackageNotes = {
-		Note(EPackageHandlingRule::Carbonated, LOCTEXT("Carbonated", "성질 급한 탄산"), LOCTEXT("CarbonatedTip", "흔들면 화를 내요. 화가 쌓이면… 펑!")),
-		Note(EPackageHandlingRule::FragileGlass, LOCTEXT("Glass", "바닥 공포증 유리"), LOCTEXT("GlassTip", "바닥에 오래 두면 무서워서 깨져요. 품에 안아 주세요.")),
-		Note(EPackageHandlingRule::VentilationSensitiveFlowers, LOCTEXT("Flowers", "어둠 먹는 꽃"), LOCTEXT("FlowersTip", "어둡고 답답한 데 두면 너무 잘 자라요. 너무요.")),
-		Note(EPackageHandlingRule::VintageMirror, LOCTEXT("Mirror", "수다쟁이 거울"), LOCTEXT("MirrorTip", "뭔가 비치면 친구를 만들어요. 친구는 가짜예요.")),
-		Note(EPackageHandlingRule::RecipientNameToy, LOCTEXT("Toy", "잠꾸러기 인형"), LOCTEXT("ToyTip", "받는 분 이름을 들으면 깨요. 이름 부를 땐 조심!")),
+		Note(EPackageHandlingRule::Carbonated, LOCTEXT("Carbonated", "탄산음료")),
+		Note(EPackageHandlingRule::FragileGlass, LOCTEXT("Glass", "유리 공예품")),
+		Note(EPackageHandlingRule::VentilationSensitiveFlowers, LOCTEXT("Flowers", "생화")),
+		Note(EPackageHandlingRule::VintageMirror, LOCTEXT("Mirror", "골동품 거울")),
+		Note(EPackageHandlingRule::RecipientNameToy, LOCTEXT("Toy", "봉제 인형")),
 	};
 	ShopNews = {
-		LOCTEXT("News1", "매점에 완충재 들어왔어요. 탄산이랑 사이가 좋대요."),
+		LOCTEXT("News1", "매점에 완충재 들어왔어요. 뭐든 감싸 두면 마음이 편하죠."),
 		LOCTEXT("News2", "밝은 손전등, 새벽동 골목에 강력 추천!"),
 		LOCTEXT("News3", "회복 키트는 [H]! 아프면 참지 마세요."),
 		LOCTEXT("News4", "유니폼 색은 해고돼도 남아요. 이건 약속드려요."),
@@ -263,19 +266,49 @@ void AWarehouseTv::BuildBriefing(FText& OutNotes)
 			}
 		}
 	}
+	// Autotest: every kind of weird package at once, the longest briefing ("-WPTvAllKinds").
+	if (FParse::Param(FCommandLine::Get(), TEXT("WPTvAllKinds")))
+	{
+		for (const FWarehouseTvPackageNote& PackageNote : PackageNotes)
+		{
+			Counts.FindOrAdd(PackageNote.Rule) += 2;
+		}
+	}
+	// Only kinds this player has seen act up this run get their name; the rest are "???", all counted together.
+	const UWeirdPackageGameInstance* GameInstance = GetGameInstance<UWeirdPackageGameInstance>();
+	const int32 RunId = GameState ? GameState->RunId : 0;
+	const bool bKnowAll = FParse::Param(FCommandLine::Get(), TEXT("WPTvKnownAll"));
 	FString Caution;
+	int32 Unknown = 0;
 	for (const FWarehouseTvPackageNote& PackageNote : PackageNotes)
 	{
-		if (const int32* Count = Counts.Find(PackageNote.Rule))
+		const int32* Count = Counts.Find(PackageNote.Rule);
+		if (!Count)
 		{
-			Lines.Add(FText::Format(LOCTEXT("Caution", "오늘의 주의: {0} {1}개! {2}"), PackageNote.Name, *Count, PackageNote.Tip));
-			Caution += FText::Format(LOCTEXT("CautionNote", "  {0} ×{1}\n"), PackageNote.Name, *Count).ToString();
+			continue;
 		}
+		if (!bKnowAll && (!GameInstance || GameInstance->GetWitnessedPackage(RunId, PackageNote.Rule) == 0))
+		{
+			Unknown += *Count;
+			continue;
+		}
+		Lines.Add(FText::Format(LOCTEXT("Caution", "오늘의 주의: {0} {1}개!"), PackageNote.Name, *Count));
+		// One running line (it wraps), so five kinds do not take five lines of the notes.
+		Caution += (Caution.IsEmpty() ? TEXT("  ") : TEXT(" · "))
+			+ FText::Format(LOCTEXT("CautionNote", "{0} ×{1}"), PackageNote.Name, *Count).ToString();
+	}
+	if (Unknown > 0)
+	{
+		Lines.Add(FText::Format(Caution.IsEmpty()
+			? LOCTEXT("UnknownCaution", "오늘은 정체 모를 특산 택배가 {0}개 있어요. 뭐가 들었는지는… 저도 몰라요!")
+			: LOCTEXT("UnknownCautionToo", "정체 모를 특산 택배도 {0}개 있어요. 뭐가 들었는지는… 저도 몰라요!"), Unknown));
+		Caution += (Caution.IsEmpty() ? TEXT("  ") : TEXT(" · "))
+			+ FText::Format(LOCTEXT("UnknownNote", "??? ×{0}"), Unknown).ToString();
 	}
 	if (Caution.IsEmpty())
 	{
 		Lines.Add(LOCTEXT("NoCaution", "오늘은 특산 택배가 없어요. 수상하네요."));
-		Caution = LOCTEXT("NoCautionNote", "  없음 (수상함)\n").ToString();
+		Caution = LOCTEXT("NoCautionNote", "  없음 (수상함)").ToString();
 	}
 	const FText News = ShopNews.Num() > 0 ? ShopNews[Day % ShopNews.Num()] : FText::GetEmpty();
 	if (!News.IsEmpty())
@@ -289,7 +322,7 @@ void AWarehouseTv::BuildBriefing(FText& OutNotes)
 	Lines.Add(LOCTEXT("Bye", "그럼 오늘도 안전 배송! 뽀로롱!"));
 
 	OutNotes = FText::Format(LOCTEXT("Notes",
-		"어제 결과\n  ★{0} · 수당 +{1} · 팀 지갑 {2}\n오늘의 주의\n{3}매점 소식\n  {4}"),
+		"어제 결과  ★{0} · 수당 +{1} · 팀 지갑 {2}\n오늘의 주의\n{3}\n매점 소식\n  {4}"),
 		Rating, Earned, Money, FText::FromString(Caution), News);
 }
 

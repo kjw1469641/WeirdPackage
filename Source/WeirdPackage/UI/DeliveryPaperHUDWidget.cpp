@@ -627,7 +627,7 @@ void UDeliveryPaperHUDWidget::RefreshLabel()
 	SetTextIfChanged(LabelStatus, FText::Format(LOCTEXT("Status", "{0} · 상태 {1}"), OrderType,
 		Package->bIsDamaged ? LOCTEXT("Damaged", "파손") : LOCTEXT("Normal", "정상")));
 	const FText Exterior = Package->PackageDefinition ? Package->PackageDefinition->ExteriorLabel : FText::GetEmpty();
-	// The exterior label already reads like a warning sticker ("유리 공예품 · 파손 주의").
+	// The exterior label is the plain item name ("유리 공예품"), shown on the sticker; no handling hint (2026-12-02).
 	SetTextIfChanged(StickerText, Exterior.IsEmpty() ? OrderType : Exterior);
 }
 

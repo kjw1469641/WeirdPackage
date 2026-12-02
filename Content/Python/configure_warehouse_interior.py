@@ -26,6 +26,7 @@ folder; re-running deletes and rebuilds them. The existing Floor actor gets the 
 light are switched off (enclosed). Commandlet (editor closed). Verifies before saving; ends with [WarehouseInterior] SUCCESS.
 """
 import math
+import os
 import unreal
 
 MAP = "/Game/Maps/DeliveryTestMap"
@@ -55,6 +56,9 @@ AREAS = (
     ("Optional", 400.0, "MI_WarehouseBlue", "MI_WarehouseLampBlue", ["Warehouse_{:02d}".format(i) for i in range(13, 25)]),
 )
 SIGN_BRIGHTNESS = 2.4
+SIGN_TEXT_SCALE = 1.0
+SIGN_SIZE_SCALE = 1.0
+SIGN_LINE_SCALE = 1.0
 SHOP_Y = -1000.0  # shop corner on the entrance (-x) wall, 7 m from the door toward the shutter side
 SHOP_ITEMS = ("DA_Shop_HealthUpgrade", "DA_Shop_StaminaUpgrade", "DA_Shop_SpeedUpgrade", "DA_Shop_BrightFlashlight",
               "DA_Shop_HealKit", "DA_Shop_Cushion", "DA_Shop_Tape", "DA_Shop_HandCart", "DA_Shop_UniformColor")
@@ -256,16 +260,25 @@ def build_signs():
         log("WarehouseSign class missing: build first (signs skipped)")
         return 0
     red, blue, yellow, green = (0.78, 0.21, 0.17), (0.18, 0.35, 0.66), (0.9, 0.72, 0.12), (0.24, 0.48, 0.23)
-    # (title, line, band, location, yaw, size, on a pole)
+    # 진우 2026-12-02: one plain word per sign (no small line), the truck sign big on the wall behind the truck, and
+    # only the important ones (required/optional conveyors, the dispatch button) still shown from day 2 on.
+    # (title, line, band, location, yaw, size, on a pole, text scale, first day only)
     signs = (
-        ("꼭 갈 상자", "[E]로 들기 · 빨간 띠", red, (-700, Y1 - 6, 290), -90, (140, 60), False),
-        ("가면 좋은 상자", "[E]로 들기 · 수당 +70", blue, (400, Y1 - 6, 290), -90, (150, 60), False),
-        ("트럭 선반", "선반을 보고 [E]로 꽂기 · 빨간 띠를 다 실어야 출발", red, (-830, -1440, 190), 90, (160, 70), True),
-        ("출발 버튼", "다 실었으면 누르세요 · 새벽동행", red, (X1 - 6, BUTTON_Y, 265), 180, (120, 52), False),
-        ("사내 매점", "[E]로 주문 · 지갑은 팀에 하나", yellow, (X0 + 10, SHOP_Y, 235), 0, (130, 55), False),
-        ("출근 완료", "퇴근은 해가 뜨면", green, (X0 + 10, DOOR_Y + 160, 175), 0, (110, 50), False),
+        ("필수 택배", "", red, (-700, Y1 - 6, 290), -90, (150, 48), False, 1.3, False),
+        ("선택 택배", "", blue, (400, Y1 - 6, 290), -90, (150, 48), False, 1.3, False),
+        ("트럭 선반", "", red, (X0 + 10, SHUTTER_Y, 270), 0, (300, 96), False, 2.6, True),
+        ("출발 버튼", "", red, (X1 - 6, BUTTON_Y, 265), 180, (150, 48), False, 1.3, False),
+        ("매점", "", yellow, (X0 + 10, SHOP_Y, 235), 0, (100, 48), False, 1.3, True),
+        ("출입문", "", green, (X0 + 10, DOOR_Y + 160, 175), 0, (120, 48), False, 1.3, True),
     )
-    for title, line, band, location, yaw, size, stand in signs:
+    # Sign size trials (2026-12-02): WP_SIGN_TEXT_SCALE prints everything bigger, WP_SIGN_SIZE_SCALE grows the paper
+    # with it, WP_SIGN_LINE_SCALE grows only the small line.
+    text_scale = float(os.environ.get("WP_SIGN_TEXT_SCALE", SIGN_TEXT_SCALE))
+    size_scale = float(os.environ.get("WP_SIGN_SIZE_SCALE", SIGN_SIZE_SCALE))
+    line_scale = float(os.environ.get("WP_SIGN_LINE_SCALE", SIGN_LINE_SCALE))
+    log("sign scales text {} size {} line {}".format(text_scale, size_scale, line_scale))
+    for title, line, band, location, yaw, size, stand, sign_text_scale, first_day_only in signs:
+        size = (size[0] * size_scale, size[1] * size_scale)
         sign = actor_subsystem.spawn_actor_from_class(sign_class, unreal.Vector(*location), unreal.Rotator(roll=0, pitch=0, yaw=yaw))
         counter["n"] += 1
         sign.set_actor_label("WH_Sign_{:03d}".format(counter["n"]))
@@ -277,6 +290,9 @@ def build_signs():
         sign.set_editor_property("stand", stand)
         # 0.55 (the C++ default) looked grey-brown under the warehouse exposure (2026-12-01 shots); paper should read white.
         sign.set_editor_property("brightness", SIGN_BRIGHTNESS)
+        sign.set_editor_property("text_scale", sign_text_scale * text_scale)
+        sign.set_editor_property("line_scale", line_scale)
+        sign.set_editor_property("first_day_only", first_day_only)
     return len(signs)
 
 

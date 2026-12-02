@@ -40,6 +40,7 @@ void AWeirdPackageGameState::BeginPlay()
 			TeamMoney = GameInstance->GetTeamMoney();
 			LastRoundEarnings = GameInstance->GetLastRoundEarnings();
 			DeliveryDay = GameInstance->GetDeliveryRoundNumber();
+			RunId = GameInstance->GetOrCreateRunId();
 			int32 DebugDay = 0;
 			if (FParse::Value(FCommandLine::Get(), TEXT("WPTvDay="), DebugDay) && DebugDay > 0)
 			{
@@ -385,6 +386,7 @@ void AWeirdPackageGameState::GetLifetimeReplicatedProps(TArray<FLifetimeProperty
 	DOREPLIFETIME(AWeirdPackageGameState, TeamMoney);
 	DOREPLIFETIME(AWeirdPackageGameState, LastRoundEarnings);
 	DOREPLIFETIME(AWeirdPackageGameState, DeliveryDay);
+	DOREPLIFETIME(AWeirdPackageGameState, RunId);
 }
 
 void AWeirdPackageGameState::OnRep_RoundRatingDelta(float PreviousDelta)

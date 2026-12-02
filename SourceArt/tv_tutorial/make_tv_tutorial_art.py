@@ -87,10 +87,13 @@ SLIDES_DEF = [
      '<div style="width:260px;height:340px;background:repeating-linear-gradient(0deg,#9aa4ae 0 26px,#7c868f 26px 30px)"></div>'
      '<div class="col"><div style="width:190px;height:190px;border-radius:50%;background:radial-gradient(#ff6a5a,#b8231a);'
      'border:14px solid #ffd23a;box-shadow:0 12px 0 #6a1410"></div><div class="lbl">새벽동행</div></div>'),
+    # No names or pictures of what is inside (2026-12-02, 진우: "힌트가 많어"): taped boxes with a question mark.
     ("제 7 장 · 새벽동 특산 택배",
-     "".join('<div class="col"><div style="font-size:96px">%s</div><div class="lbl" style="font-size:30px">%s</div></div>' % (i, n)
-             for i, n in (("🥤", "성질 급한<br>탄산"), ("🥂", "바닥 공포증<br>유리"), ("🌷", "어둠 먹는<br>꽃"),
-                          ("🪞", "수다쟁이<br>거울"), ("🧸", "잠꾸러기<br>인형")))),
+     '<div class="col"><div style="display:flex;gap:30px;align-items:flex-end">'
+     + "".join('<div class="box small" style="transform:rotate(%ddeg);display:flex;align-items:center;justify-content:center">'
+               '<span style="position:relative;z-index:1;font-size:72px;color:#fff6c8;text-shadow:3px 3px 0 #4a2e10">?</span></div>' % r
+               for r in (-6, 4, -2, 7, -4))
+     + '</div><div class="lbl">무슨 성격인지는<br>겪어 보면 알아요</div></div>'),
     ("제 8 장 · 주민 만족도",
      '<div class="col"><div style="font-size:150px;color:#ffd23a;letter-spacing:10px">★★★</div>'
      '<div class="lbl">★ 하나가 되면… 새벽동이 우리를 잊어요</div></div>'),

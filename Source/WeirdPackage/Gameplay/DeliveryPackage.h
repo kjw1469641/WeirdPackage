@@ -283,6 +283,21 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Debug|Package")
 	bool bShowRuleStateDebug = false;
 
+	/**
+	 * Seeing a weird package act up (2026-12-02): the player on this machine learns its kind (TV briefing, journal)
+	 * when they hold it, or it is this close, in front of them and not behind a wall. Checked when it happens and
+	 * again every half second for WitnessLingerSeconds (someone who turns round to look still sees it).
+	 */
+	UPROPERTY(EditDefaultsOnly, Category = "Package|Witness", meta = (ClampMin = "0.0"))
+	float WitnessDistance = 1500.0f;
+
+	/** Half of the view cone, in degrees. */
+	UPROPERTY(EditDefaultsOnly, Category = "Package|Witness", meta = (ClampMin = "0.0", ClampMax = "180.0"))
+	float WitnessViewAngle = 60.0f;
+
+	UPROPERTY(EditDefaultsOnly, Category = "Package|Witness", meta = (ClampMin = "0.0"))
+	float WitnessLingerSeconds = 8.0f;
+
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Package|Damage")
 	float LastImpactStrength = 0.0f;
 
@@ -726,4 +741,12 @@ protected:
 	bool bLostPresentationApplied = false;
 
 	void ApplyLostState();
+
+	/** This machine's player may have seen the package act up (EPackageWitness bits). Every machine checks its own. */
+	void NoteWitnessed(uint8 EventBits);
+	void RecheckWitness();
+	bool IsSeenByLocalPlayer(const AActor* Target) const;
+	FTimerHandle WitnessTimerHandle;
+	uint8 PendingWitnessBits = 0;
+	int32 WitnessChecksLeft = 0;
 };

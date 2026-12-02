@@ -117,6 +117,10 @@ public:
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Replicated, Category = "Delivery|Round")
 	int32 DeliveryDay = 0;
 
+	/** The run (UWeirdPackageGameInstance::GetOrCreateRunId). A different one means a new run: seen weird packages are forgotten. 0 until known. */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Replicated, Category = "Delivery|Round")
+	int32 RunId = 0;
+
 	/** Base pay per delivered required package. */
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Delivery|Money", meta = (ClampMin = "0"))
 	int32 RequiredDeliveryPay = 100;

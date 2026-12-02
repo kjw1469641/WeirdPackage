@@ -27,7 +27,10 @@ struct FWarehouseTvSlide
 	FText Line;
 };
 
-/** What the morning briefing says about one kind of weird package. */
+/**
+ * The name the morning briefing uses for one kind of weird package: a plain name with no hint of what it does
+ * (2026-12-02, 진우: "힌트가 많어"). A kind this player has not seen act up is "???".
+ */
 USTRUCT(BlueprintType)
 struct FWarehouseTvPackageNote
 {
@@ -38,9 +41,6 @@ struct FWarehouseTvPackageNote
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "TV")
 	FText Name;
-
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "TV")
-	FText Tip;
 };
 
 /**

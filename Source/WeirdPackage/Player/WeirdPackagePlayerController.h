@@ -101,6 +101,18 @@ protected:
 	FTimerHandle CartWalkTimerHandle;
 	int32 CartShotStep = 0;
 
+	/**
+	 * -WPWitnessShot (auto test, 2026-12-02): a glass package breaks behind this courier (not seen), then the courier
+	 * turns round while it still lies there (seen), and the journal's 특산 택배 도감 is photographed.
+	 */
+	void RunWitnessShotStep();
+	/** -WPWitnessShot only: spawns a glass package behind the courier and breaks it. */
+	UFUNCTION(Server, Reliable)
+	void ServerWitnessShotBreakGlass();
+	void LogWitnessShot(const TCHAR* When) const;
+	FTimerHandle WitnessShotTimerHandle;
+	int32 WitnessShotStep = 0;
+
 	/** -WPShopShot (auto test): catalog picture, an order, then the box opened by this player. */
 	void RunShopShotStep();
 	FTimerHandle ShopShotTimerHandle;

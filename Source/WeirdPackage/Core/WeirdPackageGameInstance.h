@@ -6,7 +6,18 @@
 #include "Engine/GameInstance.h"
 #include "WeirdPackage/Core/Data/DispatchPackageSnapshot.h"
 #include "WeirdPackage/Core/Data/CourierUpgradeState.h"
+#include "WeirdPackage/Gameplay/Data/PackageDefinition.h"
 #include "WeirdPackageGameInstance.generated.h"
+
+/** What a player saw a weird package do (bits): its first sign, and the outcome (burst, broke, overgrew, a decoy, woke up). */
+namespace EPackageWitness
+{
+	enum Type : uint8
+	{
+		Warning = 1 << 0,
+		Outcome = 1 << 1,
+	};
+}
 
 /** Persists delivery-session data while the server changes between warehouse and delivery maps. */
 UCLASS()
@@ -57,6 +68,19 @@ public:
 
 	/** A failed run starts over: round 1, starting team rating (the GameState default), new world seed. */
 	void ResetRun();
+
+	/**
+	 * A random number for the current run (server). ResetRun forgets it, so a run started over gets a new one. The
+	 * GameState copies it, and clients use it to tell a new run from the next day.
+	 */
+	int32 GetOrCreateRunId();
+
+	/**
+	 * Weird package kinds the player on this machine has seen act up (2026-12-02, 진우: "직접 확인 못 한 상자는 ???").
+	 * Every machine keeps its own, for one run: a record from another RunId is forgotten. Bits are EPackageWitness.
+	 */
+	void NoteWitnessedPackage(int32 InRunId, EPackageHandlingRule Rule, uint8 EventBits);
+	uint8 GetWitnessedPackage(int32 InRunId, EPackageHandlingRule Rule) const;
 
 	/** Test aid: the first map of a session (and a run started over) begins at this round. Once per run. */
 	bool ApplyDebugStartRound(int32 StartRound);
@@ -145,6 +169,13 @@ private:
 
 	/** Round number -> group -> hazard kinds placed in that round. Server only; cleared with the run. */
 	TMap<int32, TMap<FName, TArray<FName>>> HazardKindsByRound;
+
+	/** Zero until the GameState asks for it. */
+	int32 RunId = 0;
+
+	/** This machine's player: what they saw each weird package kind do, during run WitnessRunId. */
+	int32 WitnessRunId = 0;
+	TMap<EPackageHandlingRule, uint8> WitnessedPackages;
 
 	/** Zero until the round's generators ask for it. */
 	UPROPERTY(Transient)

@@ -81,6 +81,33 @@ void UWeirdPackageGameInstance::ResetRun()
 	RoundWorldSeed = 0;
 	bDebugStartRoundApplied = false;
 	HazardKindsByRound.Reset();
+	// A new run id: every player's record of seen weird packages starts over.
+	RunId = 0;
+}
+
+int32 UWeirdPackageGameInstance::GetOrCreateRunId()
+{
+	if (RunId == 0)
+	{
+		RunId = FMath::RandRange(1, MAX_int32 - 1);
+	}
+	return RunId;
+}
+
+void UWeirdPackageGameInstance::NoteWitnessedPackage(int32 InRunId, EPackageHandlingRule Rule, uint8 EventBits)
+{
+	if (InRunId != WitnessRunId)
+	{
+		WitnessedPackages.Reset();
+		WitnessRunId = InRunId;
+	}
+	WitnessedPackages.FindOrAdd(Rule) |= EventBits;
+}
+
+uint8 UWeirdPackageGameInstance::GetWitnessedPackage(int32 InRunId, EPackageHandlingRule Rule) const
+{
+	const uint8* Bits = InRunId == WitnessRunId ? WitnessedPackages.Find(Rule) : nullptr;
+	return Bits ? *Bits : 0;
 }
 
 void UWeirdPackageGameInstance::RecordRoundHazards(FName Group, const TArray<FName>& Kinds)
