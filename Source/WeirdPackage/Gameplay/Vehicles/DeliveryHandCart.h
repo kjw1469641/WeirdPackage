@@ -135,6 +135,14 @@ protected:
 	UPROPERTY(EditDefaultsOnly, Category = "Hand Cart|Push", meta = (ClampMin = "0.1"))
 	float TurnRate = 9.0f;
 
+	/**
+	 * How fast the cart's place swings round the pusher after a turn (degrees/s), so it comes round on an arc instead of
+	 * straight through the body (2026-12-03, a 180-degree turn left the cart behind). Above ~150 the arc needs more
+	 * than MaxPushAcceleration and the cart cuts inside it, into the pusher.
+	 */
+	UPROPERTY(EditDefaultsOnly, Category = "Hand Cart|Push", meta = (ClampMin = "1.0"))
+	float SwingRate = 150.0f;
+
 	/** The cart may lean this far (ramps, stairs) before the drive straightens it (degrees). */
 	UPROPERTY(EditDefaultsOnly, Category = "Hand Cart|Push", meta = (ClampMin = "0.0"))
 	float MaxLean = 14.0f;
@@ -173,6 +181,8 @@ private:
 	float CoastSpeed = 0.0f;
 	FVector CoastDirection = FVector::ZeroVector;
 	float SnagTimer = 0.0f;
+	/** Direction from the pusher to the cart's place (server); chases the pusher's yaw at SwingRate. */
+	float SwingYaw = 0.0f;
 	float DockTimer = 0.0f;
 	float WheelSpin = 0.0f;
 	TArray<float> CasterYaw;

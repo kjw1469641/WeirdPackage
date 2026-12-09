@@ -64,6 +64,9 @@ public:
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Replicated, Category = "Stamina")
 	float Stamina = 100.0f;
 
+	/** WPStamina cheat (server): stamina stays full. */
+	bool bCheatInfiniteStamina = false;
+
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, ReplicatedUsing = OnRep_Upgrades, Category = "Shop")
 	FCourierUpgradeState Upgrades;
 

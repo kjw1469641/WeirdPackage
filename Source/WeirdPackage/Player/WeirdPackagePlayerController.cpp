@@ -46,6 +46,123 @@
 #include "EngineUtils.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "Kismet/GameplayStatics.h"
+#include "WeirdPackage/Gameplay/Villa/VillaModule.h"
+#include "WeirdPackage/Player/WeirdPackageCheatManager.h"
+#include "WeirdPackage/Gameplay/PowerCircuit.h"
+#include "GameFramework/DamageType.h"
+#include "CanvasItem.h"
+#include "Debug/DebugDrawService.h"
+#include "Engine/Canvas.h"
+#include "Engine/Font.h"
+
+AWeirdPackagePlayerController::AWeirdPackagePlayerController()
+{
+	// WP test cheats in the console (`); the engine makes the cheat manager when cheats are allowed.
+	CheatClass = UWeirdPackageCheatManager::StaticClass();
+}
+
+void AWeirdPackagePlayerController::ServerRunCheat_Implementation(const FString& Command, const FString& Args)
+{
+#if !UE_BUILD_SHIPPING
+	UWeirdPackageCheatManager::RunOnServer(this, Command, Args);
+#endif
+}
+
+void AWeirdPackagePlayerController::ClientCheatMessage_Implementation(const FString& Message, float Seconds)
+{
+	ClientMessage(Message);
+#if !UE_BUILD_SHIPPING
+	if (!CheatDrawHandle.IsValid())
+	{
+		CheatDrawHandle = UDebugDrawService::Register(TEXT("Game"), FDebugDrawDelegate::CreateUObject(this, &AWeirdPackagePlayerController::DrawCheatLines));
+	}
+	const double HideTime = FPlatformTime::Seconds() + Seconds;
+	TArray<FString> Parts;
+	Message.ParseIntoArrayLines(Parts, false);
+	for (FString& Part : Parts)
+	{
+		CheatLines.Add({MoveTemp(Part), HideTime});
+	}
+	constexpr int32 MaxCheatLines = 30;
+	if (CheatLines.Num() > MaxCheatLines)
+	{
+		CheatLines.RemoveAt(0, CheatLines.Num() - MaxCheatLines);
+	}
+#endif
+}
+
+void AWeirdPackagePlayerController::DrawCheatLines(UCanvas* Canvas, APlayerController* DrawingController)
+{
+	if (!Canvas || (DrawingController && DrawingController != this))
+	{
+		return;
+	}
+	const double Now = FPlatformTime::Seconds();
+	CheatLines.RemoveAll([Now](const FCheatLine& Line) { return Line.HideTime <= Now; });
+	UFont* Font = GEngine ? GEngine->GetSmallFont() : nullptr;
+	if (CheatLines.IsEmpty() || !Font)
+	{
+		return;
+	}
+
+	// A line with a run of two or more spaces is a help row: command, then its description in a second column.
+	struct FRow
+	{
+		FString Left;
+		FString Right;
+	};
+	TArray<FRow> Rows;
+	float LeftWidth = 0.0f;
+	float RightWidth = 0.0f;
+	float SingleWidth = 0.0f;
+	float LineHeight = 0.0f;
+	for (const FCheatLine& Line : CheatLines)
+	{
+		FRow& Row = Rows.AddDefaulted_GetRef();
+		const int32 Gap = Line.Text.Find(TEXT("  "));
+		Row.Left = Gap == INDEX_NONE ? Line.Text : Line.Text.Left(Gap);
+		Row.Right = Gap == INDEX_NONE ? FString() : Line.Text.Mid(Gap).TrimStart();
+		float XL = 0.0f;
+		float YL = 0.0f;
+		Canvas->StrLen(Font, Row.Left, XL, YL);
+		LineHeight = FMath::Max(LineHeight, YL);
+		if (Row.Right.IsEmpty())
+		{
+			SingleWidth = FMath::Max(SingleWidth, XL);
+			continue;
+		}
+		LeftWidth = FMath::Max(LeftWidth, XL);
+		Canvas->StrLen(Font, Row.Right, XL, YL);
+		RightWidth = FMath::Max(RightWidth, XL);
+	}
+
+	const float Scale = FMath::Max(1.0f, Canvas->ClipY / 720.0f);
+	const float ColumnGap = LeftWidth > 0.0f ? 14.0f : 0.0f;
+	const float Width = FMath::Max(LeftWidth + ColumnGap + RightWidth, SingleWidth) * Scale;
+	const float RowHeight = (LineHeight + 2.0f) * Scale;
+	const float Margin = 24.0f * Scale;
+	const float Pad = 8.0f * Scale;
+	const float X = Canvas->ClipX - Margin - Width;
+	float Y = Margin;
+
+	FCanvasTileItem Back(FVector2D(X - Pad, Y - Pad), FVector2D(Width + Pad * 2.0f, RowHeight * Rows.Num() + Pad * 2.0f), FLinearColor(0.0f, 0.0f, 0.0f, 0.55f));
+	Back.BlendMode = SE_BLEND_Translucent;
+	Canvas->DrawItem(Back);
+
+	FFontRenderInfo RenderInfo;
+	RenderInfo.bEnableShadow = true;
+	for (const FRow& Row : Rows)
+	{
+		Canvas->SetDrawColor(FColor(255, 220, 90));
+		Canvas->DrawText(Font, Row.Left, X, Y, Scale, Scale, RenderInfo);
+		if (!Row.Right.IsEmpty())
+		{
+			Canvas->SetDrawColor(FColor(235, 235, 235));
+			Canvas->DrawText(Font, Row.Right, X + (LeftWidth + ColumnGap) * Scale, Y, Scale, Scale, RenderInfo);
+		}
+		Y += RowHeight;
+	}
+}
 
 void AWeirdPackagePlayerController::BeginPlay()
 {
@@ -53,6 +170,17 @@ void AWeirdPackagePlayerController::BeginPlay()
 
 	if (IsLocalController())
 	{
+#if !UE_BUILD_SHIPPING
+		// Outside the editor the engine allows cheats only in single player; the WP cheats are for multiplayer tests too.
+		if (!CheatManager)
+		{
+			EnableCheats();
+		}
+		if (FParse::Param(FCommandLine::Get(), TEXT("WPCheatShot")))
+		{
+			GetWorldTimerManager().SetTimer(CheatShotTimerHandle, this, &AWeirdPackagePlayerController::RunCheatShotStep, 1.5f, true, 12.0f);
+		}
+#endif
 		// The viewport keeps the previous map's UI input mode and cursor (round-result screen) across travel.
 		SetInputMode(FInputModeGameOnly());
 		bShowMouseCursor = false;
@@ -74,11 +202,16 @@ void AWeirdPackagePlayerController::BeginPlay()
 		{
 			GetWorldTimerManager().SetTimer(CushionShotTimerHandle, this, &AWeirdPackagePlayerController::RunCushionShotStep, 1.0f, true, 12.0f);
 		}
+		if (FParse::Param(FCommandLine::Get(), TEXT("WPCartStairShot")) && GetNetMode() == NM_Standalone)
+		{
+			GetWorldTimerManager().SetTimer(CartStairTimerHandle, this, &AWeirdPackagePlayerController::RunCartStairShotStep, 1.0f, true, 15.0f);
+		}
 		if (FParse::Param(FCommandLine::Get(), TEXT("WPJournalShot")))
 		{
 			GetWorldTimerManager().SetTimer(JournalShotTimerHandle, this, &AWeirdPackagePlayerController::RunJournalShotStep, 1.5f, true, 22.0f);
 		}
-		if ((FParse::Param(FCommandLine::Get(), TEXT("WPTvShot")) || FParse::Param(FCommandLine::Get(), TEXT("WPSignShot"))) && GetNetMode() == NM_Client)
+		if ((FParse::Param(FCommandLine::Get(), TEXT("WPTvShot")) || FParse::Param(FCommandLine::Get(), TEXT("WPSignShot")))
+			&& (GetNetMode() == NM_Client || FParse::Param(FCommandLine::Get(), TEXT("WPTvDistances"))))
 		{
 			GetWorldTimerManager().SetTimer(TvShotTimerHandle, this, &AWeirdPackagePlayerController::RunTvShotStep, 1.5f, true, 12.0f);
 		}
@@ -620,6 +753,330 @@ void AWeirdPackagePlayerController::RunCushionShotStep()
 	}
 }
 
+void AWeirdPackagePlayerController::RunCartStairShotStep()
+{
+	AWeirdPackageCharacter* Courier = Cast<AWeirdPackageCharacter>(GetPawn());
+	UWorld* World = GetWorld();
+	if (!Courier || !World)
+	{
+		return;
+	}
+	const int32 Step = CartStairStep++;
+	const auto Shot = [](const TCHAR* Name)
+	{
+		const FString Path = FString::Printf(TEXT("E:/unreal/.wp-claude/scratch/fpshots/%s.png"), Name);
+		FScreenshotRequest::RequestScreenshot(Path, false, false);
+		UE_LOG(LogTemp, Display, TEXT("[CartStair] SHOT %s"), *Path);
+	};
+	const auto Finish = [this](const TCHAR* Why)
+	{
+		UE_LOG(LogTemp, Display, TEXT("[CartStair] DONE %s"), Why);
+		GetWorldTimerManager().ClearTimer(CartStairWalkHandle);
+		GetWorldTimerManager().ClearTimer(CartStairTimerHandle);
+		ConsoleCommand(TEXT("quit"));
+	};
+	const auto Log = [&](const TCHAR* When)
+	{
+		const ADeliveryHandCart* Cart = CartStairCart.Get();
+		const FVector CartAt = Cart ? Cart->GetActorLocation() : FVector::ZeroVector;
+		const double Feet = Courier->GetActorLocation().Z - Courier->GetCapsuleComponent()->GetScaledCapsuleHalfHeight();
+		UE_LOG(LogTemp, Display, TEXT("[CartStair] %s wp=%d cart(local)=%s courier(local)=%s cart_rise=%.0f courier_rise=%.0f pitch=%.0f roll=%.0f pushing=%d gap=%.0f"),
+			When, CartStairWaypoint, *CartStairModule.InverseTransformPosition(CartAt).ToCompactString(),
+			*CartStairModule.InverseTransformPosition(Courier->GetActorLocation()).ToCompactString(), CartAt.Z - CartStairEntry.Z, Feet - CartStairEntry.Z,
+			Cart ? Cart->GetActorRotation().Pitch : 0.0, Cart ? Cart->GetActorRotation().Roll : 0.0, Courier->IsPushingCart() ? 1 : 0,
+			Cart ? FVector::Dist2D(CartAt, Courier->GetActorLocation()) : -1.0);
+	};
+	// A camera beside and behind the courier, looking at the cart.
+	const auto Camera = [&]()
+	{
+		const FVector Facing = FRotator(0.0f, Courier->GetActorRotation().Yaw, 0.0f).Vector();
+		const FVector Side = FVector::CrossProduct(FVector::UpVector, Facing);
+		const FVector Target = CartStairCart ? CartStairCart->GetActorLocation() : Courier->GetActorLocation();
+		const FVector From = Courier->GetActorLocation() - Facing * 260.0f + Side * 90.0f + FVector(0.0f, 0.0f, 120.0f);
+		if (!ShopShotCamera)
+		{
+			ShopShotCamera = World->SpawnActor<ACameraActor>(From, (Target - From).Rotation());
+		}
+		if (ShopShotCamera)
+		{
+			ShopShotCamera->SetActorLocationAndRotation(From, (Target - From).Rotation());
+			Courier->GetMesh()->SetOwnerNoSee(false);
+			Courier->FirstPersonArms->SetHiddenInGame(true);
+			SetViewTarget(ShopShotCamera);
+		}
+	};
+	// Walks along the path every frame (standalone runs faster than 50 fps, and frames without input braked the courier
+	// to a crawl), steering at the path point in hand; it is passed once the courier is near it. Up the path Ahead is +1,
+	// back down -1.
+	const auto Walk = [this](int32 Ahead)
+	{
+		GetWorldTimerManager().SetTimer(CartStairWalkHandle, [this, Ahead]()
+		{
+			APawn* MyPawn = GetPawn();
+			if (!MyPawn || !CartStairPath.IsValidIndex(CartStairWaypoint))
+			{
+				return;
+			}
+			const FVector Point = CartStairPath[CartStairWaypoint];
+			const bool bLast = !CartStairPath.IsValidIndex(CartStairWaypoint + Ahead);
+			if (!bLast && FVector::Dist2D(MyPawn->GetActorLocation(), Point) < 60.0)
+			{
+				CartStairWaypoint += Ahead;
+				UE_LOG(LogTemp, Display, TEXT("[CartStair] next point %d"), CartStairWaypoint);
+				return;
+			}
+			const FVector Dir = (Point - MyPawn->GetActorLocation()).GetSafeNormal2D();
+			SetControlRotation(FRotator(0.0f, Dir.Rotation().Yaw, 0.0f));
+			// As a player would: after a sharp turn, wait for the cart to come round in front before walking on.
+			const FVector ToCart = CartStairCart ? (CartStairCart->GetActorLocation() - MyPawn->GetActorLocation()).GetSafeNormal2D() : Dir;
+			if ((ToCart | Dir) > 0.9)
+			{
+				MyPawn->AddMovementInput(Dir, 1.0f);
+			}
+		}, 0.005f, true);
+	};
+
+	if (CartStairPhase == 0)
+	{
+		// A stair of the style asked for (-WPCartStairStyle=N, EVillaStairStyle), else the first straight one, else any.
+		int32 WantedStyle = -1;
+		FParse::Value(FCommandLine::Get(), TEXT("WPCartStairStyle="), WantedStyle);
+		const auto Rank = [WantedStyle](const AVillaModule* Module)
+		{
+			return int32(Module->StairStyle) == WantedStyle ? 2 : (Module->StairStyle == EVillaStairStyle::StraightSteps ? 1 : 0);
+		};
+		AVillaModule* Stair = nullptr;
+		for (TActorIterator<AVillaModule> It(World); It; ++It)
+		{
+			if (It->ModuleKind == EVillaModuleKind::Stair && (!Stair || Rank(*It) > Rank(Stair)))
+			{
+				Stair = *It;
+			}
+		}
+		if (!Stair)
+		{
+			Finish(TEXT("no stair module in this map"));
+			return;
+		}
+		const FTransform Module = Stair->GetActorTransform();
+		CartStairModule = Module;
+		const TArray<FTransform> Exits = Stair->GetExitConnectorRelativeTransforms();
+		const FTransform Exit = (Exits.IsEmpty() ? Stair->GetExitConnectorRelativeTransform() : Exits[0]) * Module;
+		const FVector EntryLocal = Stair->GetEntryConnectorRelativeTransform().GetLocation();
+		CartStairEntry = Module.TransformPosition(EntryLocal);
+		CartStairPath.Reset();
+		CartStairPath.Add(CartStairEntry);
+		if (Stair->StairStyle == EVillaStairStyle::HalfTurn)
+		{
+			// Up the first flight, a step onto the far landing (the cart, ahead, then just clears the end wall), across it,
+			// and back up the second flight; as a player would turn there. Turning before the courier was on the landing
+			// swung the cart over the second flight's step edges and tipped it.
+			const float LandingDepth = FMath::Clamp(Stair->ModuleLength * 0.22f, 160.0f, 300.0f);
+			const float LandingX = Stair->ModuleLength - LandingDepth + 40.0f;
+			CartStairPath.Add(Module.TransformPosition(FVector(LandingX, EntryLocal.Y, Stair->VerticalRise * 0.5f)));
+			CartStairPath.Add(Module.TransformPosition(FVector(LandingX, -EntryLocal.Y, Stair->VerticalRise * 0.5f)));
+		}
+		CartStairPath.Add(Exit.GetLocation());
+		CartStairPath.Add(Exit.GetLocation() + (Exit.GetLocation() - CartStairPath.Last(1)).GetSafeNormal2D() * 150.0f);
+		CartStairDir = (CartStairPath[1] - CartStairEntry).GetSafeNormal2D();
+		CartStairPath.Insert(CartStairEntry - CartStairDir * 250.0f, 0);
+		CartStairWaypoint = 1;
+		FString Points;
+		for (const FVector& Point : CartStairPath)
+		{
+			Points += Module.InverseTransformPosition(Point).ToCompactString() + TEXT(" ");
+		}
+		UE_LOG(LogTemp, Display, TEXT("[CartStair] stair %s style=%d rise=%.0f length=%.0f width=%.0f path(local)=%s"), *Stair->GetName(),
+			int32(Stair->StairStyle), Stair->VerticalRise, Stair->ModuleLength, Stair->ModuleWidth, *Points);
+
+		const float HalfHeight = Courier->GetCapsuleComponent()->GetScaledCapsuleHalfHeight();
+		const FVector CourierAt = CartStairEntry - CartStairDir * 300.0f + FVector(0.0f, 0.0f, HalfHeight + 5.0f);
+		Courier->TeleportTo(CourierAt, CartStairDir.Rotation());
+		SetControlRotation(FRotator(0.0f, CartStairDir.Rotation().Yaw, 0.0f));
+		FActorSpawnParameters Parameters;
+		Parameters.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+		CartStairCart = World->SpawnActor<ADeliveryHandCart>(ADeliveryHandCart::StaticClass(), CartStairEntry - CartStairDir * 170.0f + FVector(0.0f, 0.0f, 2.0f),
+			FRotator(0.0f, CartStairDir.Rotation().Yaw, 0.0f), Parameters);
+		CartStairPhase = 1;
+		CartStairPhaseStart = Step + 2;
+		return;
+	}
+	if (Step == CartStairPhaseStart - 1 && CartStairPhase == 1)
+	{
+		UE_LOG(LogTemp, Display, TEXT("[CartStair] pushed=%d"), CartStairCart && CartStairCart->StartPushing(Courier) ? 1 : 0);
+		Log(TEXT("start"));
+		Camera();
+		return;
+	}
+	if (Step == CartStairPhaseStart && CartStairPhase == 1)
+	{
+		Shot(TEXT("stair_start"));
+		Walk(1);
+		return;
+	}
+
+	const int32 InPhase = Step - CartStairPhaseStart;
+	const FVector CourierAt = Courier->GetActorLocation();
+	if (CartStairPhase == 1)
+	{
+		Log(*FString::Printf(TEXT("up_%ds"), InPhase));
+		Camera();
+		if (InPhase == 2 || InPhase == 5)
+		{
+			Shot(InPhase == 2 ? TEXT("stair_up") : TEXT("stair_up2"));
+		}
+		const bool bTop = CartStairWaypoint == CartStairPath.Num() - 1 && FVector::Dist2D(CourierAt, CartStairPath.Last()) < 80.0;
+		if (bTop || InPhase >= 20 || !Courier->IsPushingCart())
+		{
+			GetWorldTimerManager().ClearTimer(CartStairWalkHandle);
+			Log(bTop ? TEXT("TOP reached") : (Courier->IsPushingCart() ? TEXT("TOP timeout") : TEXT("TOP lost the cart")));
+			Shot(TEXT("stair_top"));
+			// Turn round with the cart and go back down the same way.
+			CartStairPhase = 2;
+			CartStairPhaseStart = Step + 1;
+			if (Courier->IsPushingCart())
+			{
+				CartStairWaypoint = CartStairPath.Num() - 2;
+				Walk(-1);
+			}
+			else
+			{
+				// From above, to see what it is caught on; quit on the next step.
+				if (ShopShotCamera && CartStairCart)
+				{
+					const FVector Above = CartStairCart->GetActorLocation() + FVector(0.0f, 0.0f, 320.0f) - CartStairDir * 60.0f;
+					ShopShotCamera->SetActorLocationAndRotation(Above, (CartStairCart->GetActorLocation() - Above).Rotation());
+				}
+				CartStairPhase = 3;
+			}
+		}
+		return;
+	}
+	if (CartStairPhase == 2)
+	{
+		Log(*FString::Printf(TEXT("down_%ds"), InPhase));
+		Camera();
+		const bool bBottom = CartStairWaypoint == 0 && FVector::Dist2D(CourierAt, CartStairPath[0]) < 80.0;
+		if (InPhase == 3 || InPhase == 6)
+		{
+			Shot(InPhase == 3 ? TEXT("stair_down") : TEXT("stair_down2"));
+		}
+		if (bBottom || InPhase >= 20 || !Courier->IsPushingCart())
+		{
+			GetWorldTimerManager().ClearTimer(CartStairWalkHandle);
+			Log(bBottom ? TEXT("BOTTOM reached") : (Courier->IsPushingCart() ? TEXT("BOTTOM timeout") : TEXT("BOTTOM lost the cart")));
+			if (!bBottom && ShopShotCamera && CartStairCart)
+			{
+				const FVector Above = CartStairCart->GetActorLocation() + FVector(0.0f, 0.0f, 320.0f) + CartStairDir * 60.0f;
+				ShopShotCamera->SetActorLocationAndRotation(Above, (CartStairCart->GetActorLocation() - Above).Rotation());
+				CartStairPhase = 3;
+				return;
+			}
+			Finish(TEXT("round trip"));
+		}
+		return;
+	}
+	if (CartStairPhase == 3)
+	{
+		// The cart slipped out of the hands: seen from above (the camera was moved there a second ago).
+		Log(TEXT("caught"));
+		Shot(TEXT("stair_caught"));
+		CartStairPhase = 4;
+		return;
+	}
+	if (CartStairPhase == 4)
+	{
+		Finish(TEXT("lost the cart"));
+	}
+}
+
+void AWeirdPackagePlayerController::RunCheatShotStep()
+{
+	// Survives the travels (standalone keeps the process): back in the warehouse after WPReturn, it is done.
+	static bool bReturned = false;
+	UWorld* World = GetWorld();
+	AWeirdPackageCharacter* Courier = Cast<AWeirdPackageCharacter>(GetPawn());
+	const AWeirdPackageGameState* GameState = World ? World->GetGameState<AWeirdPackageGameState>() : nullptr;
+	if (!World || !Courier || !GameState)
+	{
+		return;
+	}
+	const auto Shot = [](const TCHAR* Name)
+	{
+		const FString Path = FString::Printf(TEXT("E:/unreal/.wp-claude/scratch/fpshots/%s.png"), Name);
+		FScreenshotRequest::RequestScreenshot(Path, true, false);
+		UE_LOG(LogTemp, Display, TEXT("[CheatShot] SHOT %s"), *Path);
+	};
+	const auto Type = [this](const TCHAR* Line)
+	{
+		UE_LOG(LogTemp, Display, TEXT("[CheatShot] > %s"), Line);
+		ConsoleCommand(Line);
+	};
+	const auto Log = [&](const TCHAR* When)
+	{
+		const UPlayerHealthComponent* Health = Courier->FindComponentByClass<UPlayerHealthComponent>();
+		const UCourierStatsComponent* Stats = Courier->FindComponentByClass<UCourierStatsComponent>();
+		int32 Packages = 0, Spare = 0, Carts = 0, PowerOff = 0;
+		for (TActorIterator<ADeliveryPackage> It(World); It; ++It)
+		{
+			++Packages;
+			Spare += It->bRequiredForRound ? 0 : 1;
+		}
+		for (TActorIterator<ADeliveryHandCart> It(World); It; ++It)
+		{
+			++Carts;
+		}
+		for (TActorIterator<APowerCircuit> It(World); It; ++It)
+		{
+			PowerOff += It->bPowerOn ? 0 : 1;
+		}
+		const ADeliveryTruck* Truck = TActorIterator<ADeliveryTruck>(World) ? *TActorIterator<ADeliveryTruck>(World) : nullptr;
+		UE_LOG(LogTemp, Display, TEXT("[CheatShot] %s phase=%d money=%d rating=%.1f health=%.0f stamina=%.0f infinite=%d can_be_damaged=%d packages=%d not_required=%d carts=%d power_off=%d truck_dist=%.0f cheat_manager=%s"),
+			When, int32(GameState->DeliveryPhase), GameState->TeamMoney, GameState->TeamRating, Health ? Health->CurrentHealth : -1.0f,
+			Stats ? Stats->Stamina : -1.0f, Stats && Stats->bCheatInfiniteStamina ? 1 : 0, Courier->CanBeDamaged() ? 1 : 0, Packages, Spare, Carts,
+			PowerOff, Truck ? FVector::Dist2D(Truck->GetActorLocation(), Courier->GetActorLocation()) : -1.0, *GetNameSafe(CheatManager));
+	};
+
+	const int32 Step = CheatShotStep++;
+	if (GameState->DeliveryPhase != EDeliveryRoundPhase::PreDispatch)
+	{
+		// The delivery map: end the round, then go back.
+		switch (Step)
+		{
+		case 0: Log(TEXT("arrived")); Type(TEXT("WPEndRound")); break;
+		case 1: Log(TEXT("ended")); Shot(TEXT("cheat_ended")); break;
+		case 2: bReturned = true; Type(TEXT("WPReturn")); break;
+		default: break;
+		}
+		return;
+	}
+	if (bReturned)
+	{
+		Log(TEXT("back_in_warehouse"));
+		UE_LOG(LogTemp, Display, TEXT("[CheatShot] DONE"));
+		GetWorldTimerManager().ClearTimer(CheatShotTimerHandle);
+		ConsoleCommand(TEXT("quit"));
+		return;
+	}
+	switch (Step)
+	{
+	case 0: Log(TEXT("start")); Type(TEXT("WPHelp")); break;
+	case 1: Shot(TEXT("cheat_help")); break;
+	case 2: Type(TEXT("WPMoney 500")); Type(TEXT("wprating 2.5")); break;
+	case 3: Log(TEXT("money_rating")); Type(TEXT("WPPackage glass 3")); Type(TEXT("WPPackage cola")); Type(TEXT("WPCart")); break;
+	case 4: Log(TEXT("spawned")); Shot(TEXT("cheat_spawned")); break;
+	case 5: Type(TEXT("WPGod")); UGameplayStatics::ApplyDamage(Courier, 40.0f, nullptr, nullptr, UDamageType::StaticClass()); break;
+	case 6: Log(TEXT("god_hit40")); Type(TEXT("WPGod")); UGameplayStatics::ApplyDamage(Courier, 40.0f, nullptr, nullptr, UDamageType::StaticClass()); break;
+	case 7: Log(TEXT("mortal_hit40")); Type(TEXT("WPHeal")); Type(TEXT("WPStamina")); break;
+	case 8: Log(TEXT("healed")); Type(TEXT("WPPower")); break;
+	case 9: Log(TEXT("power")); Shot(TEXT("cheat_power")); Type(TEXT("WPPower")); Type(TEXT("WPDebug rules")); Type(TEXT("WPPackage nothing")); break;
+	case 10: Type(TEXT("WPTruck")); break;
+	case 11: Log(TEXT("at_truck")); Shot(TEXT("cheat_truck")); Type(TEXT("WPLoad")); break;
+	case 12: Log(TEXT("loaded")); Shot(TEXT("cheat_loaded")); Type(TEXT("WPDispatch")); break;
+	default: break;
+	}
+}
+
 void AWeirdPackagePlayerController::RunWitnessShotStep()
 {
 	const auto Shot = [](const TCHAR* Name)
@@ -1040,6 +1497,42 @@ void AWeirdPackagePlayerController::RunTvShotStep()
 		}
 		return;
 	}
+	// -WPTvDistances (standalone, 2026-12-08 TV size trials): slide 4 from where players stand, 5 m, 12 m and the
+	// entrance (24.5 m), eyes 1.6 m above the floor, then quits.
+	static const bool bDistances = FParse::Param(FCommandLine::Get(), TEXT("WPTvDistances"));
+	if (bDistances && Tv)
+	{
+		static const float Distances[] = { 500.0f, 1200.0f, 2450.0f };
+		const int32 DistanceStep = TvShotStep++;
+		const int32 DistanceIndex = DistanceStep / 2;
+		if (DistanceIndex >= UE_ARRAY_COUNT(Distances))
+		{
+			GetWorldTimerManager().ClearTimer(TvShotTimerHandle);
+			UE_LOG(LogTemp, Display, TEXT("[TvShot] DONE"));
+			ConsoleCommand(TEXT("quit"));
+			return;
+		}
+		if (DistanceStep % 2 == 0)
+		{
+			Tv->DebugShowLine(3);
+			FVector From = Tv->GetActorLocation() + Tv->GetActorForwardVector() * Distances[DistanceIndex];
+			From.Z = 160.0f;
+			const FRotator Look = (Tv->GetActorLocation() - From).Rotation();
+			if (!ShopShotCamera)
+			{
+				ShopShotCamera = GetWorld()->SpawnActor<ACameraActor>(From, Look);
+				SetViewTarget(ShopShotCamera);
+			}
+			ShopShotCamera->SetActorLocationAndRotation(From, Look);
+		}
+		else
+		{
+			const FString Path = FString::Printf(TEXT("E:/unreal/.wp-claude/scratch/fpshots/tv_dist_%02d.png"), FMath::RoundToInt(Distances[DistanceIndex] / 100.0f));
+			FScreenshotRequest::RequestScreenshot(Path, false, false);
+			UE_LOG(LogTemp, Display, TEXT("[TvShot] SHOT %s tv_z=%.0f"), *Path, Tv->GetActorLocation().Z);
+		}
+		return;
+	}
 	const int32 Step = TvShotStep++;
 	// Tape: slides 1, 4, 7, 12. Briefing: the greeting and today's first caution.
 	const TArray<int32> Shown = (!Tv || Tv->IsPlayingTape()) ? TArray<int32>{ 0, 3, 6, 11 } : TArray<int32>{ 0, 2 };
@@ -1280,6 +1773,11 @@ void AWeirdPackagePlayerController::PawnLeavingGame()
 void AWeirdPackagePlayerController::EndPlay(const EEndPlayReason::Type EndPlayReason)
 {
 	GetWorldTimerManager().ClearTimer(HUDInitializationTimerHandle);
+	if (CheatDrawHandle.IsValid())
+	{
+		UDebugDrawService::Unregister(CheatDrawHandle);
+		CheatDrawHandle.Reset();
+	}
 	if (ObservedDeliveryGameState)
 	{
 		ObservedDeliveryGameState->OnDeliverySucceeded.RemoveDynamic(this, &AWeirdPackagePlayerController::HandleDeliveryRoundResolved);
