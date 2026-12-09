@@ -32,6 +32,8 @@
 #include "Camera/CameraComponent.h"
 #include "GameFramework/WorldSettings.h"
 #include "HAL/PlatformTime.h"
+#include "RenderTimer.h"
+#include "DynamicRHI.h"
 
 namespace
 {
@@ -2373,6 +2375,16 @@ void UWeirdPackageAutoTestSubsystem::TickClientDelivery(float DeltaTime)
 		if (WorldTime >= 4.0f && WorldTime < 12.0f)
 		{
 			DeliveryFrameMs.Add(FApp::GetDeltaTime() * 1000.0f);
+			if (FApp::GetDeltaTime() > 0.04)
+			{
+				// Hitches: when (to match against other log lines) and which thread.
+				Log(FString::Printf(TEXT("HITCH t=%.2f frame_ms=%.0f game_ms=%.1f render_ms=%.1f gpu_ms=%.1f"), WorldTime,
+					FApp::GetDeltaTime() * 1000.0, FPlatformTime::ToMilliseconds(GGameThreadTime),
+					FPlatformTime::ToMilliseconds(GRenderThreadTime), FPlatformTime::ToMilliseconds(RHIGetGPUFrameCycles(0))));
+			}
+			DeliveryGameMs.Add(FPlatformTime::ToMilliseconds(GGameThreadTime));
+			DeliveryRenderMs.Add(FPlatformTime::ToMilliseconds(GRenderThreadTime));
+			DeliveryGpuMs.Add(FPlatformTime::ToMilliseconds(RHIGetGPUFrameCycles(0)));
 			static const bool bSweep = FParse::Param(FCommandLine::Get(), TEXT("WPGrassPerf"));
 			if (bSweep)
 			{
@@ -2392,6 +2404,20 @@ void UWeirdPackageAutoTestSubsystem::TickClientDelivery(float DeltaTime)
 				{
 					Controller->SetControlRotation(FRotator(-5.0f, (WorldTime - 4.0f) * 45.0f, 0.0f));
 				}
+				// "-WPPerfShot": pictures at three headings of the sweep (looks before / after a grass change).
+				static int32 PerfShots = 0;
+				if (PerfShots < 3 && WorldTime >= 4.5f + PerfShots * 2.0f && FParse::Param(FCommandLine::Get(), TEXT("WPPerfShot")))
+				{
+					Screenshot(*FString::Printf(TEXT("grass_look_%d"), PerfShots));
+					++PerfShots;
+				}
+				// "-WPPerfDump": one frame's stat tree (> 0.2 ms) into the log, 8 s in.
+				static bool bDumped = false;
+				if (!bDumped && WorldTime >= 8.0f && GEngine && FParse::Param(FCommandLine::Get(), TEXT("WPPerfDump")))
+				{
+					bDumped = true;
+					GEngine->Exec(GetWorld(), TEXT("stat dumpframe -ms=0.2"));
+				}
 			}
 		}
 		else if (WorldTime >= 12.0f && !bDeliveryPerfLogged && DeliveryFrameMs.Num() > 10)
@@ -2404,6 +2430,14 @@ void UWeirdPackageAutoTestSubsystem::TickClientDelivery(float DeltaTime)
 			Log(FString::Printf(TEXT("RESULT cli_delivery_frame avg_ms=%.1f p95_ms=%.1f max_ms=%.1f frames=%d (rendering=%d)"),
 				Sum / Sorted.Num(), Sorted[FMath::Min(Sorted.Num() - 1, FMath::FloorToInt(Sorted.Num() * 0.95f))], Sorted.Last(),
 				Sorted.Num(), FApp::CanEverRender() ? 1 : 0));
+			auto Average = [](const TArray<float>& Values)
+			{
+				float Total = 0.0f;
+				for (const float Value : Values) { Total += Value; }
+				return Values.IsEmpty() ? 0.0f : Total / Values.Num();
+			};
+			Log(FString::Printf(TEXT("RESULT cli_delivery_threads game_ms=%.1f render_ms=%.1f gpu_ms=%.1f"),
+				Average(DeliveryGameMs), Average(DeliveryRenderMs), Average(DeliveryGpuMs)));
 		}
 		if (!bReportedFall && Me->GetActorLocation().Z < ArrivalZ - 400.0f)
 		{

@@ -43,6 +43,10 @@ void UCourierStatsComponent::TickComponent(float DeltaTime, ELevelTick TickType,
 	}
 
 	const float MaxStamina = GetMaxStamina();
+	if (bCheatInfiniteStamina)
+	{
+		Stamina = MaxStamina;
+	}
 	const UCharacterMovementComponent* Movement = Courier->GetCharacterMovement();
 	const bool bMovingFast = Movement && Movement->IsMovingOnGround() && Courier->GetVelocity().Size2D() > SprintDrainMinSpeed;
 

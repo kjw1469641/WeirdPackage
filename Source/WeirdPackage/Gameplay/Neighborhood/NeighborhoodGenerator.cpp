@@ -2,6 +2,7 @@
 
 #include "NeighborhoodGenerator.h"
 
+#include "Async/ParallelFor.h"
 #include "Components/InstancedStaticMeshComponent.h"
 #include "Components/HierarchicalInstancedStaticMeshComponent.h"
 #include "Components/PointLightComponent.h"
@@ -228,12 +229,37 @@ void ANeighborhoodGenerator::BeginPlay()
 {
 	Super::BeginPlay();
 
+	// Profiling (2026-12-09): "-WPGrassISM" swaps the grass layers' hierarchical components (CPU cluster culling)
+	// for plain instanced ones (GPU per-instance culling), to compare without a rebuild.
+	if (FParse::Param(FCommandLine::Get(), TEXT("WPGrassISM")))
+	{
+		for (TArray<TObjectPtr<UInstancedStaticMeshComponent>>* Layer : {&GrassMeshes, &GrassFarMeshes})
+		{
+			for (TObjectPtr<UInstancedStaticMeshComponent>& Slot : *Layer)
+			{
+				UInstancedStaticMeshComponent* Old = Slot;
+				if (!IsValid(Old) || !Old->IsA<UHierarchicalInstancedStaticMeshComponent>())
+				{
+					continue;
+				}
+				UInstancedStaticMeshComponent* Plain = NewObject<UInstancedStaticMeshComponent>(this);
+				Plain->SetupAttachment(GeneratorRoot);
+				Plain->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+				Plain->SetCastShadow(false);
+				Plain->SetStaticMesh(Old->GetStaticMesh());
+				Plain->RegisterComponent();
+				Old->DestroyComponent();
+				Slot = Plain;
+			}
+		}
+	}
+
 	// Autotest / profiling: grass settings without a rebuild ("-WPNoGrass", "-WPGrassSpacing=35",
 	// "-WPGrassFarSpacing=140", "-WPGrassFarMargin=12000").
 	if (FParse::Param(FCommandLine::Get(), TEXT("WPNoGrass")))
 	{
 		GrassClumpMeshes.Reset();
-		for (UHierarchicalInstancedStaticMeshComponent* Grass : GrassMeshes)
+		for (UInstancedStaticMeshComponent* Grass : GrassMeshes)
 		{
 			if (IsValid(Grass))
 			{
@@ -254,6 +280,18 @@ void ANeighborhoodGenerator::BeginPlay()
 	FParse::Value(FCommandLine::Get(), TEXT("WPGrassSpacing="), GrassSpacing);
 	FParse::Value(FCommandLine::Get(), TEXT("WPGrassFarSpacing="), GrassFarSpacing);
 	FParse::Value(FCommandLine::Get(), TEXT("WPGrassFarMargin="), GrassFarMargin);
+	// Grass render cost (2026-12-09): "-WPGrassOld" = as before (in Lumen / ray tracing, wind everywhere);
+	// "-WPGrassLumen" only puts it back in the Lumen scene; "-WPGrassWind=0" sways at every distance.
+	if (FParse::Param(FCommandLine::Get(), TEXT("WPGrassOld")))
+	{
+		bGrassInLumenScene = true;
+		GrassWindDistance = 0.0f;
+	}
+	if (FParse::Param(FCommandLine::Get(), TEXT("WPGrassLumen")))
+	{
+		bGrassInLumenScene = true;
+	}
+	FParse::Value(FCommandLine::Get(), TEXT("WPGrassWind="), GrassWindDistance);
 
 	if (HasAuthority() && bGenerateOnBeginPlay)
 	{
@@ -263,6 +301,10 @@ void ANeighborhoodGenerator::BeginPlay()
 		{
 			Seed = static_cast<int32>(HashCombine(static_cast<uint32>(PackageGameInstance->GetOrCreateRoundWorldSeed()), NeighborhoodSeedSalt));
 		}
+#if !UE_BUILD_SHIPPING
+		// Profiling: the same neighbourhood every run ("-WPNeighborhoodSeed=1234").
+		FParse::Value(FCommandLine::Get(), TEXT("WPNeighborhoodSeed="), Seed);
+#endif
 		GenerateNeighborhood(Seed);
 	}
 	else if (!HasAuthority())
@@ -284,6 +326,8 @@ void ANeighborhoodGenerator::EndPlay(const EEndPlayReason::Type EndPlayReason)
 {
 	GetWorldTimerManager().ClearTimer(WindowLightTimer);
 	GetWorldTimerManager().ClearTimer(GrassRebuildTimer);
+	GetWorldTimerManager().ClearTimer(GrassAddTimer);
+	PendingGrass.Reset();
 	if (EndPlayReason == EEndPlayReason::Destroyed)
 	{
 		ClearHouseDropoffZones();
@@ -1225,6 +1269,17 @@ void ANeighborhoodGenerator::RequestGrassRebuild()
 	}
 }
 
+void ANeighborhoodGenerator::ApplyGrassRenderCost(UInstancedStaticMeshComponent* Grass, bool bFarLayer) const
+{
+	// Out of the ray tracing / Lumen / distance field scenes (bGrassInLumenScene), and wind only up close.
+	Grass->SetVisibleInRayTracing(bGrassInLumenScene);
+	Grass->SetAffectDistanceFieldLighting(bGrassInLumenScene);
+	Grass->SetAffectDynamicIndirectLighting(bGrassInLumenScene);
+	Grass->SetEvaluateWorldPositionOffset(!bFarLayer || GrassWindDistance <= 0.0f);
+	Grass->SetWorldPositionOffsetDisableDistance(bFarLayer ? 0 : FMath::RoundToInt(GrassWindDistance));
+	Grass->bReceivesDecals = false;
+}
+
 void ANeighborhoodGenerator::RebuildGrass()
 {
 	// Same roads and lots as last time: the grass is already right.
@@ -1243,15 +1298,21 @@ void ANeighborhoodGenerator::RebuildGrass()
 		return;
 	}
 	GrassPlanHash = RoadCells.IsEmpty() ? 0u : PlanHash;
+	// A new plan replaces layers still waiting to be added.
+	PendingGrass.Reset();
+	if (UWorld* World = GetWorld())
+	{
+		World->GetTimerManager().ClearTimer(GrassAddTimer);
+	}
 
 	// One instanced component per clump mesh and layer: GrassClumpMeshes, or the home-made clump on the first one.
 	// Near: dense, small, drawn to GrassCullDistance. Far: sparse, big, cheapest LOD, drawn from GrassFarStartDistance.
-	TArray<UHierarchicalInstancedStaticMeshComponent*, TInlineAllocator<3>> Planters;
-	TArray<UHierarchicalInstancedStaticMeshComponent*, TInlineAllocator<3>> FarPlanters;
+	TArray<UInstancedStaticMeshComponent*, TInlineAllocator<3>> Planters;
+	TArray<UInstancedStaticMeshComponent*, TInlineAllocator<3>> FarPlanters;
 	for (int32 Index = 0; Index < GrassMeshes.Num(); ++Index)
 	{
-		UHierarchicalInstancedStaticMeshComponent* Grass = GrassMeshes[Index];
-		UHierarchicalInstancedStaticMeshComponent* Far = GrassFarMeshes.IsValidIndex(Index) ? GrassFarMeshes[Index].Get() : nullptr;
+		UInstancedStaticMeshComponent* Grass = GrassMeshes[Index];
+		UInstancedStaticMeshComponent* Far = GrassFarMeshes.IsValidIndex(Index) ? GrassFarMeshes[Index].Get() : nullptr;
 		if (!IsValid(Grass))
 		{
 			continue;
@@ -1281,6 +1342,7 @@ void ANeighborhoodGenerator::RebuildGrass()
 		}
 		Grass->SetCullDistances(static_cast<int32>(GrassCullDistance * 0.8f), static_cast<int32>(GrassCullDistance));
 		Grass->SetMaterial(0, Colored);
+		ApplyGrassRenderCost(Grass, false);
 		Planters.Add(Grass);
 		if (IsValid(Far))
 		{
@@ -1288,7 +1350,9 @@ void ANeighborhoodGenerator::RebuildGrass()
 			Far->SetMaterial(0, Colored);
 			Far->SetCullDistances(static_cast<int32>(GrassFarCullDistance * 0.85f), static_cast<int32>(GrassFarCullDistance));
 			Far->MinDrawDistance = GrassFarStartDistance;
+			Far->InstanceMinDrawDistance = static_cast<int32>(GrassFarStartDistance);  // per instance (plain ISM)
 			Far->SetForcedLodModel(ClumpMesh->GetNumLODs());  // the last LOD (1-based; 0 = automatic)
+			ApplyGrassRenderCost(Far, true);
 			FarPlanters.Add(Far);
 		}
 	}
@@ -1396,7 +1460,8 @@ void ANeighborhoodGenerator::RebuildGrass()
 
 	// Plants one layer: a jittered grid over the lots plus Margin, seeded by the grid point (and Salt) so every
 	// machine plants the same meadow.
-	auto PlantLayer = [&](const TArray<UHierarchicalInstancedStaticMeshComponent*, TInlineAllocator<3>>& Layer, float Spacing,
+	double PickMs = 0.0;
+	auto PlantLayer = [&](const TArray<UInstancedStaticMeshComponent*, TInlineAllocator<3>>& Layer, float Spacing,
 		float Margin, const FVector2D& ScaleRange, uint32 Salt)
 	{
 		if (Layer.IsEmpty())
@@ -1407,9 +1472,13 @@ void ANeighborhoodGenerator::RebuildGrass()
 		const float MinY = Min.Y * CellSize - CellSize * 0.5f - Margin;
 		const int32 CountX = FMath::CeilToInt(((Max.X - Min.X + 1) * CellSize + Margin * 2.0f) / Spacing);
 		const int32 CountY = FMath::CeilToInt(((Max.Y - Min.Y + 1) * CellSize + Margin * 2.0f) / Spacing);
-		TArray<TArray<FTransform>> Clumps;
-		Clumps.SetNum(Layer.Num());
-		for (int32 IX = 0; IX < CountX; ++IX)
+		// Rows in parallel (millions of points; one thread took 0.3-0.8 s, a hitch on arrival, 2026-12-09). Each point
+		// has its own seed and the rows are joined in order, so the result is the same as one thread's.
+		const double PickStart = FPlatformTime::Seconds();
+		const int32 LayerCount = Layer.Num();
+		TArray<TArray<FTransform>> RowClumps;
+		RowClumps.SetNum(CountX * LayerCount);
+		ParallelFor(CountX, [&](int32 IX)
 		{
 			for (int32 IY = 0; IY < CountY; ++IY)
 			{
@@ -1420,29 +1489,75 @@ void ANeighborhoodGenerator::RebuildGrass()
 					continue;
 				}
 				const float Scale = FMath::Lerp(ScaleRange.X, ScaleRange.Y, Plant.FRand() * Plant.FRand());  // mostly small, a few tall
-				Clumps[Plant.RandHelper(Layer.Num())].Add(
+				RowClumps[IX * LayerCount + Plant.RandHelper(LayerCount)].Add(
 					FTransform(FRotator(0.0f, Plant.FRandRange(0.0f, 360.0f), 0.0f), Point, FVector(Scale, Scale, Scale * Plant.FRandRange(0.85f, 1.2f))));
 			}
-		}
-		for (int32 Index = 0; Index < Layer.Num(); ++Index)
+		});
+		PickMs += (FPlatformTime::Seconds() - PickStart) * 1000.0;
+		for (int32 Index = 0; Index < LayerCount; ++Index)
 		{
-			Layer[Index]->AddInstances(Clumps[Index], false);
+			int32 Total = 0;
+			for (int32 IX = 0; IX < CountX; ++IX)
+			{
+				Total += RowClumps[IX * LayerCount + Index].Num();
+			}
+			TArray<FTransform> Clumps;
+			Clumps.Reserve(Total);
+			for (int32 IX = 0; IX < CountX; ++IX)
+			{
+				Clumps.Append(RowClumps[IX * LayerCount + Index]);
+			}
+			PendingGrass.Emplace(Layer[Index], MoveTemp(Clumps));
 		}
 	};
 	const double PlantStart = FPlatformTime::Seconds();
 	PlantLayer(Planters, GrassSpacing, GrassMargin, GrassScale, 0x6A55u);
+	const int32 NearLayers = PendingGrass.Num();
 	PlantLayer(FarPlanters, GrassFarSpacing, GrassFarMargin, GrassFarScale, 0xFA12u);
 	int32 NearCount = 0;
 	int32 FarCount = 0;
-	for (const UHierarchicalInstancedStaticMeshComponent* Grass : Planters)
+	for (int32 Index = 0; Index < PendingGrass.Num(); ++Index)
 	{
-		NearCount += Grass->GetInstanceCount();
+		(Index < NearLayers ? NearCount : FarCount) += PendingGrass[Index].Value.Num();
 	}
-	for (const UHierarchicalInstancedStaticMeshComponent* Grass : FarPlanters)
+	UE_LOG(LogTemp, Display, TEXT("[Grass] planted near %d, far %d clumps in %.0f ms (picking spots %.0f ms)"), NearCount, FarCount,
+		(FPlatformTime::Seconds() - PlantStart) * 1000.0, PickMs);
+
+	// Handing ~860k clumps to the engine took ~200 ms in one frame (2026-12-09); in play, one layer per frame.
+	UWorld* World = GetWorld();
+	if (World && World->IsGameWorld() && HasActorBegunPlay())
 	{
-		FarCount += Grass->GetInstanceCount();
+		AddNextGrassLayer();
 	}
-	UE_LOG(LogTemp, Display, TEXT("[Grass] planted near %d, far %d clumps in %.0f ms"), NearCount, FarCount, (FPlatformTime::Seconds() - PlantStart) * 1000.0);
+	else
+	{
+		while (!PendingGrass.IsEmpty())
+		{
+			AddNextGrassLayer();
+		}
+	}
+}
+
+void ANeighborhoodGenerator::AddNextGrassLayer()
+{
+	if (PendingGrass.IsEmpty())
+	{
+		return;
+	}
+	const double Start = FPlatformTime::Seconds();
+	TPair<TWeakObjectPtr<UInstancedStaticMeshComponent>, TArray<FTransform>> Next = MoveTemp(PendingGrass[0]);
+	PendingGrass.RemoveAt(0);
+	if (UInstancedStaticMeshComponent* Grass = Next.Key.Get())
+	{
+		Grass->AddInstances(Next.Value, false);
+	}
+	UE_LOG(LogTemp, Display, TEXT("[Grass] added %d clumps in %.0f ms (%d layers left)"), Next.Value.Num(),
+		(FPlatformTime::Seconds() - Start) * 1000.0, PendingGrass.Num());
+	UWorld* World = GetWorld();
+	if (!PendingGrass.IsEmpty() && World && World->IsGameWorld())
+	{
+		GrassAddTimer = World->GetTimerManager().SetTimerForNextTick(this, &ANeighborhoodGenerator::AddNextGrassLayer);
+	}
 }
 
 void ANeighborhoodGenerator::UpdateWindowLights()

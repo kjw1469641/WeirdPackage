@@ -65,7 +65,8 @@ void UWarehouseTvWidget::BuildTree()
 	{
 		PanelSlot->SetHorizontalAlignment(HAlign_Fill);
 		PanelSlot->SetVerticalAlignment(VAlign_Fill);
-		PanelSlot->SetPadding(FMargin(110.0f, 130.0f, 110.0f, 300.0f));
+		// Bottom: room for a two-line subtitle (name line + 64 px text, 2026-12-08).
+		PanelSlot->SetPadding(FMargin(110.0f, 130.0f, 110.0f, 330.0f));
 	}
 	BriefingHeading = MakeText(68, TvLook::Cream, true);
 	BriefingHeading->SetJustification(ETextJustify::Center);
@@ -141,25 +142,24 @@ void UWarehouseTvWidget::BuildTree()
 	{
 		BarSlot->SetVerticalAlignment(VAlign_Fill);
 	}
-	SubtitleSpeaker = MakeText(48, TvLook::Yellow, true);
-	if (UHorizontalBoxSlot* SpeakerSlot = SubtitleRow->AddChildToHorizontalBox(SubtitleSpeaker))
+	// "상자 반장" on its own line above the subtitle, so the line gets the whole width (2026-12-08: the subtitle got
+	// bigger to read from across the warehouse and wrapped into four lines beside the name).
+	UVerticalBox* SubtitleColumn = WidgetTree->ConstructWidget<UVerticalBox>(UVerticalBox::StaticClass());
+	if (UHorizontalBoxSlot* ColumnSlot = SubtitleRow->AddChildToHorizontalBox(SubtitleColumn))
 	{
-		SpeakerSlot->SetVerticalAlignment(VAlign_Top);
-		SpeakerSlot->SetPadding(FMargin(40.0f, 24.0f, 16.0f, 24.0f));
+		ColumnSlot->SetSize(FSlateChildSize(ESlateSizeRule::Fill));
+		ColumnSlot->SetPadding(FMargin(40.0f, 16.0f, 40.0f, 22.0f));
 	}
+	SubtitleSpeaker = MakeText(38, TvLook::Yellow, true);
+	SubtitleColumn->AddChildToVerticalBox(SubtitleSpeaker);
 	SubtitleText = MakeText(48, FLinearColor::White, false);
 	SubtitleText->SetAutoWrapText(true);
-	if (UHorizontalBoxSlot* TextSlot = SubtitleRow->AddChildToHorizontalBox(SubtitleText))
-	{
-		TextSlot->SetSize(FSlateChildSize(ESlateSizeRule::Fill));
-		TextSlot->SetVerticalAlignment(VAlign_Top);
-		TextSlot->SetPadding(FMargin(0.0f, 24.0f, 40.0f, 24.0f));
-	}
+	SubtitleColumn->AddChildToVerticalBox(SubtitleText);
 	if (UOverlaySlot* BoxSlot = Root->AddChildToOverlay(SubtitleBox))
 	{
 		BoxSlot->SetHorizontalAlignment(HAlign_Fill);
 		BoxSlot->SetVerticalAlignment(VAlign_Bottom);
-		BoxSlot->SetPadding(FMargin(140.0f, 0.0f, 140.0f, 60.0f));
+		BoxSlot->SetPadding(FMargin(60.0f, 0.0f, 60.0f, 40.0f));
 	}
 	SubtitleBox->SetVisibility(ESlateVisibility::Collapsed);
 }
@@ -238,4 +238,23 @@ void UWarehouseTvWidget::SetSubtitle(const FText& Speaker, const FText& Typed)
 	SubtitleSpeaker->SetText(Speaker);
 	SubtitleText->SetText(Typed);
 	SubtitleBox->SetVisibility(Typed.IsEmpty() && Speaker.IsEmpty() ? ESlateVisibility::Collapsed : ESlateVisibility::HitTestInvisible);
+}
+
+void UWarehouseTvWidget::SetSubtitleSize(int32 Size)
+{
+	if (!SlideImage)
+	{
+		TakeWidget();
+	}
+	// The name a size smaller than the line.
+	const TPair<UTextBlock*, int32> Sizes[] = { { SubtitleSpeaker.Get(), FMath::RoundToInt(Size * 0.8f) }, { SubtitleText.Get(), Size } };
+	for (const TPair<UTextBlock*, int32>& Entry : Sizes)
+	{
+		if (Entry.Key)
+		{
+			FSlateFontInfo Font = Entry.Key->GetFont();
+			Font.Size = Entry.Value;
+			Entry.Key->SetFont(Font);
+		}
+	}
 }

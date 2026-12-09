@@ -168,6 +168,19 @@ void AWarehouseTv::ApplyLayout()
 void AWarehouseTv::BeginPlay()
 {
 	Super::BeginPlay();
+#if !UE_BUILD_SHIPPING
+	// Size trials (2026-12-08, 진우: "멀리서도 잘 보이게"): -WPTvScale=1.4 grows the screen, kept under the 5 m
+	// warehouse ceiling; -WPTvSubtitle=64 sets the subtitle size.
+	float TrialScale = 1.0f;
+	if (FParse::Value(FCommandLine::Get(), TEXT("WPTvScale="), TrialScale) && TrialScale > 0.1f)
+	{
+		ScreenSize *= TrialScale;
+		FVector Location = GetActorLocation();
+		Location.Z = FMath::Min(Location.Z, 490.0f - ScreenSize.Y * 0.5f - 10.0f);
+		SetActorLocation(Location);
+	}
+	FParse::Value(FCommandLine::Get(), TEXT("WPTvSubtitle="), SubtitleFontSize);
+#endif
 	ApplyLayout();
 	if (IsRunningDedicatedServer())
 	{
@@ -181,6 +194,10 @@ void AWarehouseTv::BeginPlay()
 	Attenuation->Attenuation.AttenuationShapeExtents = FVector(400.0f);
 	Attenuation->Attenuation.FalloffDistance = 1800.0f;
 	Screen->InitWidget();
+	if (UWarehouseTvWidget* Widget = GetTvWidget())
+	{
+		Widget->SetSubtitleSize(SubtitleFontSize);
+	}
 	GetWorldTimerManager().SetTimer(StartTimerHandle, this, &AWarehouseTv::TryStart, 0.25f, true, 0.1f);
 }
 

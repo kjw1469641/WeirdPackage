@@ -32,6 +32,10 @@ namespace HandCart
 	constexpr float CasterTrail = 3.0f;  // the wheel axle trails the swivel axis
 	constexpr float CasterDrop = 10.0f;  // swivel plate to axle
 	constexpr float WheelRadius = 7.0f;
+	// Floor looked at just past the deck's front edge, and how much higher than the cart a floor may be and still count
+	// (a stair step or a ramp's lower edge, not a table or a windowsill).
+	constexpr float LookAhead = DeckHalfLength + 12.0f;
+	constexpr float MaxStepUp = 45.0f;
 	// Hand grips on the handle's top bar.
 	const FVector GripLocal(-66.0f, 22.0f, 99.0f);
 }
@@ -194,6 +198,8 @@ bool ADeliveryHandCart::StartPushing(AWeirdPackageCharacter* Character)
 	AWeirdPackageCharacter* OldPusher = Pusher;
 	Pusher = Character;
 	SnagTimer = 0.0f;
+	// The cart's place starts where the cart is and swings round to the front.
+	SwingYaw = (GetActorLocation() - Character->GetActorLocation()).Rotation().Yaw;
 	Character->SetPushedCart(this);
 	ApplyPushedCollision(true);
 	OnRep_Pusher(OldPusher);
@@ -364,9 +370,20 @@ bool ADeliveryHandCart::FindFloorZ(const FVector& Point, double StartZ, double& 
 		{
 			return false;
 		}
+		// Started inside a wall (the cart's place runs into one when it is pushed up against it): that is no floor. Read
+		// as one, it lifted the cart to the trace's start, 1.3 m up, and it flipped over (2026-12-03 -WPCartStairShot).
+		if (Hit.bStartPenetrating)
+		{
+			return false;
+		}
 		const AActor* HitActor = Hit.GetActor();
 		const UPrimitiveComponent* HitComponent = Hit.GetComponent();
-		if (HitActor && (HitActor->IsA<ADeliveryPackage>() || HitActor->IsA<ADeliveryHandCart>() || HitActor->IsA<APawn>()
+		// The truck is a (vehicle) pawn, but its deployed ramp, the deck and the cargo floor are floor. Without this the
+		// cart only got up the ramp when its wheels happened to roll over the ramp's lower edge (2026-12-03 -WPCartShot).
+		const ADeliveryTruck* Truck = Cast<ADeliveryTruck>(HitActor);
+		const bool bTruckFloor = Truck && HitComponent && (HitComponent == Truck->CargoRampCollision || HitComponent == Truck->CargoDeckCollision
+			|| Truck->IsInCargoArea(Hit.ImpactPoint));
+		if (HitActor && !bTruckFloor && (HitActor->IsA<ADeliveryPackage>() || HitActor->IsA<ADeliveryHandCart>() || HitActor->IsA<APawn>()
 			|| (HitComponent && HitComponent->IsSimulatingPhysics())))
 		{
 			Params.AddIgnoredActor(HitActor);
@@ -385,25 +402,48 @@ void ADeliveryHandCart::DrivePushed(float DeltaSeconds)
 		return;
 	}
 	const UCapsuleComponent* Capsule = Pusher->GetCapsuleComponent();
-	const float Yaw = Pusher->GetActorRotation().Yaw;
+	// The cart's place in front of the pusher comes round on an arc after a turn (SwingRate).
+	SwingYaw = FMath::FixedTurn(SwingYaw, Pusher->GetActorRotation().Yaw, SwingRate * DeltaSeconds);
+	const float Yaw = SwingYaw;
 	const FVector Forward = FRotator(0.0f, Yaw, 0.0f).Vector();
 	const FVector Feet = Pusher->GetActorLocation() - FVector(0.0f, 0.0f, Capsule->GetScaledCapsuleHalfHeight());
 	FVector Target = Feet + Forward * (Capsule->GetScaledCapsuleRadius() + HandleReach - HandCart::GripLocal.X);
 
-	// Height: the highest floor under the back wheels, the middle and the front wheels, so the cart climbs onto a step
-	// (and a truck ramp) as soon as its front reaches it, and settles down a stair the same way.
+	// Height: the highest floor under the back wheels, the middle and the front wheels, so the cart settles down a stair
+	// as its wheels leave each step. Climbing also looks just past the deck's front edge: the edge reached a step's riser
+	// (or the truck ramp's lower end) and stopped there before the front wheels were over it, so the cart never rose
+	// (2026-12-03 -WPCartShot / -WPCartStairShot). Floor more than a step above the cart is a table, a sill or the far
+	// side of a wall, not a way up. The cart also looks just past itself the way it is moving: swung round after a turn
+	// it went sideways up a stair, into risers its front never faced (2026-12-03 half-turn stair).
+	const FVector CartAt = Body->GetComponentLocation();
+	const double CartZ = CartAt.Z;
 	double FloorZ = -UE_BIG_NUMBER;
-	for (const float Along : { -HandCart::WheelX, 0.0f, HandCart::WheelX })
+	bool bFoundFloor = false;
+	const auto Sample = [&](const FVector& Point)
 	{
 		double Z;
-		if (FindFloorZ(Target + Forward * Along, Feet.Z + 130.0, Z))
+		if (FindFloorZ(Point, Feet.Z + 130.0, Z))
 		{
-			FloorZ = FMath::Max(FloorZ, Z);
+			bFoundFloor = true;
+			if (Z <= CartZ + HandCart::MaxStepUp)
+			{
+				FloorZ = FMath::Max(FloorZ, Z);
+			}
 		}
+	};
+	for (const float Along : { -HandCart::WheelX, 0.0f, HandCart::WheelX, HandCart::LookAhead })
+	{
+		Sample(Target + Forward * Along);
 	}
-	Target.Z = FloorZ > -UE_BIG_NUMBER ? FMath::Clamp(FloorZ, Feet.Z - 160.0, Feet.Z + 160.0) : Feet.Z;
+	const FVector ToPlace = FVector(Target.X - CartAt.X, Target.Y - CartAt.Y, 0.0);
+	if (ToPlace.SizeSquared() > 25.0)
+	{
+		Sample(CartAt + ToPlace.GetSafeNormal() * HandCart::LookAhead);
+	}
+	// No floor at all (a hole): the pusher's feet. Floor only out of reach: stay at this height until a step comes.
+	Target.Z = FloorZ > -UE_BIG_NUMBER ? FMath::Clamp(FloorZ, Feet.Z - 160.0, Feet.Z + 160.0) : (bFoundFloor ? CartZ : Feet.Z);
 
-	const FVector Location = Body->GetComponentLocation();
+	const FVector Location = CartAt;
 	const float Rate = FMath::Min(FollowRate, 1.0f / DeltaSeconds);
 	const FVector PusherVelocity = FVector(Pusher->GetVelocity().X, Pusher->GetVelocity().Y, 0.0f);
 	const FVector Desired = ((Target - Location) * Rate + PusherVelocity).GetClampedToMaxSize(MaxPushSpeed);
@@ -429,10 +469,32 @@ void ADeliveryHandCart::DrivePushed(float DeltaSeconds)
 	Body->AddAngularImpulseInRadians((DesiredSpin - Body->GetPhysicsAngularVelocityInRadians()).GetClampedToMaxSize(40.0f * DeltaSeconds), NAME_None, true);
 
 	// Stuck (a doorframe, a kerb) while the pusher walks on: it slips out of the hands.
-	SnagTimer = FVector::Dist2D(Target, Location) > SnagDistance ? SnagTimer + DeltaSeconds : 0.0f;
+	// Not while it is still swinging round after a turn: its place then runs ahead of it on the arc as the pusher walks on,
+	// and it was let go half way round (2026-12-03 half-turn stair).
+	const bool bSwinging = FMath::Abs(FMath::FindDeltaAngleDegrees(SwingYaw, Pusher->GetActorRotation().Yaw)) > 10.0f;
+	SnagTimer = !bSwinging && FVector::Dist2D(Target, Location) > SnagDistance ? SnagTimer + DeltaSeconds : 0.0f;
 	if (SnagTimer > SnagTime)
 	{
 		UE_LOG(LogTemp, Display, TEXT("[HandCart] %s snagged %.0f cm behind"), *GetName(), FVector::Dist2D(Target, Location));
+		// What it is caught on, for the log: the cart's shape moved a little toward its place.
+		if (UWorld* World = GetWorld())
+		{
+			TArray<FHitResult> Hits;
+			FComponentQueryParams Params(SCENE_QUERY_STAT(HandCartSnag), this);
+			Params.AddIgnoredActor(Pusher);
+			const FVector Toward = (Target - Location).GetSafeNormal() * 25.0f;
+			World->ComponentSweepMulti(Hits, Body, Location, Location + Toward, Body->GetComponentQuat(), Params);
+			for (const FHitResult& Hit : Hits)
+			{
+				if (Hit.ImpactNormal.Z > 0.7)
+				{
+					continue; // the floor it stands on
+				}
+				UE_LOG(LogTemp, Display, TEXT("[HandCart]   caught on %s / %s at cart-local %s normal %s"),
+					Hit.GetActor() ? *Hit.GetActor()->GetName() : TEXT("-"), Hit.GetComponent() ? *Hit.GetComponent()->GetName() : TEXT("-"),
+					*Body->GetComponentTransform().InverseTransformPosition(Hit.ImpactPoint).ToCompactString(), *Hit.ImpactNormal.ToCompactString());
+			}
+		}
 		StopPushing();
 	}
 }

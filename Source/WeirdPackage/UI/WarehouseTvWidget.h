@@ -35,6 +35,9 @@ public:
 	/** The subtitle box: "상자 반장:" and the part of the line typed so far. Empty hides the box. */
 	void SetSubtitle(const FText& Speaker, const FText& Typed);
 
+	/** Letter size of the subtitle (speaker and line). */
+	void SetSubtitleSize(int32 Size);
+
 protected:
 	virtual TSharedRef<SWidget> RebuildWidget() override;
 

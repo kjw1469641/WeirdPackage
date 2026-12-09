@@ -716,7 +716,33 @@
 - 6 완충재 표시 (빌드·자동 테스트 완료, PIE·멀티 미확인, 커밋 안 함): 진우 "b로 가자" → 모서리 보호대 8개 + 흰 띠. `SM_CushionPad` 하나를 `ADeliveryPackage::RefreshCushionVisual`이 크기 맞춰 붙임(`OnRep_Cushioned`, BeginPlay, ApplyCushion). 에셋 `/Game/Shop/Cushion`, `run_cushion_assets_editor.py`. 테스트 `-WPCushionShot`(단독).
 - 7 손수레 안내 글 (빌드·자동 테스트 사진 완료, PIE 미확인, 커밋 안 함): 진우 "A 아래 가운데" → 미는 동안 안내 위젯을 카메라에 붙여 화면 높이 `CartPromptScreenHeight` 0.86에. 테스트 `scratch/cart_shot.ps1`.
   - **발견**: `-WPCartShot`에서 수레가 트럭 경사로를 못 올라 짐칸 고정 실패(2번 연속, 12-02엔 통과). 원인 미확인. 서버 쪽 문제라 안내 글 변경과 무관.
-- 남은 순서: 손수레 계단(+ 경사로 실패 원인).
+- 8 손수레 계단·경사로 (12-09 완료, 자동 테스트 통과, PIE 미확인, 커밋 안 함, 개발 일지 `2026-12-02_polish.md` 10절)
+  - 고친 것: `ADeliveryHandCart::DrivePushed` 앞쪽 바닥 샘플(`LookAhead`)과 진행 방향 샘플, `MaxStepUp` 45, 벽 안에서 시작한 트레이스 무시. 급히 돌 때 수레가 빙 돌아옴(`SwingYaw`, `SwingRate` 150°/s, 진우 선택). 도는 동안은 걸림 판정 안 함.
+  - 결과: 트럭 경사로, 반 꺾인 계단, 곧은 계단(12-09, `-WPStartRound=6`로 여러 층 빌라, `cart_stair.ps1`의 `$StairExtra`) 왕복 통과. `cart_shot.ps1` 회귀 통과(짐칸 고정, 출발, 도착).
+  - 진우 결정(12-09): 계단에서 놓은 수레가 12 m 미끄러지는 것은 "그대로 둘게".
+- 9 콘솔 치트 `WP…` 15개 (Claude 빌드, 단독·멀티 자동 테스트 완료, PIE 미확인, 커밋 안 함, 개발 일지 `2026-12-08_cheats.md`)
+  - `UWeirdPackageCheatManager`. 클라이언트 → `ServerRunCheat` → 서버 `RunOnServer`, 답은 `ClientCheatMessage`가 오른쪽 위에 직접 그림(`UDebugDrawService`). 비Shipping만.
+  - `WPRating`은 GameInstance에도 저장(안 하면 출발 때 되돌아감).
+  - 테스트 `-WPCheatShot`, `scratch/cheat_shot.ps1` (`$Multi = $true`면 리슨 서버 + 클라이언트).
+  - 사용법 문서 `Docs/치트.md` (예시, 자주 쓰는 조합).
+- 10 창고 TV 멀리서 보이게 (Claude 빌드, 자동 테스트 사진 완료, PIE 미확인, 커밋 안 함, 개발 일지 `2026-12-02_polish.md` 8·9절)
+  - 진우 "A 1.4배"로 키웠다가 같은 날 되돌림(진우: "크기 문제는 아닌 것 같아"). `ScreenSize` 480×270, `SubtitleFontSize` 64 (C++ 기본값, 창고·메인 메뉴 맵 둘 다). 높이 z 290.
+  - **진짜 원인**: 위젯 렌더 타깃에 밉맵이 없어 멀리서 픽셀을 건너뛰어 글씨가 깨짐. `M_TvScreen`에 커스텀 노드(`FootprintAverage`)를 넣어 화면 픽셀 하나가 덮는 그림 픽셀을 최대 10×10번 평균 냄. 간판(`AWarehouseSign`)도 같은 머티리얼이라 같이 나아짐.
+  - 머티리얼: `configure_tv_tutorial_assets.py`의 `make_screen_material`, 머티리얼만 다시 만들 땐 `fix_tv_screen_filter.py`(커맨드릿). 커맨드릿에선 셰이더 통계가 0이라 게임에서 확인함. 이전 에셋 백업 `E:\unreal\.wp-claude\scratch\backup\M_TvScreen.before_filter.uasset`.
+  - 자막: "상자 반장:"을 위 한 줄로, 상자 좌우 여백 60. 조회 메모 칸 아래 여백 330.
+  - 시험 인자 `-WPTvScale=`, `-WPTvSubtitle=`, `-WPTvDistances`(단독, 5·12·24.5 m 사진 후 종료). `scratch/tv_size.ps1`, `tv_sheet.ps1`.
+- 11 배달 동네 풀 최적화 (Claude 빌드, 자동 측정·사진 완료, PIE 미확인, 커밋 안 함, 개발 일지 `2026-12-09_grass-perf.md`)
+  - 진우: "풀을 지울 수는 없거든… 다른 방법으로 최적화". 원인: Lumen HWRT 장면에 풀 86만 포기 → 5% 프레임 49 ms 튐.
+  - `ANeighborhoodGenerator::bGrassInLumenScene` false(레이 트레이싱·거리장·Lumen 제외), `GrassWindDistance` 3000(먼 풀은 WPO 끔), `ApplyGrassRenderCost`. 풀 자리 고르기 `ParallelFor`(심기 380 → 210 ms).
+  - 결과 1080p: 평균 11.3 → 8.5~9.4 ms, 느린 5% 48.6 → 11~12.5 ms (풀 없음 7.9 / 8.9).
+  - 시험 인자 `-WPGrassOld`, `-WPGrassLumen`, `-WPGrassWind=`, `-WPNeighborhoodSeed=`, `-WPPerfShot`, `-WPPerfDump`. 결과 줄 `cli_delivery_threads`. `Build.cs`에 RenderCore, RHI 추가. 스크립트 `scratch/grass_perf2.ps1`, 조사 `audit_grass_cost.py`.
+  - 추가(진우 "최적화 더 할 수 있나?"): 측정 속 ~400 ms 멈춤은 자동 테스트 스크린샷 프레임(`HITCH` 로그로 확인, 실제 플레이엔 없음).
+  - ISM 시험 `-WPGrassISM`(풀 배열 타입은 `UInstancedStaticMeshComponent`로 바꿈, 기본은 여전히 HISM): 렌더 스레드 약 -1 ms지만 가까운 풀이 짧고 납작해 보여서 채택 안 함. 원인은 바람, GPU LOD, 먼 풀 층이 아님(미해결).
+  - 풀 층을 한 프레임에 하나씩 넣기(`PendingGrass`, `AddNextGrassLayer`, `GrassAddTimer`, 진우 빌드, 측정 완료): 가장 긴 프레임 약 210 → 65 ms(층마다 33~55 ms, 4프레임).
+  - 동네 맵 풀 외 비용 조사(12-09 완료, 바꾼 것 없음): 조용한 상태에서 base 8.5~9.7 ms, SW Lumen 10.5(더 느림), VRS 끔 9.7, 볼류메트릭 안개 끔 10.4, 빛번짐 끔 8.1, 밤 조명 끔 8.2. 모두 같은 설정 반복 차(약 1 ms) 안이라 모습 바꿀 이유 없음. 남은 렉은 PIE 탓일 가능성(개발 일지 `2026-12-09_grass-perf.md`).
+    - 클라이언트만 트레이스: `$ClientExtra = "-trace=cpu,gpu,frame -statnamedevents -tracefile=…"`(서버와 같은 인자면 서버가 파일을 먼저 잡음). 분석은 `UnrealInsights.exe -OpenTraceFile=… -NoUI -AutoQuit -ExecOnAnalysisCompleteCmd="@=export.rsp"`, `TimingInsights.ExportTimerStatistics file.csv -threads=RenderThread* -startTime= -endTime= -sortBy=TotalInclusiveTime`. 측정 구간은 트레이스 시작(로그 열린 시각)부터 도착+4~12초.
+    - 트레이스에서 본 것(경합 상태라 비율만): 렌더 스레드는 가시성 작업 대기(InitViews), RDG 임시 리소스 할당(매 프레임 텍스처 생성 약 13개), Lumen 장면 갱신, 프리미티브 갱신 순. GPU는 Lumen(스크린 프로브, 장면 갱신), VRS(ContrastAdaptiveShading 약 0.75 ms), 볼류메트릭 안개 순.
+- 남은 순서: 없음(다듬기 모음 끝). 커밋은 진우가 "올려줘" 할 때.
 
 ### 손수레 (빌드·에셋·자동 테스트 완료, **PIE 미확인**, 커밋함, 2026-12-02)
 - 개발 일지 `Docs/DevLog/2026-12-02_hand-cart.md`. 진우가 정한 것: 물리 수레, 매점에서 사기, 트럭에 직접 싣기, 계단은 접지 않고 알아서, 색 A(사진처럼), 동네에 두고 오거나 잃어버리면 소실.

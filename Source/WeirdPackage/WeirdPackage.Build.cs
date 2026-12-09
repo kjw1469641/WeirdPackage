@@ -16,6 +16,9 @@ public class WeirdPackage : ModuleRules
 		// PhysicsCore: the hand cart's runtime physical material (UPhysicalMaterial).
 		PrivateDependencyModuleNames.Add("PhysicsCore");
 
+		// RenderCore/RHI: thread and GPU frame times in the autotest (stat unit numbers).
+		PrivateDependencyModuleNames.AddRange(new string[] { "RenderCore", "RHI" });
+
 		// Editor-only helpers for Content/Python asset scripts (UCourierEditorTools).
 		if (Target.bBuildEditor)
 		{

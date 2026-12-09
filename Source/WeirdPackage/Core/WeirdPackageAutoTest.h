@@ -225,6 +225,10 @@ private:
 	bool bReportedFall = false;
 	/** Client frame times (ms) 4-12 s into the delivery map, logged once as RESULT cli_delivery_frame. */
 	TArray<float> DeliveryFrameMs;
+	/** The same frames split like "stat unit": game thread, render thread, GPU (ms). */
+	TArray<float> DeliveryGameMs;
+	TArray<float> DeliveryRenderMs;
+	TArray<float> DeliveryGpuMs;
 	bool bDeliveryPerfLogged = false;
 	float MinPawnZ = TNumericLimits<float>::Max();
 };

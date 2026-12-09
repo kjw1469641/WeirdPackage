@@ -23,8 +23,18 @@ class WEIRDPACKAGE_API AWeirdPackagePlayerController : public APlayerController
 	GENERATED_BODY()
 
 public:
+	AWeirdPackagePlayerController();
+
 	UFUNCTION(BlueprintPure, Category = "UI")
 	UDeliveryHUDViewModel* GetDeliveryHUDViewModel() const { return DeliveryHUDViewModel; }
+
+	/** A WP console cheat typed on a client (UWeirdPackageCheatManager), run on the server. Ignored in shipping builds. */
+	UFUNCTION(Server, Reliable)
+	void ServerRunCheat(const FString& Command, const FString& Args);
+
+	/** A cheat's answer: on this player's screen for Seconds, and in the console. */
+	UFUNCTION(Client, Reliable)
+	void ClientCheatMessage(const FString& Message, float Seconds);
 
 	/** Opens or closes the local order journal. Bind this to an input action from BP_WeirdPackagePlayerController. */
 	UFUNCTION(BlueprintCallable, Category = "UI")
@@ -126,10 +136,49 @@ protected:
 	 * photographed from two sides, then the cushioned small one held in first person.
 	 */
 	void RunCushionShotStep();
+
+	/**
+	 * -WPCartStairShot (auto test, standalone in the neighbourhood map, 2026-12-03 "손수레 계단"): a cart pushed up a
+	 * straight villa stair and back down, with heights logged and photographed on the way.
+	 */
+	void RunCartStairShotStep();
+	FTimerHandle CartStairTimerHandle;
+	FTimerHandle CartStairWalkHandle;
+	int32 CartStairStep = 0;
+	int32 CartStairPhaseStart = 0;
+	/** 0 setup, 1 going up, 2 going down, 3 lost the cart (photographed from above), 4 quit. */
+	int32 CartStairPhase = 0;
+	FVector CartStairEntry = FVector::ZeroVector;
+	FVector CartStairDir = FVector::ForwardVector;
+	/** Where the courier walks: before the stair, its entry, (a half-turn stair's landing, both sides), its exit, past it. */
+	TArray<FVector> CartStairPath;
+	/** The path point walked to now; up the path, then back down it. */
+	int32 CartStairWaypoint = 0;
+	FTransform CartStairModule;
+	UPROPERTY(Transient)
+	TObjectPtr<class ADeliveryHandCart> CartStairCart;
 	FTimerHandle CushionShotTimerHandle;
 	int32 CushionShotStep = 0;
 	UPROPERTY(Transient)
 	TObjectPtr<class ADeliveryPackage> CushionShotHeld;
+
+	/**
+	 * -WPCheatShot (auto test, standalone, 2026-12-08 "치트"): types the WP cheats into the console one by one in the
+	 * warehouse, logging what changed, dispatches, ends the round and returns, then quits.
+	 */
+	void RunCheatShotStep();
+	FTimerHandle CheatShotTimerHandle;
+	int32 CheatShotStep = 0;
+
+	/** Cheat answers on this screen, drawn in the top-right corner so they do not cover the waybill (oldest first). */
+	struct FCheatLine
+	{
+		FString Text;
+		double HideTime = 0.0;
+	};
+	TArray<FCheatLine> CheatLines;
+	FDelegateHandle CheatDrawHandle;
+	void DrawCheatLines(class UCanvas* Canvas, APlayerController* DrawingController);
 
 	/** -WPShopShot (auto test): catalog picture, an order, then the box opened by this player. */
 	void RunShopShotStep();

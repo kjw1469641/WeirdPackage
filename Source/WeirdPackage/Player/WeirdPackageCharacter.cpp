@@ -629,6 +629,11 @@ void AWeirdPackageCharacter::TeleportWithHeldPackage(const FTransform& Destinati
 
 float AWeirdPackageCharacter::TakeDamage(float DamageAmount, FDamageEvent const& DamageEvent, AController* EventInstigator, AActor* DamageCauser)
 {
+	// WPGod cheat (and the engine's God): no damage at all.
+	if (!CanBeDamaged())
+	{
+		return 0.0f;
+	}
 	const float Applied = HealthComponent ? HealthComponent->ApplyDamage(DamageAmount) : 0.0f;
 	if (Applied > 0.0f && HealthComponent && !HealthComponent->bIsDowned)
 	{

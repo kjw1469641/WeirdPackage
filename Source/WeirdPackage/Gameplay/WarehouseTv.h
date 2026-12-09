@@ -81,9 +81,16 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "TV")
 	TSoftObjectPtr<UMaterialInterface> ScreenMaterial;
 
-	/** Screen size in cm (the frame adds a border). */
+	/**
+	 * Screen size in cm (the frame adds a border). 2026-12-08: tried 1.4x (672x378), back to 480x270 the same day;
+	 * the far-away problem was the unfiltered picture (M_TvScreen now averages it), not the size.
+	 */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "TV")
 	FVector2D ScreenSize = FVector2D(480.0f, 270.0f);
+
+	/** Subtitle letter size (px on the 1920x1080 picture; 48 before 2026-12-08). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "TV", meta = (ClampMin = "16"))
+	int32 SubtitleFontSize = 64;
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "TV|Tape")
 	TArray<FWarehouseTvSlide> Slides;

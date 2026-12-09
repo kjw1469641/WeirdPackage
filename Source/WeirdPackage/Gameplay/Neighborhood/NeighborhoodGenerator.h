@@ -218,12 +218,12 @@ public:
 	/** Grass clumps planted over the meadow and yards, off roads, paths and buildings (no collision), one
 	 *  instanced component per clump mesh in GrassClumpMeshes. */
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Neighborhood|Blockout")
-	TArray<TObjectPtr<class UHierarchicalInstancedStaticMeshComponent>> GrassMeshes;
+	TArray<TObjectPtr<class UInstancedStaticMeshComponent>> GrassMeshes;
 
 	/** Far grass: the same clumps, bigger and sparse, drawn only from GrassFarStartDistance out, always at their
 	 *  cheapest LOD, so the field reads as grass to the horizon (진우 2026-11-25: not a ground texture). */
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Neighborhood|Blockout")
-	TArray<TObjectPtr<class UHierarchicalInstancedStaticMeshComponent>> GrassFarMeshes;
+	TArray<TObjectPtr<class UInstancedStaticMeshComponent>> GrassFarMeshes;
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Neighborhood|Grass", meta = (ClampMin = "40.0"))
 	float GrassFarSpacing = 90.0f;
@@ -269,6 +269,19 @@ public:
 	/** Clumps fade out beyond this distance (cm); the fog hides them well before. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Neighborhood|Grass", meta = (ClampMin = "0.0"))
 	float GrassCullDistance = 6000.0f;  // the far layer takes over from GrassFarStartDistance
+
+	/**
+	 * Grass in hardware ray tracing (Lumen HWRT) and the Lumen / distance field scene. Off since 2026-12-09: ~760k
+	 * masked two-sided clumps in the ray tracing scene cost a lot every frame, and grass this small adds nothing
+	 * visible to bounce light or reflections. Test the old way with "-WPGrassOld".
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Neighborhood|Grass")
+	bool bGrassInLumenScene = false;
+
+	/** Near grass sways in the wind (material world position offset) only this close (cm); 0 = at every distance.
+	 *  The far layer never sways (55 m+ away it is not visible). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Neighborhood|Grass", meta = (ClampMin = "0.0"))
+	float GrassWindDistance = 3000.0f;
 
 	/** Floor ledges around the villa tower. */
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Neighborhood|Blockout")
@@ -585,6 +598,9 @@ private:
 	/** Plants the grass clumps (seeded by the cells, the same on every machine). Needs the roads and the lots. */
 	void RebuildGrass();
 
+	/** Lumen / ray tracing membership and wind distance of one grass layer (see bGrassInLumenScene). */
+	void ApplyGrassRenderCost(class UInstancedStaticMeshComponent* Grass, bool bFarLayer) const;
+
 	/** Per WindowMesh instance: the house it belongs to (INDEX_NONE for the villa tower), and its current light. */
 	TArray<int32> WindowOwners;
 	TArray<uint8> WindowLit;
@@ -598,6 +614,11 @@ private:
 	 *  (clients rebuild several times while the plan replicates); in the editor at once. */
 	void RequestGrassRebuild();
 	FTimerHandle GrassRebuildTimer;
+
+	/** Planted clumps not yet handed to their layer: in play one layer per frame (all at once ~200 ms, 2026-12-09). */
+	TArray<TPair<TWeakObjectPtr<UInstancedStaticMeshComponent>, TArray<FTransform>>> PendingGrass;
+	void AddNextGrassLayer();
+	FTimerHandle GrassAddTimer;
 
 	/** Street lamps and porch lights for the current plan (every machine; cosmetic). */
 	void RebuildNightLights();
