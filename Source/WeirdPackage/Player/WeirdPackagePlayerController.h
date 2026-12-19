@@ -132,6 +132,15 @@ protected:
 	int32 UniformShotStep = 0;
 
 	/**
+	 * -WPLookShot (auto test, standalone, 2026-12-15 couriers B/C/D in the game): becomes every courier look in turn
+	 * (as the wardrobe does), dyed blue, photographs it from the front (look_N_front) and the owner's first-person arms
+	 * (look_N_fp) into scratch/fpshots, logs mesh / arms / physics asset, then quits.
+	 */
+	void RunLookShotStep();
+	FTimerHandle LookShotTimerHandle;
+	int32 LookShotStep = 0;
+
+	/**
 	 * -WPCushionShot (auto test, standalone, 2026-12-03 "완충재 표시"): a plain box beside a cushioned small and large one,
 	 * photographed from two sides, then the cushioned small one held in first person.
 	 */

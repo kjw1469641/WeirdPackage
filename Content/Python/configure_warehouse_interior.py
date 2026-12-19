@@ -245,10 +245,7 @@ def build_shop():
     terminal.set_folder_path("Warehouse/" + folder)
     items = [eal.load_asset("/Game/Shop/" + name) for name in SHOP_ITEMS if eal.does_asset_exist("/Game/Shop/" + name)]
     terminal.set_editor_property("catalog_items", items)
-    for comp in terminal.get_components_by_class(unreal.StaticMeshComponent):
-        comp.set_material(0, mats["MI_WarehouseFrame"])
-    # Screen on the terminal's front face (it is 70 deep, 140 high around its origin).
-    box("Shop", folder, (x + 45 + 36, y, 112), (2, 70, 44), "MI_WarehouseLampGreen", shadow=False, collide=False)
+    # Since 2026-12-09 the terminal is the parcel vending machine with its own materials (no paint, no screen panel).
     return terminal
 
 

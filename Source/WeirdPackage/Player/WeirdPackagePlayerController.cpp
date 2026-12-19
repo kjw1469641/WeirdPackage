@@ -36,6 +36,10 @@
 #include "WeirdPackage/Gameplay/Data/PackageDefinition.h"
 #include "Components/SpotLightComponent.h"
 #include "Camera/CameraActor.h"
+#include "Animation/AnimInstance.h"
+#include "Components/SkeletalMeshComponent.h"
+#include "Engine/SkeletalMesh.h"
+#include "PhysicsEngine/PhysicsAsset.h"
 #include "WeirdPackage/Gameplay/WarehouseInfoBoard.h"
 #include "WeirdPackage/Gameplay/WarehouseTv.h"
 #include "WeirdPackage/Gameplay/WarehouseSign.h"
@@ -196,6 +200,10 @@ void AWeirdPackagePlayerController::BeginPlay()
 		if (FParse::Param(FCommandLine::Get(), TEXT("WPUniformShot")))
 		{
 			GetWorldTimerManager().SetTimer(UniformShotTimerHandle, this, &AWeirdPackagePlayerController::RunUniformShotStep, 1.0f, true, 12.0f);
+		}
+		if (FParse::Param(FCommandLine::Get(), TEXT("WPLookShot")) && GetNetMode() == NM_Standalone)
+		{
+			GetWorldTimerManager().SetTimer(LookShotTimerHandle, this, &AWeirdPackagePlayerController::RunLookShotStep, 1.0f, true, 12.0f);
 		}
 		// Standalone only: it spawns and cushions boxes itself.
 		if (FParse::Param(FCommandLine::Get(), TEXT("WPCushionShot")) && GetNetMode() == NM_Standalone)
@@ -556,7 +564,41 @@ void AWeirdPackagePlayerController::RunShopShotStep()
 		}
 		break;
 	case 3: Shot(TEXT("shop_catalog_ordered")); LogState(TEXT("ordered")); break;
-	case 4: case 5: case 6: case 7: case 8: case 9: break;
+	case 4: case 6:
+		// The shop corner itself (2026-12-09: the parcel vending machine and the totes in front of its flap): a wide view,
+		// then close on the totes.
+		CloseShopCatalog();
+		if (Terminal)
+		{
+			const FVector Forward = Terminal->GetActorForwardVector();
+			const FVector Right = Terminal->GetActorRightVector();
+			const FVector Base = Terminal->GetActorLocation();
+			const bool bWide = ShopShotStep == 5;
+			const FVector From = bWide ? Base + Forward * 380.0f + Right * 160.0f + FVector(0.0f, 0.0f, 60.0f)
+				: Base + Forward * 200.0f + Right * 90.0f + FVector(0.0f, 0.0f, -10.0f);
+			const FVector At = bWide ? Base + Forward * 40.0f + FVector(0.0f, 0.0f, 10.0f) : Base + Forward * 80.0f + FVector(0.0f, 0.0f, -55.0f);
+			if (IsValid(ShopShotCamera))
+			{
+				ShopShotCamera->Destroy();
+			}
+			if (ACameraActor* ShotCamera = GetWorld()->SpawnActor<ACameraActor>(From, (At - From).Rotation()))
+			{
+				ShopShotCamera = ShotCamera;
+				SetViewTarget(ShotCamera);
+			}
+		}
+		break;
+	case 5: Shot(TEXT("shop_corner")); break;
+	case 7: Shot(TEXT("shop_totes")); break;
+	case 8:
+		if (IsValid(ShopShotCamera))
+		{
+			ShopShotCamera->Destroy();
+		}
+		ShopShotCamera = nullptr;
+		SetViewTarget(GetPawn());
+		break;
+	case 9: break;
 	case 10:
 		CloseShopCatalog();
 		for (TActorIterator<AShopItemBox> It(GetWorld()); It; ++It)
@@ -651,6 +693,66 @@ void AWeirdPackagePlayerController::RunUniformShotStep()
 	{
 		const FString Path = FString::Printf(TEXT("E:/unreal/.wp-claude/scratch/fpshots/uniform_%s_%d.png"), bSRGB ? TEXT("srgb") : TEXT("now"), Index % Count);
 		FScreenshotRequest::RequestScreenshot(Path, false, false);
+	}
+}
+
+void AWeirdPackagePlayerController::RunLookShotStep()
+{
+	AWeirdPackageCharacter* Courier = Cast<AWeirdPackageCharacter>(GetPawn());
+	if (!Courier || !Courier->StatsComponent || Courier->GetCourierLookCount() == 0)
+	{
+		UE_LOG(LogTemp, Warning, TEXT("[LookShot] no courier or no CourierLooks"));
+		GetWorldTimerManager().ClearTimer(LookShotTimerHandle);
+		return;
+	}
+	const int32 Step = LookShotStep++;
+	const int32 Look = Step / 4;
+	if (Look >= Courier->GetCourierLookCount())
+	{
+		UE_LOG(LogTemp, Display, TEXT("[LookShot] DONE"));
+		GetWorldTimerManager().ClearTimer(LookShotTimerHandle);
+		ConsoleCommand(TEXT("quit"));
+		return;
+	}
+	switch (Step % 4)
+	{
+	case 0:
+	{
+		// Become the look (as the wardrobe does), dyed blue to check the tint follows the new body, then view it from the front.
+		Courier->StatsComponent->SetCourierLook(Look);
+		Courier->ApplyShopLook(0.0f, true, FLinearColor(0.0134f, 0.0732f, 0.6038f));
+		if (!ShopShotCamera)
+		{
+			const FVector Forward = Courier->GetActorForwardVector();
+			const FVector From = Courier->GetActorLocation() + Forward * 260.0f + FVector(0.0f, 0.0f, 40.0f);
+			ShopShotCamera = GetWorld()->SpawnActor<ACameraActor>(From, (Courier->GetActorLocation() + FVector(0.0f, 0.0f, 20.0f) - From).Rotation());
+		}
+		Courier->GetMesh()->SetOwnerNoSee(false);
+		Courier->FirstPersonArms->SetHiddenInGame(true);
+		if (ShopShotCamera)
+		{
+			SetViewTarget(ShopShotCamera);
+		}
+		const USkeletalMeshComponent* Body = Courier->GetMesh();
+		UE_LOG(LogTemp, Display, TEXT("[LookShot] look %d (%d) mesh %s anim %s arms %s phys %s"), Look, Courier->GetCourierLookIndex(),
+			Body->GetSkeletalMeshAsset() ? *Body->GetSkeletalMeshAsset()->GetName() : TEXT("-"),
+			Body->GetAnimInstance() ? *Body->GetAnimInstance()->GetName() : TEXT("-"),
+			Courier->FirstPersonArms->GetSkeletalMeshAsset() ? *Courier->FirstPersonArms->GetSkeletalMeshAsset()->GetName() : TEXT("-"),
+			Body->GetPhysicsAsset() ? *Body->GetPhysicsAsset()->GetName() : TEXT("-"));
+		break;
+	}
+	case 1:
+		FScreenshotRequest::RequestScreenshot(FString::Printf(TEXT("E:/unreal/.wp-claude/scratch/fpshots/look_%d_front.png"), Look), false, false);
+		break;
+	case 2:
+		// The owner's own view: first-person arms only.
+		Courier->GetMesh()->SetOwnerNoSee(true);
+		Courier->FirstPersonArms->SetHiddenInGame(false);
+		SetViewTarget(Courier);
+		break;
+	default:
+		FScreenshotRequest::RequestScreenshot(FString::Printf(TEXT("E:/unreal/.wp-claude/scratch/fpshots/look_%d_fp.png"), Look), false, false);
+		break;
 	}
 }
 

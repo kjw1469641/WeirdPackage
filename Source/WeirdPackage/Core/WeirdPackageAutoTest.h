@@ -70,6 +70,12 @@ private:
 	bool bShowcaseBoxMoved = false;
 	bool bShowcaseFacingFromMotion = false;
 	bool bShowcaseSawRunBack = false;
+	/** Throw and ragdoll at the end of the showcase (2026-12-15, couriers B/C/D in the game). */
+	bool bShowcaseThrown = false;
+	bool bShowcaseSawHold = false;
+	float ShowcaseReleasedAt = -1.0f;
+	bool bShowcaseRagdolled = false;
+	int32 ShowcaseRagdollLog = 0;
 	TWeakObjectPtr<class ACameraActor> ShowcaseCamera;
 	/** Rendering host: films the client's tumble out of the moving truck as rag_exit_### (made into a video afterwards). */
 	void TickRagdollVideo(float DeltaTime);

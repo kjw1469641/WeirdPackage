@@ -119,6 +119,9 @@ public:
 	/** Server: takes this player's purchases from the GameInstance (after possession, also after map travel). */
 	void LoadRunState();
 
+	/** Server: this player becomes courier LookIndex (AWeirdPackageCharacter::CourierLooks); kept like the purchases. */
+	void SetCourierLook(int32 LookIndex);
+
 	virtual void TickComponent(float DeltaTime, ELevelTick TickType, FActorComponentTickFunction* ThisTickFunction) override;
 	virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;
 
@@ -137,7 +140,7 @@ protected:
 	UFUNCTION()
 	void OnRep_Upgrades();
 
-	/** Max health, stamina cap, movement speed, flashlight and uniform colour from Upgrades. */
+	/** Courier look, max health, stamina cap, movement speed, flashlight and uniform colour from Upgrades. */
 	void ApplyUpgradeEffects();
 	/** Server: writes Upgrades to the GameInstance under this player's key. */
 	void SaveRunState() const;

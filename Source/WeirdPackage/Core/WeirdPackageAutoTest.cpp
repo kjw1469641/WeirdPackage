@@ -153,6 +153,73 @@ void UWeirdPackageAutoTestSubsystem::Tick(float DeltaTime)
 	}
 }
 
+namespace
+{
+	/**
+	 * Showcase carry measure (2026-12-09, 진우: walking and running, the box drifts away from the body and off the
+	 * hands, worse running): per gait (stand / walk / run), how far each hand bone is from its grip on the box and
+	 * how far the box centre is from the body (horizontal). Third person = the 3P mesh as others see it; first person
+	 * = the camera arms on the carrier's own screen.
+	 */
+	struct FCarryHandStats
+	{
+		double Sum[3][3] = {};
+		float Max[3][3] = {};
+		int32 Count[3] = {};
+	};
+
+	// Held: the carrier's held box (NetworkHeldComponent is protected; the subsystem, a friend, passes it in).
+	void MeasureCarryHands(const AWeirdPackageCharacter* Courier, const UPrimitiveComponent* Held, bool bFirstPerson, FCarryHandStats& Stats)
+	{
+		const USkeletalMeshComponent* Mesh = Courier ? (bFirstPerson ? Courier->FirstPersonArms.Get() : Courier->GetMesh()) : nullptr;
+		if (!Mesh || !Courier->HasHeldPackage() || !IsValid(Held))
+		{
+			return;
+		}
+		FTransform GripL, GripR;
+		if (bFirstPerson ? !Courier->GetFirstPersonGripWorldTransforms(GripL, GripR)
+			: !Courier->GetHeldPackageHandIKTargetsInSpace(Mesh, GripL, GripR))
+		{
+			return;
+		}
+		if (!bFirstPerson)
+		{
+			GripL = GripL * Mesh->GetComponentTransform();
+			GripR = GripR * Mesh->GetComponentTransform();
+		}
+		const float Speed = Courier->GetVelocity().Size2D();
+		const int32 Gait = Speed < 50.0f ? 0 : Speed < 400.0f ? 1 : 2;
+		FVector ToBox = Held->GetComponentLocation() - Courier->GetActorLocation();
+		ToBox.Z = 0.0f;
+		// The two grips are not ordered left / right: each hand against the nearer one (as fp_arms_ hand_to_grip does).
+		auto HandGap = [&](const TCHAR* Bone)
+		{
+			const FVector Hand = Mesh->GetSocketLocation(Bone);
+			return static_cast<float>(FMath::Min(FVector::Dist(Hand, GripL.GetLocation()), FVector::Dist(Hand, GripR.GetLocation())));
+		};
+		const float Values[3] = { HandGap(TEXT("hand_L")), HandGap(TEXT("hand_R")), static_cast<float>(ToBox.Size()) };
+		for (int32 Index = 0; Index < 3; ++Index)
+		{
+			Stats.Sum[Gait][Index] += Values[Index];
+			Stats.Max[Gait][Index] = FMath::Max(Stats.Max[Gait][Index], Values[Index]);
+		}
+		++Stats.Count[Gait];
+	}
+
+	FString DescribeCarryHands(const FCarryHandStats& Stats)
+	{
+		static const TCHAR* Names[3] = { TEXT("stand"), TEXT("walk"), TEXT("run") };
+		FString Out;
+		for (int32 Gait = 0; Gait < 3; ++Gait)
+		{
+			const int32 N = FMath::Max(1, Stats.Count[Gait]);
+			Out += FString::Printf(TEXT(" %s(n=%d hand_L %.1f/%.1f hand_R %.1f/%.1f box_from_body %.1f/%.1f)"), Names[Gait], Stats.Count[Gait],
+				Stats.Sum[Gait][0] / N, Stats.Max[Gait][0], Stats.Sum[Gait][1] / N, Stats.Max[Gait][1], Stats.Sum[Gait][2] / N, Stats.Max[Gait][2]);
+		}
+		return Out + TEXT(" (avg/max cm)");
+	}
+}
+
 void UWeirdPackageAutoTestSubsystem::TickClientShowcase(float DeltaTime)
 {
 	AWeirdPackageCharacter* Me = GetLocalCharacter();
@@ -203,8 +270,27 @@ void UWeirdPackageAutoTestSubsystem::TickClientShowcase(float DeltaTime)
 			Me->ServerRequestGrabPackage(Nearest);
 		}
 	}
-	if (T > 19.5f)
+	static FCarryHandStats CarryHands;
+	MeasureCarryHands(Me, Me->NetworkHeldComponent, true, CarryHands);
+	// The carrier's own first-person view while it holds the box (only when this client renders: run_showcase.ps1 -Fp),
+	// 10 frames a real second like the host's film (진우 2026-12-09: "1인칭일 때도 봐야지").
+	static int32 FpFrame = 0;
+	static double FpLastShot = 0.0;
+	if (FApp::CanEverRender() && Me->HasHeldPackage() && FpFrame < 800 && FPlatformTime::Seconds() - FpLastShot >= 0.1)
 	{
+		FpLastShot = FPlatformTime::Seconds();
+		Screenshot(*FString::Printf(TEXT("fpshow_%04d"), FpFrame++));
+	}
+	// Then throw the box (2026-12-15: couriers B/C/D in the game); the host knocks the body over a little later.
+	if (T >= 18.0f && !bShowcaseThrown && Me->HasHeldPackage())
+	{
+		bShowcaseThrown = true;
+		Log(TEXT("SHOWCASE throw"));
+		Me->TryThrow();
+	}
+	if (T > 24.0f)
+	{
+		Log(TEXT("RESULT showcase_fp_hands") + DescribeCarryHands(CarryHands));
 		Log(TEXT("SHOWCASE client done"));
 		bActive = false;
 		FPlatformMisc::RequestExit(false);
@@ -216,10 +302,16 @@ void UWeirdPackageAutoTestSubsystem::TickServerShowcase(float DeltaTime)
 	AWeirdPackageCharacter* Client = GetRemoteCharacter();
 	APlayerController* HostController = GetWorld()->GetFirstPlayerController();
 	ShowcaseTime += DeltaTime;
+	static FCarryHandStats CarryHands;
+	if (Client)
+	{
+		MeasureCarryHands(Client, Client->NetworkHeldComponent, false, CarryHands);
+	}
 	if (!Client || !HostController)
 	{
 		if (bShowcaseStarted || ShowcaseTime > 120.0f)
 		{
+			Log(TEXT("RESULT showcase_tp_hands") + DescribeCarryHands(CarryHands));
 			Log(FString::Printf(TEXT("SHOWCASE host done frames=%d"), ShowcaseFrame));
 			bActive = false;
 			FPlatformMisc::RequestExit(false);
@@ -269,6 +361,30 @@ void UWeirdPackageAutoTestSubsystem::TickServerShowcase(float DeltaTime)
 		const FVector Ahead = FRotator(0.0f, ShowcaseFacingYaw, 0.0f).Vector();
 		PlacePackageOnFloor(Box, Client->GetActorLocation() + Ahead * 110.0f);
 		Log(FString::Printf(TEXT("SHOWCASE box %s laid in front of the client at %s"), *GetNameSafe(Box), *Vec(Client->GetActorLocation())));
+	}
+	// After the client has carried the box and thrown it, knock it over (the stumble ragdoll on its own physics asset).
+	if (Client->HasHeldPackage())
+	{
+		bShowcaseSawHold = true;
+	}
+	else if (bShowcaseSawHold && ShowcaseReleasedAt < 0.0f)
+	{
+		ShowcaseReleasedAt = ShowcaseTime;
+		Log(TEXT("SHOWCASE client let go of the box"));
+	}
+	if (ShowcaseReleasedAt >= 0.0f && !bShowcaseRagdolled && ShowcaseTime - ShowcaseReleasedAt > 1.5f)
+	{
+		bShowcaseRagdolled = true;
+		const FVector Ahead = FRotator(0.0f, ShowcaseFacingYaw, 0.0f).Vector();
+		Client->PlayRagdoll(2.5f, Ahead * 350.0f + FVector(0.0f, 0.0f, 200.0f));
+		Log(FString::Printf(TEXT("SHOWCASE ragdoll %s phys=%s"), *GetNameSafe(Client->GetMesh()->GetSkeletalMeshAsset()),
+			*GetNameSafe(Client->GetMesh()->GetPhysicsAsset())));
+	}
+	if (bShowcaseRagdolled && ShowcaseRagdollLog < 6 && Client->IsRagdolling() && ShowcaseTime - ShowcaseLastLog >= 0.4f)
+	{
+		++ShowcaseRagdollLog;
+		Log(FString::Printf(TEXT("SHOWCASE ragdoll pelvis=%s head=%s"), *Vec(Client->GetMesh()->GetBoneLocation(TEXT("pelvis"))),
+			*Vec(Client->GetMesh()->GetBoneLocation(TEXT("head")))));
 	}
 	// Once it walks out, the camera sides with the way it actually goes (the first take filmed its back all along).
 	if (!bShowcaseFacingFromMotion && ClientT > 2.5f && Client->GetVelocity().Size2D() > 50.0f)

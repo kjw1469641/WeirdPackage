@@ -66,12 +66,13 @@ void UWeirdPackageGameInstance::ResetRun()
 	// Shop: money and every courier's upgrades and tools start over with the run.
 	TeamMoney = 0;
 	LastRoundEarnings = 0;
-	// Cosmetics stay: only the uniform colour is kept from each courier's purchases.
+	// Cosmetics stay: only the uniform colour and the chosen courier are kept from each courier's state.
 	for (TPair<FString, FCourierUpgradeState>& Pair : CourierUpgrades)
 	{
 		FCourierUpgradeState Kept;
 		Kept.bHasUniformColor = Pair.Value.bHasUniformColor;
 		Kept.UniformColor = Pair.Value.UniformColor;
+		Kept.CourierLook = Pair.Value.CourierLook;
 		Pair.Value = Kept;
 	}
 	// Hand carts are shop purchases too: gone with the run.
