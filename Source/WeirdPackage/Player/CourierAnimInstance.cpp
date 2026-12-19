@@ -6,6 +6,9 @@
 #include "UObject/ConstructorHelpers.h"
 #include "Misc/CommandLine.h"
 #include "Misc/Parse.h"
+#include "Components/SkeletalMeshComponent.h"
+#include "Engine/SkeletalMesh.h"
+#include "WeirdPackage/Player/CourierLookDefinition.h"
 #include "WeirdPackage/Player/PlayerHealthComponent.h"
 #include "WeirdPackage/Player/WeirdPackageCharacter.h"
 
@@ -125,8 +128,9 @@ void FCourierAnimInstanceProxy::Initialize(UAnimInstance* InAnimInstance)
 	UpperActionPlayer.SetLoopAnimation(false);
 	FullActionPlayer.SetLoopAnimation(false);
 
-	if (const UCourierAnimInstance* Courier = Cast<UCourierAnimInstance>(InAnimInstance))
+	if (UCourierAnimInstance* Courier = Cast<UCourierAnimInstance>(InAnimInstance))
 	{
+		Courier->ApplyLookClips();
 		IdlePlayer.SetSequence(Courier->IdleAnimation);
 		// The locomotion players are clocked by hand (shared phase), see PreUpdate.
 		for (FAnimNode_SequencePlayer_Standalone* Player : { &WalkDirA, &WalkDirB, &RunDirA, &RunDirB })
@@ -510,6 +514,65 @@ UCourierAnimInstance::UCourierAnimInstance()
 	InteractAnimation = Find(TEXT("AN_A1_Interact"));
 	HitAnimation = Find(TEXT("AN_A1_Hit"));
 	StumbleAnimation = Find(TEXT("AN_A1_Stumble"));
+}
+
+void UCourierAnimInstance::ApplyLookClips()
+{
+	const AWeirdPackageCharacter* Character = Cast<AWeirdPackageCharacter>(GetOwningActor());
+	const UCourierLookDefinition* Look = Character ? Character->GetCourierLook() : nullptr;
+	const USkeletalMeshComponent* Component = GetSkelMeshComponent();
+	const USkeletalMesh* OwnMesh = Component ? Component->GetSkeletalMeshAsset() : nullptr;
+	// Only clips made for this component's skeleton: a body whose look has no first-person arms yet keeps the
+	// default arms (A1's skeleton), and those must keep A1's clips.
+	if (!Look || !Look->Mesh || !OwnMesh || Look->Mesh->GetSkeleton() != OwnMesh->GetSkeleton())
+	{
+		return;
+	}
+	auto Take = [](TObjectPtr<UAnimSequenceBase>& Into, const TObjectPtr<UAnimSequenceBase>& From)
+	{
+		if (From)
+		{
+			Into = From;
+		}
+	};
+	Take(IdleAnimation, Look->IdleAnimation);
+	Take(FallAnimation, Look->FallAnimation);
+	Take(CarryAnimation, Look->CarryAnimation);
+	Take(CarryLowAnimation, Look->CarryLowAnimation);
+	Take(JumpAnimation, Look->JumpAnimation);
+	Take(LandAnimation, Look->LandAnimation);
+	Take(DownedAnimation, Look->DownedAnimation);
+	Take(ThrowAnimation, Look->ThrowAnimation);
+	Take(InteractAnimation, Look->InteractAnimation);
+	Take(HitAnimation, Look->HitAnimation);
+	Take(StumbleAnimation, Look->StumbleAnimation);
+	if (Look->WalkAnimations.Num() == 8)
+	{
+		WalkAnimations = Look->WalkAnimations;
+		WalkCycles = Look->WalkCycles.Num() == 8 ? Look->WalkCycles : TArray<int32>({ 1, 1, 1, 1, 1, 1, 1, 1 });
+	}
+	if (Look->RunAnimations.Num() == 8)
+	{
+		RunAnimations = Look->RunAnimations;
+		RunCycles = Look->RunCycles.Num() == 8 ? Look->RunCycles : TArray<int32>({ 1, 1, 1, 1, 1, 1, 1, 1 });
+	}
+	if (Look->WalkClipSpeed > 0.0f)
+	{
+		WalkClipSpeed = Look->WalkClipSpeed;
+	}
+	if (Look->RunClipSpeed > 0.0f)
+	{
+		RunClipSpeed = Look->RunClipSpeed;
+	}
+	ShoulderPosition = Look->ShoulderPosition;
+	if (Look->MaxArmStretch > 0.0f)
+	{
+		MaxArmStretch = Look->MaxArmStretch;
+	}
+	if (Look->FirstPersonArmStretch > 0.0f)
+	{
+		FirstPersonArmStretch = Look->FirstPersonArmStretch;
+	}
 }
 
 void UCourierAnimInstance::PlayAction(ECourierAction Action)

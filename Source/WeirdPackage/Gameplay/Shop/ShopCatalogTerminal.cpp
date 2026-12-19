@@ -33,20 +33,22 @@ AShopCatalogTerminal::AShopCatalogTerminal()
 	InteractionVolume->SetCollisionResponseToAllChannels(ECR_Ignore);
 	InteractionVolume->SetCollisionResponseToChannel(ECC_Visibility, ECR_Block);
 
-	// Placeholder stand (the warehouse script dresses it); 70 x 90 x 140 cm around the actor origin (place it 70 up).
+	// The parcel vending machine (진우 picked concept C, 2026-12-09; SourceArt/shop_props): 66 x 90 x 182 cm, pivot on
+	// the floor, front +X. The actor stands 70 up (as the old 140 cm placeholder did), so the body sits 70 down.
 	Body = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("Body"));
 	Body->SetupAttachment(InteractionVolume);
-	static ConstructorHelpers::FObjectFinder<UStaticMesh> CubeMesh(TEXT("/Engine/BasicShapes/Cube.Cube"));
-	if (CubeMesh.Succeeded())
+	static ConstructorHelpers::FObjectFinder<UStaticMesh> MachineMesh(TEXT("/Game/Shop/Props/SM_ShopVendingMachine.SM_ShopVendingMachine"));
+	if (MachineMesh.Succeeded())
 	{
-		Body->SetStaticMesh(CubeMesh.Object);
+		Body->SetStaticMesh(MachineMesh.Object);
 	}
-	Body->SetRelativeScale3D(FVector(0.7f, 0.9f, 1.4f));
+	Body->SetRelativeLocation(FVector(0.0f, 0.0f, -70.0f));
 	Body->SetCollisionProfileName(TEXT("BlockAllDynamic"));
 
+	// Ordered boxes come out in front of the pickup flap (low on the machine's front).
 	DeliveryPoint = CreateDefaultSubobject<USceneComponent>(TEXT("DeliveryPoint"));
 	DeliveryPoint->SetupAttachment(InteractionVolume);
-	DeliveryPoint->SetRelativeLocation(FVector(90.0f, 0.0f, 40.0f));
+	DeliveryPoint->SetRelativeLocation(FVector(70.0f, 0.0f, -40.0f));
 }
 
 bool AShopCatalogTerminal::IsShopOpen() const

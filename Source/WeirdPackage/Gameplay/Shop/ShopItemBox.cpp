@@ -22,18 +22,13 @@ AShopItemBox::AShopItemBox()
 
 	Mesh = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("Mesh"));
 	SetRootComponent(Mesh);
-	static ConstructorHelpers::FObjectFinder<UStaticMesh> CubeMesh(TEXT("/Engine/BasicShapes/Cube.Cube"));
-	static ConstructorHelpers::FObjectFinder<UMaterialInterface> ShapeMaterial(TEXT("/Engine/BasicShapes/BasicShapeMaterial.BasicShapeMaterial"));
-	if (CubeMesh.Succeeded())
+	// A lidded plastic tote in the item's colour (진우 picked concept C, 2026-12-09; SourceArt/shop_props), about
+	// 42 x 42 x 38 cm with its pivot at the centre. It falls and can be pushed around; the interaction ray hits it.
+	static ConstructorHelpers::FObjectFinder<UStaticMesh> ToteMesh(TEXT("/Game/Shop/Props/SM_ShopTote.SM_ShopTote"));
+	if (ToteMesh.Succeeded())
 	{
-		Mesh->SetStaticMesh(CubeMesh.Object);
+		Mesh->SetStaticMesh(ToteMesh.Object);
 	}
-	if (ShapeMaterial.Succeeded())
-	{
-		Mesh->SetMaterial(0, ShapeMaterial.Object);
-	}
-	// A 40 cm box that falls and can be pushed around; the interaction ray (Visibility) hits it.
-	Mesh->SetRelativeScale3D(FVector(0.4f));
 	Mesh->SetCollisionProfileName(TEXT("PhysicsActor"));
 	Mesh->SetSimulatePhysics(true);
 }
@@ -68,10 +63,13 @@ void AShopItemBox::ApplyLook()
 	{
 		return;
 	}
-	if (UMaterialInstanceDynamic* Material = Mesh->CreateDynamicMaterialInstance(0))
+	// The tote's body slot (MI_Shop_ToteBody, on M_WarehouseTile) takes the item colour; handles and label stay.
+	const int32 BodySlot = FMath::Max(0, Mesh->GetMaterialIndex(TEXT("ToteBody")));
+	if (UMaterialInstanceDynamic* Material = Mesh->CreateDynamicMaterialInstance(BodySlot))
 	{
 		// A cosmetic box shows the colour that was picked.
 		const FLinearColor Tint = Item->UsesColorChoice() && Item->ColorChoices.IsValidIndex(ColorIndex) ? Item->ColorChoices[ColorIndex] : Item->BoxColor;
+		Material->SetVectorParameterValue(TEXT("TileColor"), Tint);
 		Material->SetVectorParameterValue(TEXT("Color"), Tint);
 	}
 }

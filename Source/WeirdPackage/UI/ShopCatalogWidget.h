@@ -46,6 +46,11 @@ private:
 	int32 GetTeamMoney() const;
 	/** "내 단계 1/4" or "보유 2/3" for the local courier. */
 	FText GetOwnedText(const UShopItemDefinition* Item) const;
+	/** Tab of an item: 0 upgrades, 1 tools and supplies, 2 cosmetics. */
+	int32 TabOf(const UShopItemDefinition* Item) const;
+	/** Puts the rows of the current tab (or every row without tabs) into RowsBox. */
+	void FillRows();
+	TSharedRef<SWidget> MakeTabBar();
 
 	UPROPERTY(Transient) TObjectPtr<UFont> LoadedBodyFont;
 	UPROPERTY(Transient) TObjectPtr<UFont> LoadedPenFont;
@@ -64,4 +69,9 @@ private:
 	FButtonStyle OrderButton;
 	FButtonStyle CloseButton;
 	TSharedPtr<SWidget> PanelRoot;
+	TSharedPtr<class SVerticalBox> RowsBox;
+	FButtonStyle TabButton;
+	/** Tabs (진우 picked B, 2026-12-09); one scrolling list with "-WPCatalogStyle=A". New items fall in tab 1 unless TabOf says otherwise. */
+	bool bUseTabs = true;
+	int32 CurrentTab = 0;
 };

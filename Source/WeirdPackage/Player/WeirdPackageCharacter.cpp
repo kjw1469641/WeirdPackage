@@ -23,6 +23,7 @@
 #include "PlayerHealthComponent.h"
 #include "CourierStatsComponent.h"
 #include "CourierMovementComponent.h"
+#include "CourierLookDefinition.h"
 #include "Misc/CommandLine.h"
 #include "Misc/Parse.h"
 #include "PhysicsEngine/PhysicsHandleComponent.h"
@@ -173,6 +174,17 @@ void AWeirdPackageCharacter::Tick(float DeltaSeconds)
 	}
 	UpdateCarryPrediction(DeltaSeconds);
 	UpdateHeldPackageBodyIgnore();
+
+	// Hands on this frame's box: while carrying, animate after physics has moved it (bAnimateCarryAfterPhysics).
+	const bool bAfterPhysics = bAnimateCarryAfterPhysics && !bRagdolling && (HasHeldPackage() || IsValid(PushedCart));
+	const ETickingGroup MeshGroup = bAfterPhysics ? TG_PostPhysics : MeshDefaultTickGroup;
+	for (USkeletalMeshComponent* Skeletal : { GetMesh(), FirstPersonArms.Get() })
+	{
+		if (Skeletal && Skeletal->PrimaryComponentTick.TickGroup != MeshGroup)
+		{
+			Skeletal->SetTickGroup(MeshGroup);
+		}
+	}
 }
 
 void AWeirdPackageCharacter::UpdateHeldPackageBodyIgnore()
@@ -1113,6 +1125,17 @@ void AWeirdPackageCharacter::BeginPlay()
 	{
 		bRagdollKeepsRolling = false;
 	}
+	if (GetMesh())
+	{
+		MeshDefaultTickGroup = GetMesh()->PrimaryComponentTick.TickGroup;
+	}
+	// Carry before/after (2026-12-09): "-WPCarryAnimEarly" = hands aim at last frame's box (as before);
+	// "-WPCarrySpeedClear=0.03" = the extra body gap with speed as it was until 2026-12-09 (0 now).
+	if (FParse::Param(FCommandLine::Get(), TEXT("WPCarryAnimEarly")))
+	{
+		bAnimateCarryAfterPhysics = false;
+	}
+	FParse::Value(FCommandLine::Get(), TEXT("WPCarrySpeedClear="), HeldPackageClearancePerSpeed);
 	if (FParse::Param(FCommandLine::Get(), TEXT("WPOldCarryDrive")))
 	{
 		// Autotest before/after: the carry drive as it was until 2026-11-24.
@@ -1959,6 +1982,62 @@ void AWeirdPackageCharacter::ApplyShopLook(float FlashlightBonus, bool bHasUnifo
 			Material->SetVectorParameterValue(UniformColorParameter, UniformColor);
 		}
 	}
+}
+
+const UCourierLookDefinition* AWeirdPackageCharacter::GetCourierLook() const
+{
+	return CourierLooks.IsValidIndex(AppliedCourierLook) ? CourierLooks[AppliedCourierLook].Get() : nullptr;
+}
+
+void AWeirdPackageCharacter::ApplyCourierLook(int32 LookIndex)
+{
+	USkeletalMeshComponent* Body = GetMesh();
+	if (!Body || !CourierLooks.IsValidIndex(LookIndex) || LookIndex == AppliedCourierLook)
+	{
+		return;
+	}
+	if (!bCourierLookDefaultsSaved)
+	{
+		bCourierLookDefaultsSaved = true;
+		DefaultBodyMesh = Body->GetSkeletalMeshAsset();
+		DefaultFirstPersonArmsMesh = FirstPersonArmsMesh;
+		DefaultCarryShoulderOffset = CarryShoulderOffset;
+		DefaultCarryReach = CarryReach;
+		DefaultCarryReachPivotForward = CarryReachPivotForward;
+	}
+	if (bRagdolling)
+	{
+		// Not mid-ragdoll (the bodies belong to the old physics asset). The wardrobe is used standing; a choice that
+		// arrives while limp shows on the next ApplyCourierLook (next upgrade change or map).
+		return;
+	}
+	const UCourierLookDefinition* Look = CourierLooks[LookIndex];
+	AppliedCourierLook = LookIndex;
+	USkeletalMesh* NewBody = Look && Look->Mesh ? Look->Mesh.Get() : DefaultBodyMesh.Get();
+	FirstPersonArmsMesh = Look && Look->FirstPersonArmsMesh ? Look->FirstPersonArmsMesh.Get() : DefaultFirstPersonArmsMesh.Get();
+	CarryShoulderOffset = Look ? Look->ShoulderPosition : DefaultCarryShoulderOffset;
+	CarryReach = Look && Look->CarryReach > 0.0f ? Look->CarryReach : DefaultCarryReach;
+	CarryReachPivotForward = Look && Look->CarryReachPivotForward > 0.0f ? Look->CarryReachPivotForward : DefaultCarryReachPivotForward;
+
+	// A new body: the material overrides (the uniform tint) are per slot index, which differs per mesh, so they go;
+	// ApplyShopLook puts the tint back on the new mesh's uniform slot. The AnimInstance restarts on the new skeleton and
+	// reads this look's clips (UCourierAnimInstance::ApplyLookClips). Every look has its own mesh and skeleton, so the
+	// same mesh means the same clips: no restart then (re-initialising the native graph would add its layers twice).
+	Body->EmptyOverrideMaterials();
+	if (NewBody && Body->GetSkeletalMeshAsset() != NewBody)
+	{
+		Body->SetSkeletalMeshAsset(NewBody);
+	}
+
+	if (FirstPersonArms && bFirstPersonArmsReady)
+	{
+		FirstPersonArms->SetRelativeLocation(FirstPersonShoulderOffset - FVector(0.0f, 0.0f, CarryShoulderOffset.Z * FirstPersonArmsScale));
+		if (FirstPersonArmsMesh && FirstPersonArms->GetSkeletalMeshAsset() != FirstPersonArmsMesh)
+		{
+			FirstPersonArms->SetSkeletalMeshAsset(FirstPersonArmsMesh);
+		}
+	}
+	UE_LOG(LogTemp, Log, TEXT("[CourierLook] %s -> %d %s"), *GetName(), LookIndex, Look ? *Look->GetName() : TEXT("-"));
 }
 
 bool AWeirdPackageCharacter::CanJumpInternal_Implementation() const

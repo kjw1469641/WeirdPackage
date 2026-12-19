@@ -16,6 +16,9 @@
 #include "Widgets/SBoxPanel.h"
 #include "Widgets/SOverlay.h"
 #include "Widgets/Text/STextBlock.h"
+#include "Widgets/SNullWidget.h"
+#include "Misc/CommandLine.h"
+#include "Misc/Parse.h"
 #include "WeirdPackage/Core/WeirdPackageGameState.h"
 #include "WeirdPackage/Core/KeyBindings.h"
 #include "WeirdPackage/Gameplay/Data/ShopItemDefinition.h"
@@ -140,12 +143,14 @@ TSharedRef<SWidget> UShopCatalogWidget::MakeItemRow(UShopItemDefinition* Item)
 		const int32 Picked = PickedColors.FindRef(ItemId);
 		return FSlateColor(Def->UsesColorChoice() && Def->ColorChoices.IsValidIndex(Picked) ? Def->ColorChoices[Picked] : Def->BoxColor);
 	};
+	// Roomy rows (진우 2026-12-09: the packed one-page list was hard to read). The stock / level text sits after the
+	// name, so the description gets the width and stays on one line.
 	return SNew(SVerticalBox)
-		+ SVerticalBox::Slot().AutoHeight().Padding(0.0f, 5.0f)
+		+ SVerticalBox::Slot().AutoHeight().Padding(0.0f, 11.0f)
 		[
 			SNew(SHorizontalBox)
 			// Box colour, so the player knows which box on the floor is which.
-			+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Top).Padding(0.0f, 8.0f, 14.0f, 0.0f)
+			+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Top).Padding(0.0f, 9.0f, 14.0f, 0.0f)
 			[
 				SNew(SBox).WidthOverride(18.0f).HeightOverride(18.0f)
 				[
@@ -160,30 +165,26 @@ TSharedRef<SWidget> UShopCatalogWidget::MakeItemRow(UShopItemDefinition* Item)
 					SNew(SHorizontalBox)
 					+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Bottom)
 					[
-						SNew(STextBlock).Text(Item->DisplayName).Font(MakeFont(LoadedBodyFont, 21, true)).ColorAndOpacity(FSlateColor(ShopLook::Ink))
+						SNew(STextBlock).Text(Item->DisplayName).Font(MakeFont(LoadedBodyFont, 22, true)).ColorAndOpacity(FSlateColor(ShopLook::Ink))
 					]
 					+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Bottom).Padding(12.0f, 0.0f, 0.0f, 3.0f)
 					[
-						SNew(STextBlock).Text(Item->CategoryName).Font(MakeFont(LoadedBodyFont, 14, false)).ColorAndOpacity(FSlateColor(ShopLook::FadedInk))
+						SNew(STextBlock).Text(Item->CategoryName).Font(MakeFont(LoadedBodyFont, 15, false)).ColorAndOpacity(FSlateColor(ShopLook::FadedInk))
+					]
+					+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Bottom).Padding(16.0f, 0.0f, 0.0f, 2.0f)
+					[
+						SNew(STextBlock).Font(MakeFont(LoadedBodyFont, 17, false)).ColorAndOpacity(FSlateColor(ShopLook::Ink))
+						.Text_Lambda([this, WeakItem]() { return GetOwnedText(WeakItem.Get()); })
 					]
 				]
 				+ SVerticalBox::Slot().AutoHeight()
 				[
-					SNew(STextBlock).Text(WPKeyBindings::ReplaceKeyLabels(Item->Description)).Font(MakeFont(LoadedBodyFont, 15, false)).ColorAndOpacity(FSlateColor(ShopLook::FadedInk))
+					SNew(STextBlock).Text(WPKeyBindings::ReplaceKeyLabels(Item->Description)).Font(MakeFont(LoadedBodyFont, 16, false)).ColorAndOpacity(FSlateColor(ShopLook::FadedInk))
 					.AutoWrapText(true)
 				]
 				+ SVerticalBox::Slot().AutoHeight()[ColorRow]
 			]
 			+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(16.0f, 0.0f)
-			[
-				SNew(SBox).WidthOverride(110.0f)
-				[
-					SNew(STextBlock).Font(MakeFont(LoadedBodyFont, 17, false)).ColorAndOpacity(FSlateColor(ShopLook::Ink))
-					.Justification(ETextJustify::Center)
-					.Text_Lambda([this, WeakItem]() { return GetOwnedText(WeakItem.Get()); })
-				]
-			]
-			+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(0.0f, 0.0f, 16.0f, 0.0f)
 			[
 				SNew(SBox).WidthOverride(90.0f)
 				[
@@ -218,6 +219,80 @@ TSharedRef<SWidget> UShopCatalogWidget::MakeItemRow(UShopItemDefinition* Item)
 		+ SVerticalBox::Slot().AutoHeight()[SNew(SBox).HeightOverride(2.0f)[SNew(SBorder).BorderImage(&RuleBrush)]];
 }
 
+int32 UShopCatalogWidget::TabOf(const UShopItemDefinition* Item) const
+{
+	switch (Item ? Item->Effect : EShopItemEffect::HealKit)
+	{
+	case EShopItemEffect::HealthUpgrade:
+	case EShopItemEffect::StaminaUpgrade:
+	case EShopItemEffect::SpeedUpgrade:
+	case EShopItemEffect::FlashlightUpgrade:
+		return 0;
+	case EShopItemEffect::UniformColor:
+		return 2;
+	default:
+		return 1;
+	}
+}
+
+void UShopCatalogWidget::FillRows()
+{
+	if (!RowsBox.IsValid())
+	{
+		return;
+	}
+	RowsBox->ClearChildren();
+	if (const AShopCatalogTerminal* ShopTerminal = Terminal.Get())
+	{
+		for (UShopItemDefinition* Item : ShopTerminal->CatalogItems)
+		{
+			if (Item && (!bUseTabs || TabOf(Item) == CurrentTab))
+			{
+				RowsBox->AddSlot().AutoHeight()[MakeItemRow(Item)];
+			}
+		}
+	}
+}
+
+TSharedRef<SWidget> UShopCatalogWidget::MakeTabBar()
+{
+	// Three tabs, each short enough to show without scrolling: upgrades, tools and supplies, cosmetics.
+	static const FText Names[] = { LOCTEXT("TabUpgrades", "업그레이드"), LOCTEXT("TabTools", "도구 · 소모품"), LOCTEXT("TabLooks", "꾸미기") };
+	TSharedRef<SHorizontalBox> Bar = SNew(SHorizontalBox);
+	for (int32 Tab = 0; Tab < UE_ARRAY_COUNT(Names); ++Tab)
+	{
+		Bar->AddSlot().AutoWidth().Padding(0.0f, 4.0f, 18.0f, 0.0f)
+		[
+			SNew(SButton)
+			.ButtonStyle(&TabButton)
+			.ContentPadding(FMargin(14.0f, 4.0f, 14.0f, 0.0f))
+			.OnClicked_Lambda([this, Tab]()
+			{
+				CurrentTab = Tab;
+				FillRows();
+				return FReply::Handled();
+			})
+			[
+				SNew(SVerticalBox)
+				+ SVerticalBox::Slot().AutoHeight().HAlign(HAlign_Center)
+				[
+					SNew(STextBlock).Text(Names[Tab]).Font(MakeFont(LoadedBodyFont, 22, true))
+					.ColorAndOpacity_Lambda([this, Tab]() { return FSlateColor(CurrentTab == Tab ? ShopLook::Red : ShopLook::FadedInk); })
+				]
+				+ SVerticalBox::Slot().AutoHeight().Padding(0.0f, 4.0f, 0.0f, 0.0f)
+				[
+					SNew(SBox).HeightOverride(4.0f)
+					[
+						SNew(SBorder).BorderImage(FCoreStyle::Get().GetBrush("WhiteBrush"))
+						.BorderBackgroundColor_Lambda([this, Tab]() { return FSlateColor(CurrentTab == Tab ? ShopLook::Red : FLinearColor::Transparent); })
+					]
+				]
+			]
+		];
+	}
+	return Bar;
+}
+
 TSharedRef<SWidget> UShopCatalogWidget::RebuildWidget()
 {
 	LoadedBodyFont = BodyFont.LoadSynchronous();
@@ -239,17 +314,16 @@ TSharedRef<SWidget> UShopCatalogWidget::RebuildWidget()
 		.SetPressed(FSlateColorBrush(FLinearColor(0.78f, 0.21f, 0.17f, 0.28f)))
 		.SetDisabled(FSlateNoResource()).SetNormalPadding(FMargin(0.0f)).SetPressedPadding(FMargin(0.0f));
 
-	TSharedRef<SVerticalBox> Rows = SNew(SVerticalBox);
-	if (const AShopCatalogTerminal* ShopTerminal = Terminal.Get())
-	{
-		for (UShopItemDefinition* Item : ShopTerminal->CatalogItems)
-		{
-			if (Item)
-			{
-				Rows->AddSlot().AutoHeight()[MakeItemRow(Item)];
-			}
-		}
-	}
+	TabButton = FButtonStyle().SetNormal(FSlateNoResource())
+		.SetHovered(FSlateColorBrush(FLinearColor(0.78f, 0.21f, 0.17f, 0.10f)))
+		.SetPressed(FSlateColorBrush(FLinearColor(0.78f, 0.21f, 0.17f, 0.20f)))
+		.SetNormalPadding(FMargin(0.0f)).SetPressedPadding(FMargin(0.0f));
+	// Tabs (진우 picked B on 2026-12-09); "-WPCatalogStyle=A" shows the one scrolling list it was compared with.
+	FString Style;
+	bUseTabs = !(FParse::Value(FCommandLine::Get(), TEXT("WPCatalogStyle="), Style) && Style.StartsWith(TEXT("A")));
+	FParse::Value(FCommandLine::Get(), TEXT("WPCatalogTab="), CurrentTab);
+	RowsBox = SNew(SVerticalBox);
+	FillRows();
 
 	TSharedRef<SVerticalBox> Sheet = SNew(SVerticalBox)
 		+ SVerticalBox::Slot().AutoHeight()
@@ -271,10 +345,11 @@ TSharedRef<SWidget> UShopCatalogWidget::RebuildWidget()
 			.Text(LOCTEXT("Note", "돈은 팀이 같이 씁니다. 주문한 상자는 옆에 나오고, 연 사람이 가집니다. 게임 오버면 처음부터."))
 			.AutoWrapText(true)
 		]
+		+ SVerticalBox::Slot().AutoHeight()[bUseTabs ? MakeTabBar() : SNullWidget::NullWidget]
 		+ SVerticalBox::Slot().AutoHeight()[SNew(SBox).HeightOverride(3.0f)[SNew(SBorder).BorderImage(&ShadowBrush)]]
 		+ SVerticalBox::Slot().FillHeight(1.0f)
 		[
-			SNew(SScrollBox) + SScrollBox::Slot()[Rows]
+			SNew(SScrollBox) + SScrollBox::Slot()[RowsBox.ToSharedRef()]
 		]
 		+ SVerticalBox::Slot().AutoHeight().Padding(0.0f, 12.0f, 0.0f, 0.0f)
 		[
@@ -311,7 +386,7 @@ TSharedRef<SWidget> UShopCatalogWidget::RebuildWidget()
 		.VAlign(VAlign_Center)
 		[
 			SNew(SBox)
-			.WidthOverride(980.0f)
+			.WidthOverride(1160.0f)
 			.HeightOverride(1000.0f)
 			.RenderTransform(FSlateRenderTransform(FQuat2D(FMath::DegreesToRadians(1.0f))))
 			.RenderTransformPivot(FVector2D(0.5f, 0.5f))

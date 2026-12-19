@@ -20,6 +20,7 @@ class UMaterialInterface;
 class USkeletalMesh;
 class UPlayerHealthComponent;
 class UCourierStatsComponent;
+class UCourierLookDefinition;
 class ADeliveryPackage;
 class ADeliveryTruck;
 class ADeliveryHandCart;
@@ -78,6 +79,24 @@ public:
 	 * uniform (cap and vest, material slot UniformColorSlot) tinted.
 	 */
 	void ApplyShopLook(float FlashlightBonus, bool bHasUniformColor, const FLinearColor& UniformColor);
+
+	/**
+	 * Playable couriers in wardrobe order (index 0 = the blueprint's own body, A1). Set in the character blueprint
+	 * (configure_courier_looks.py). Empty: everyone stays the blueprint's body.
+	 */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Courier Look")
+	TArray<TObjectPtr<UCourierLookDefinition>> CourierLooks;
+
+	/**
+	 * Every machine: becomes courier LookIndex (body mesh and its ragdoll, first-person arms, clips, shoulder position).
+	 * Nothing happens for the look already shown. Called from UCourierStatsComponent with the replicated choice.
+	 */
+	void ApplyCourierLook(int32 LookIndex);
+
+	/** The look shown now, or null (blueprint body, A1 clips). UCourierAnimInstance reads it when it starts. */
+	const UCourierLookDefinition* GetCourierLook() const;
+	int32 GetCourierLookCount() const { return CourierLooks.Num(); }
+	int32 GetCourierLookIndex() const { return AppliedCourierLook; }
 
 	/** Body mesh material slot and vector parameter tinted by the shop uniform colour. */
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Shop")
@@ -593,11 +612,24 @@ protected:
 	float HeldPackageBodyClearance = 5.0f;
 
 	/**
-	 * Extra gap per cm/s of walking speed: a moving box trails its hold point a little, and with the standing gap the
-	 * carrier kept bumping into it every step, which shook the view, the box and the hands (0.03 = +9 cm at 300).
+	 * Extra gap per cm/s of walking speed. 0.03 (+9 cm walking, +15 cm running) from 11-22, when the carrier's capsule
+	 * still bumped into its own box; since the box ignores its carrier that is not needed, and the box sat beyond the
+	 * hands' reach (진우 2026-12-09: the box drifts off the hands, worse running). 0 since then.
 	 */
 	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "Interaction|Carry", meta = (ClampMin = "0.0"))
-	float HeldPackageClearancePerSpeed = 0.03f;
+	float HeldPackageClearancePerSpeed = 0.0f;
+
+	/**
+	 * While carrying (a box or a hand cart) the body mesh and the first-person arms animate after physics, so the hands
+	 * aim at where the box is this frame. Before (2026-12-09) they aimed at last frame's place, so a running box was
+	 * drawn about speed x frame time ahead of the hands (진우: the box drifts off the hands, worse running).
+	 * "-WPCarryAnimEarly" turns it off for before/after tests.
+	 */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "Interaction|Carry")
+	bool bAnimateCarryAfterPhysics = true;
+
+	/** Tick group the meshes came with (restored when not carrying). */
+	ETickingGroup MeshDefaultTickGroup = TG_PrePhysics;
 
 	/**
 	 * Walking into a wall with the box: the box does not collide with its carrier, so it would be pushed back into the body.
@@ -705,6 +737,17 @@ protected:
 	FTimerHandle RagdollAuthorityTimerHandle;
 	/** The first-person arms were set up (all materials found) and may be shown to the owner. */
 	bool bFirstPersonArmsReady = false;
+	/** Index into CourierLooks shown now (INDEX_NONE = the blueprint's body). */
+	int32 AppliedCourierLook = INDEX_NONE;
+	/** The blueprint's own body, arms and shoulder, put back for a look that leaves one empty. */
+	UPROPERTY(Transient)
+	TObjectPtr<USkeletalMesh> DefaultBodyMesh;
+	UPROPERTY(Transient)
+	TObjectPtr<USkeletalMesh> DefaultFirstPersonArmsMesh;
+	FVector DefaultCarryShoulderOffset = FVector::ZeroVector;
+	float DefaultCarryReach = 0.0f;
+	float DefaultCarryReachPivotForward = 0.0f;
+	bool bCourierLookDefaultsSaved = false;
 
 
 	/** Server: seconds since the throw was pressed, -1 when not throwing. */

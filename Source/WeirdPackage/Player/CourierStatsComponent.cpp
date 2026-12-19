@@ -3,6 +3,9 @@
 #include "CourierStatsComponent.h"
 
 #include "Engine/World.h"
+#include "Misc/CommandLine.h"
+#include "Misc/Parse.h"
+#include "Misc/ScopeExit.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "GameFramework/PlayerState.h"
 #include "Net/UnrealNetwork.h"
@@ -308,7 +311,28 @@ void UCourierStatsComponent::ApplyUpgradeEffects()
 	}
 	Stamina = FMath::Min(Stamina, GetMaxStamina());
 	Courier->ApplyMovementSpeed();
+	// The body first: changing the mesh drops the uniform tint, which ApplyShopLook then puts back.
+	Courier->ApplyCourierLook(Upgrades.CourierLook);
 	Courier->ApplyShopLook(Upgrades.FlashlightBonus, Upgrades.bHasUniformColor, Upgrades.UniformColor);
+}
+
+void UCourierStatsComponent::SetCourierLook(int32 LookIndex)
+{
+	AWeirdPackageCharacter* Courier = GetCourier();
+	if (!Courier || !Courier->HasAuthority() || Courier->GetCourierLookCount() <= 0)
+	{
+		return;
+	}
+	const int32 NewLook = FMath::Clamp(LookIndex, 0, Courier->GetCourierLookCount() - 1);
+	if (NewLook == Upgrades.CourierLook)
+	{
+		return;
+	}
+	Upgrades.CourierLook = NewLook;
+	SaveRunState();
+	ApplyUpgradeEffects();
+	OnUpgradesChanged.Broadcast();
+	GetOwner()->ForceNetUpdate();
 }
 
 void UCourierStatsComponent::OnRep_Upgrades()
@@ -316,6 +340,7 @@ void UCourierStatsComponent::OnRep_Upgrades()
 	if (AWeirdPackageCharacter* Courier = GetCourier())
 	{
 		Courier->ApplyMovementSpeed();
+		Courier->ApplyCourierLook(Upgrades.CourierLook);
 		Courier->ApplyShopLook(Upgrades.FlashlightBonus, Upgrades.bHasUniformColor, Upgrades.UniformColor);
 	}
 	OnUpgradesChanged.Broadcast();
@@ -352,6 +377,15 @@ void UCourierStatsComponent::LoadRunState()
 	{
 		return;
 	}
+	// Auto tests: -WPCourierLook=N makes every courier look N once its state is loaded (B/C/D checks, 2026-12-15).
+	ON_SCOPE_EXIT
+	{
+		int32 TestLook = INDEX_NONE;
+		if (FParse::Value(FCommandLine::Get(), TEXT("WPCourierLook="), TestLook) && TestLook >= 0)
+		{
+			SetCourierLook(TestLook);
+		}
+	};
 	const FString Key = GetRunKey();
 	const UWeirdPackageGameInstance* GameInstance = GetWorld() ? GetWorld()->GetGameInstance<UWeirdPackageGameInstance>() : nullptr;
 	if (!GameInstance || Key.IsEmpty())

@@ -142,6 +142,13 @@ public:
 	/** Starts from a frozen pose (the ragdoll as it lies) and blends back into the live animation over BlendTime. */
 	void StartRagdollRecovery(const FPoseSnapshot& LimpPose, float BlendTime);
 
+	/**
+	 * Takes the owning character's courier look (AWeirdPackageCharacter::GetCourierLook): its clips, clip speeds and
+	 * shoulder, when they are made for this mesh's skeleton. Run as the graph starts (proxy Initialize); a new body mesh
+	 * restarts the AnimInstance, so each look gets its clips.
+	 */
+	void ApplyLookClips();
+
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Courier|Clips") TObjectPtr<UAnimSequenceBase> IdleAnimation;
 	/**
 	 * 8-direction walk and run, in this order: forward, forward-left, left, back-left, back, back-right, right,

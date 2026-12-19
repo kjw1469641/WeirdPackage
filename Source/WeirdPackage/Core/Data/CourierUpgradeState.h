@@ -58,4 +58,11 @@ struct FCourierUpgradeState
 
 	UPROPERTY(BlueprintReadOnly, Category = "Shop")
 	FLinearColor UniformColor = FLinearColor::White;
+
+	/**
+	 * Which courier this player is: index into AWeirdPackageCharacter::CourierLooks (0 = A1), picked at the warehouse
+	 * wardrobe. Not a purchase, but it travels and replicates with the rest; a game over keeps it.
+	 */
+	UPROPERTY(BlueprintReadOnly, Category = "Shop")
+	int32 CourierLook = 0;
 };

@@ -5,6 +5,153 @@
 
 ---
 
+## A·B·C 로우폴리 2차: fix본 D와 부위별로 같게 (2026-12-20, Claude, A·B·C·D 언리얼 반영, 커밋 안 함)
+- 진우: "너 맘대로 하지말고 내가 보여준 FIX본처럼 해야지", "파츠별로 나눠서 보고 파츠별로 똑같이 만들어야지".
+  - 그래서 아래 1차 결과(정점 합치기 삼각형)는 버렸다.
+- C 시범: `scratch/courier_c/Courier_C_AnimSet_v11_fixstyle.blend`(14,117정점). 스크립트는 `scratch/lp_abc/build_lp2.py`와 `prim.py`.
+- 부위별 방식(fix본 D와 같은 형태):
+  - 조끼: 위경도 격자를 바깥 면에 덮고 두께.
+  - 몸·머리·팔·밑창·신발 상판: 큐브 구 격자를 원본에 맞춤.
+  - 다리: 열린 원통.
+  - 눈: 큐브 구 4×4×4(fix본 D와 같음), 눈 자체의 축에 맞춤(`prim.fit_oriented`).
+  - 모자 정수리: 한 겹 반구에 칼선 판.
+  - 주머니·덮개·명찰: 원래 격자를 성기게 + 두께, 뒤는 열림.
+  - 끈·챙·깃: 원래 격자를 성기게 + 두께.
+  - 소매: 한 장짜리 면 QF + 두께.
+  - 양말: 원래 그물.
+- 부위별 비교 도구: `scratch/lp_abc/part_render.py`(부위만 떼어 렌더하고 정점 수·열림·조각 수를 출력). 비교 사진은 `scratch/lp_abc/parts/sheet1.png`, `sheet2.png`.
+- 신발 윗면 극점(선이 한 점으로 모임)은 잘못이라는 진우 지적(fix본 D도 같음): C는 큐브 구 격자로 고쳤다. D는 `scratch/courier_d/Courier_D_AnimSet_v05.blend`(`lp_abc/d_shoes.py`, 한 짝 892정점, Smooth by Angle 뺌)로 고쳤다. **언리얼의 D는 아직 v04.**
+- A·B도 같은 방식으로 만들었다(진우: "지금 아주 좋아. 그 뒤에 A랑 B도 같은 방식으로").
+  - 결과 파일: `scratch/courier_a/Courier_A1_AnimSet_v05_fixstyle.blend` 13,125, `scratch/courier_b/Courier_B_AnimSet_v05_fixstyle.blend` 17,437.
+  - 소매·소매 끝단은 A의 원래 그물을 쓴다(B는 A와 같은 메시, 같은 번호 정점 위치). 조끼는 A도 감싸기 방식이다.
+  - 일지는 `Docs/DevLog/2026-12-20_courier-abc-fixstyle.md`.
+- 눈 극점도 진우 지적("신발 윗 부분 말했던 그거처럼 그것도 고쳐야지"): A·B·C 눈을 UV 구에서 큐브 구로 바꿨다. D 눈은 원래 극점이 없어서 그대로 뒀다.
+  - **최신 파일: A `courier_a/Courier_A1_AnimSet_v06_fixstyle.blend`, B `courier_b/Courier_B_AnimSet_v06_fixstyle.blend`, C `courier_c/Courier_C_AnimSet_v12_fixstyle.blend`, D `courier_d/Courier_D_AnimSet_v05.blend`.** 정점 수는 그대로다.
+- **언리얼 반영 (진우 "언리얼에 넣어")**: B v06·C v12·D v05를 내보내고 가져왔다(B 17,437 / C 14,117 / D 12,134). looks·carry 스크립트도 다시 돌렸고 모두 SUCCESS다.
+  - 백업: 이전 FBX는 `scratch/ue_export/_pre_1220`, 이전 언리얼 에셋(CourierB·C·D·Looks, git에 없음)은 `E:\unreal\.wp-claude\backup\content_1220`, 이전 쇼케이스는 `scratch/showcase/_pre_1220`.
+  - 게임 쇼케이스: 걷기·달리기·들기는 정상이고 손 거리도 이전과 비슷하다. 던지기·넘어짐 구간은 카메라가 벽에 가려 검다(이전과 같음).
+  - 넘어진 뒤 골반이 바닥 아래로 내려간다(B -25, C -14, D -22cm). C도 이번 실행에서 내려갔다.
+- **A도 반영 (진우 "A도 해줘")**: 뼈대와 애니는 그대로 두고 메시만 바꿨다.
+  - 대상: `CourierA1/V03/SK_Courier_A1`(13,125정점, 키 167.8cm), `V03/FP/SK_Courier_A1_FPArms`.
+  - 스크립트: `run_courier_a1_lowpoly_import_editor.py`. 재질 슬롯과 `PA_Courier_A1`을 유지한다.
+  - 내보내기는 `KEEP_RIG_NAME=1`로 한다(언리얼 A1 뼈대 맨 위에 `A1_Rig` 뼈가 있어서). 출력은 `scratch/ue_export/A`.
+  - 백업: `backup/content_1220/CourierA1_V03`.
+  - 쇼케이스는 모두 정상이고, 손 거리도 이전과 같다.
+  - 조사용 읽기 스크립트 `audit_courier_a1_refpose.py`도 추가했다.
+- 남은 것: 커밋은 진우가 "올려줘"라고 할 때. 새 파일은 `run_courier_a1_lowpoly_import_editor.py`와 `audit_courier_a1_refpose.py`. 바뀐 에셋은 CourierA1 V03 메시 2개, CourierB·C·D·Looks 폴더(아직 git에 없음), `BP_DeliveryCharacter`, `DeliveryTestMap`(looks 스크립트).
+
+## A·B·C 로우폴리 (2026-12-20, Claude, Blender까지만, 커밋 안 함) — 1차, 진우가 반려함
+- 진우 지시: "면으로 하는걸로 하고 해줘". D처럼 면 색 방식이고, 단추와 리벳은 뺐다. 일지는 `Docs/DevLog/2026-12-20_courier-abc-lowpoly.md`.
+- 결과 파일과 정점 수:
+  - `scratch/courier_a/Courier_A1_AnimSet_v04_lp.blend` 17,020
+  - `scratch/courier_b/Courier_B_AnimSet_v04_lp.blend` 16,835
+  - `scratch/courier_c/Courier_C_AnimSet_v10_lp.blend` 16,798
+  - 원본은 각각 19만, 66만, 35만이다. 가중치는 넣었고, 옛 메시는 숨긴 컬렉션 `OLD_HighPoly`에 있다.
+- 스크립트: `scratch/lp_abc/build_lp.py`(부위별 QuadriFlow / 정점 합치기 / 모자는 A의 원래 그물 / 다리는 그대로, 원본 노멀 옮김), `render.py`.
+- 다음 단계(진우 확인 후 언리얼):
+  - B·C: `export_courier_fbx.py` → `run_courier_bcd_import_editor.py`(COURIERS=B,C) → `configure_courier_looks.py`와 `configure_courier_look_carry.py`.
+  - A: 게임 기본 캐릭터(A1)라 가져오는 경로가 다르다. 기존 A1 스켈레톤과 애니에 메시만 바꿔야 한다. 따로 확인한다.
+- 정리할 것: 실수로 생긴 빈 폴더 `C:\r`(렌더 경로를 상대 경로로 줬음). 안전 검사 때문에 지우지 못했다. 진우가 지우면 된다.
+
+## D 면 색 vs UV 성능 측정 (2026-12-19, Claude, 커밋 안 함)
+- 진우 방향: 예전 원본은 잊고 fix본 기준. 찰흙 느낌. UV를 쓰더라도 디테일은 지금 상태에서 새로 고른다. A·B·C도 같은 방식으로 맞출 예정이고, 방식은 이 측정 결과를 보고 정한다.
+- 테스트 장소: `/Game/Perf/`(테스트 전용). 맵은 `L_Perf_{face,uv}_{4,20,100}`과 `L_Perf_base_0`이다.
+  - UV 메시 `SK_Courier_D_UV`, 재질 `M_Perf_D_Atlas`.
+  - 설정은 `Content/Python/run_perf_courier_setup_editor.py`. 측정은 `scratch/perf/run_perf.ps1`과 `summarize.py`.
+- 결과: 4명은 차이 없음(0.1ms 이내). 100명은 프레임 10.1 대 7.3ms, 그리기 호출 1,985 대 484. 원인은 재질 6개 대 1개(렌더 스레드)이고, GPU는 거의 같다. 일지는 `Docs/DevLog/2026-12-19_courier-d-perf.md`.
+- 겪은 것:
+  - `-csvCaptureFrames` 인자는 게임을 바로 종료시킨다(코드 3). 콘솔 명령 `csvprofile frames=N`을 쓴다.
+  - CSV 파일은 기록 중에도 존재한다. 로그의 "Capture Ended"를 기다린 뒤 복사한다.
+  - 면 메시는 피직스 에셋이 있어서, 충돌을 켠 채로 재면 게임 스레드가 불공정하게 높게 나온다.
+- **진우 결정 (2026-12-19): 면 색으로 간다.** A·B·C도 D처럼 fix 방식 로우폴리 + 면 색으로 맞출 예정이다.
+- 진우가 이 측정을 한 이유는 풀(잔디)이 아직 무거워서, 줄일 수 있는 건 다 줄이려는 것이었다. 풀은 나중에 전체적으로 손본다. 그때 `scratch/perf/run_perf.ps1` 측정 방식을 재활용할 수 있다.
+
+## D 면 색 vs UV 비교 (2026-12-19, Claude, 비교만)
+- `scratch/courier_d/Courier_D_AnimSet_v04_uv.blend`(`dfix/build_d_uv.py`): 2048 아틀라스에 색·노멀(고폴리에서)·염색 마스크를 구웠다. 문서는 `Docs/DevLog/2026-12-19_courier-d-uv-vs-face.md`.
+- UV 색만 쓰면 면 색과 같아 보인다. 노멀맵을 넣으면 주름·주머니 디테일이 돌아오는데, 빼기로 한 조끼 주름도 같이 돌아오고 굽기 얼룩이 조금 있다.
+- 수치: GPU 정점 15,150 대 16,993, 재질 6 대 1, 텍스처 0 대 약 11MB.
+- 추천은 면 색 유지다. 진우 결정 대기.
+- 바닥 잠김은 진우가 직접 확인한다. 확인할 때 같이 말하기로 했다(메모리 `remind-ragdoll-sinking`).
+
+## D 로우폴리 v01 (2026-12-19, Claude, 리깅 전)
+- `scratch/courier_d/Courier_D_LowPoly_v01.blend`(보이는 정점 13,201)를 `scratch/dfix/build_lowpoly.py`로 만들었다. fix 파일을 바탕으로 했고, fix 파일 자체는 그대로다. 일지는 `Docs/DevLog/2026-12-19_courier-d-lowpoly.md`.
+- 색은 면마다 재질 슬롯으로 칠했다(진우와 정함: UV 대신). 슬롯은 원본의 가장 가까운 면에서 가져왔다.
+- 모자는 fix 것을 쓰고, 앞 크림 판은 칼선 3개로 경계를 곧게 했다.
+- 신발 상판은 원본 기본 그물을 표면에 붙여 2,820이 됐다. 오른쪽 커프스 겹침은 숨겼다.
+- 파츠 이름은 `D_LP_*`이고 변환값을 적용했다. 숨긴 원본 파츠는 가중치를 옮길 원본이라 남겨 두었다.
+- 2차 수정:
+  - 신발 상판에서 `Smooth by Angle`을 뺐다. 바닥 쪽으로 말린 곳이 딱딱한 선으로 보였기 때문이다.
+  - 모자 흰 판이 뒤 끝까지 이어지게 했다(진우).
+- **리깅·게임 완료:**
+  - `scratch/courier_d/Courier_D_AnimSet_v04.blend`(`build_d_v04.py`): v03 뼈대와 애니에 로우폴리 16개를 넣었다. 가중치는 원본 표면에서 위치 비율대로 옮겼다(최대 4뼈). 옛 파츠는 `OLD_HighPoly`로 뺐다.
+  - D 원본 블렌드는 이제 v04다. 다시 내보낼 때 이 파일을 쓴다.
+  - 언리얼 D를 다시 가져왔다(13,170 정점, FBX 1MB, 키 170.8cm). DA와 들기 값도 다시 넣었다.
+  - 쇼케이스에서 걷기·들기·던지기·넘어지기가 정상이다. 이전 D FBX는 `ue_export/_lite_1219/D`에 있다.
+  - 남은 것: 일어날 때 바닥 잠김(기존). A·B·C도 같은 방식으로 할지는 진우가 정한다.
+
+## D 경량화본 비교 (2026-12-19, Claude, 조사만)
+- 진우가 외부에 맡긴 `E:\ETC\Courier_D_AnimSet_v03_fix.blend`를 원본(30.2만)·내 게임용(9.7만)과 비교했다. 문서는 `Docs/DevLog/2026-12-19_courier-d-fix-compare.md`, 도구는 `scratch/dfix/`.
+- fix는 손으로 다시 짠 로우폴리다(보이는 메시 1.7만, 새 파츠 9,752). 그물이 깔끔하고 모양 오차는 대부분 1cm 아래다.
+- 게임에 바로 쓸 수는 없다:
+  - 뼈대가 지워졌고 새 파츠에는 가중치와 재질이 없다.
+  - UV는 기본 큐브 UV가 늘어난 것이라 쓸 수 없다.
+  - 변환값이 적용되지 않았고, 이름은 기본 이름(`Cube.00x`)이다.
+  - 신발 상판은 원본을 적용한 메시라 아직 무겁고, 오른쪽 커프스가 두 겹이다.
+  - 모자가 2.7cm 올라갔고 챙이 평판이 됐다. 단추와 리벳은 삭제됐다.
+
+## B·C·D 게임 연결 (2026-12-15, Claude, 빌드·게임 확인 완료, 커밋 안 함)
+진우: 창고에서 직접 고르기, 1인칭 팔은 캐릭터마다. 빌드는 "너가 해줘"라고 해서 Claude가 했다.
+- C++:
+  - 새 `Player/CourierLookDefinition.h`(`UCourierLookDefinition`: 메시, 1인칭 팔, 어깨 위치, 클립, 걷기·달리기 클립 속도).
+  - `FCourierUpgradeState::CourierLook`(복제·맵 이동 유지, `ResetRun`에도 남음).
+  - `AWeirdPackageCharacter::CourierLooks`/`ApplyCourierLook`/`GetCourierLook`: 메시를 바꾸면 애니 인스턴스가 새로 시작하고, `UCourierAnimInstance::ApplyLookClips`가 그 캐릭터 클립을 읽는다(같은 뼈대일 때만).
+  - `UCourierStatsComponent::SetCourierLook`(서버). 새 `Gameplay/Shop/CourierWardrobe.h/.cpp`([E] 누를 때마다 A1→B→C→D 순서로 바뀜).
+  - 자동 테스트 `-WPLookShot`(단독 실행: 네 캐릭터를 차례로 입고 파랗게 염색, 정면과 1인칭 촬영, `scratch/fpshots/look_N_*`).
+- 에셋 (완료):
+  - 물리 에셋 `Courier<X>/PA_Courier_<X>`(`configure_courier_bcd_physics.py`, 몸체 18~20개).
+  - 1인칭 팔 `Courier<X>/FP/SK_Courier_<X>_FPArms`(`scratch/ue_export/export_courier_fparms.py` → `run_courier_bcd_fparms_editor.py`).
+  - 둘 다 `run_courier_bcd_import_editor.py`가 가져온 뒤 자동으로 다시 만든다.
+- 빌드 뒤 `configure_courier_looks.py`(SUCCESS)로 다음을 만들었다:
+  - `CourierLooks/DA_CourierLook_<X>` 4개와 `BP_DeliveryCharacter.CourierLooks`
+  - 창고 입구 벽(-1470, -640)의 옷장 `CW_Wardrobe`와 안내판 `CW_Sign`(`WH_*`가 아니라서 창고 재구성 스크립트가 지우지 않는다)
+- `-game -WPLookShot`으로 확인했다. 네 캐릭터 모두 메시·애니·1인칭 팔·물리 에셋이 바뀌고 염색도 다시 입혀졌다. 일지는 `Docs/DevLog/2026-12-15_couriers-in-game.md`.
+- 게임 테스트(`Docs/DevLog/2026-12-15_couriers-test.md`, Claude가 빌드 2회 더 함): 호스트+클라이언트 쇼케이스로 A1·B·C·D가 걷기·달리기·들기·던지기·넘어지기·일어나기를 끝까지 했다. 복제도 확인했다.
+  - 들기: 팔이 짧아(어깨~손목 B 45, C 28, D 35cm, A1 62cm) 손이 손잡이에서 25~45cm 떨어져 있었다.
+    - 데이터 에셋에 `CarryReach`/`CarryReachPivotForward`/`MaxArmStretch`/`FirstPersonArmStretch`를 추가하고, 늘어나는 한도를 B 1.5/2.4, C 2.3/3.0, D 1.9/2.8배로 정했다(`configure_courier_look_carry.py`).
+    - 3인칭 거리는 15/23/19cm가 됐다(A1 9). 1인칭 B는 들 때 손이 화면에 거의 안 보인다.
+  - 래그돌: B 머리 캡슐 반지름을 1.25배로 넓혔다(`configure_courier_bcd_physics.py` `HEAD_WIDEN`).
+    - **남은 문제**: B·D가 일어나는 순간 바닥 아래로 잠긴다. 누워 있는 동안은 바닥 위다.
+    - 의심: `EndCourierRagdoll`의 스냅샷 + `RecoverBlend`(로컬 공간 섞기). A1에만 루트와 골반 사이에 `a1_rig` 뼈가 있다.
+  - 도구: `-WPCourierLook=N`, 쇼케이스 끝의 던지기·넘어뜨리기, `scratch/run_look_tests.ps1`, `scratch/pick_sheet.ps1`. ffmpeg는 `E:\unreal\.wp-claude\tools\ffmpeg\...\bin\ffmpeg.exe`에 있다.
+- 잰 값: 걷기/달리기 발 속도 B 127/308, C 105/259, D 120/295 cm/s(클립당 한 걸음). 클립 속도는 A1처럼 1.75배/1.5배로 정했다. 어깨(언리얼 메시 공간)는 B (0,16.1,97.9), C (-1.7,28.8,95), D (2.1,36,106)이고 A1은 (0,32,119.5)다.
+- 아직 안 맞춘 것: 카메라 높이, 들기 거리, 손 IK 값 등 A1 기준 수치(캐릭터마다 다를 수 있음).
+
+## B·C·D 유니폼 염색 재질 (2026-12-15, Claude, 커밋 안 함)
+- B·C·D 슬롯이 이제 A1 재질(`CourierA1/V03/<슬롯>`, 색은 `Param`)을 쓴다. 몸만 `Courier<X>/MI_<X>_BodyColor`(부모 A1 몸 재질, 원래 몸 색)다. 매점 염색(`ApplyShopLook`, 슬롯 `CUSTOM_UniformColor`에 `Param`)이 네 캐릭터 모두 먹는 것을 에디터에서 확인했다. 일지는 `Docs/DevLog/2026-12-15_courier-uniform-dye.md`.
+- `Content/Python/configure_courier_bcd_materials.py`가 한다. `run_courier_bcd_import_editor.py`가 가져온 뒤 자동으로 부르니, 다시 가져와도 유지된다. 색이 원래와 같은지 다시 읽어 확인하고, 틀리면 저장하지 않는다.
+- 주의(UE Python): 재질에 없는 파라미터를 `get_material_instance_vector_parameter_value`로 물으면 오류 없이 검정을 준다. `get_vector_parameter_names`로 먼저 확인할 것.
+- 조사용(읽기 전용) `audit_courier_uniform.py`, `audit_courier_uniform_a1.py`. 커맨드릿이 DONE 뒤에 안 끝나면 직접 멈춘다.
+- 게임 안 확인은 아직이다(플레이어가 A1 고정). 남은 B·C·D 일: 게임 연결, 물리 에셋, 1인칭 팔.
+
+## B·C·D 점검 + 발표 자료 (2026-12-10, Claude, 커밋 안 함)
+- 발표용 기능 정리: `Docs/발표_기능정리.md` (기능별 요점 + 코드 위치 `파일:줄 함수`). 줄 번호는 12-10 기준.
+- B·C·D 점검(`Content/Python/audit_couriers.py`, 로그 `Saved/Logs/AuditCouriers.log`. 커맨드릿이 끝나고도 종료 안 해서 직접 멈춤):
+  - 뼈 이름은 A1과 같다(`a1_rig`만 없음, 코드에서 안 씀). 애니 28개씩, 게임이 쓰는 동작은 다 있다.
+  - 정점 B 66만, C 35만, D 30만. 재질은 FBX 기본이라 유니폼 색 `Param`이 없다. 물리 에셋과 1인칭 팔이 없다. 메시·애니 경로가 A1로 고정(`CourierAnimInstance.cpp:494~512`, `WeirdPackageCharacter.cpp:74`).
+- "팔 올리면 옷 찢어짐"은 **미리보기 조명 탓**이었다(`Docs/DevLog/2026-12-10_courier-vest-check.md`). 내민 팔의 그림자가 아래가 검은 하늘 때문에 새까맣게 나왔다. 무조명·창고 맵에서는 멀쩡하다. 고친 것 없음.
+  - 확인 도구 `scratch/vest_fix/ue_check.py`(A1 같이 세우기, 무조명, `UEC_CMDS`, `UEC_MAP`), `render_pose.py`(Blender, `RP_CULL=1`).
+- **정점 줄이기 완료**(`Docs/DevLog/2026-12-10_courier-lite.md`). B 66만→9.4만, C 35만→12만, D 30만→9.7만. `SK_Courier_B.uasset` 150MB→22MB(전에는 GitHub 100MB 한도를 넘었다).
+  - `scratch/ue_export/export_courier_fbx.py`가 이제 `courier_lite.py`를 불러 메시를 줄인 뒤 내보낸다. 기본값은 `LITE_BUDGET=4000`이고 0이면 원본 그대로 내보낸다. 서브디비전 단계를 낮추고, Un-Subdivide와 Collapse를 쓴다. 1만 이하 부품은 그대로 둔다. 가중치는 유지된다. 메시를 내보낸 뒤에는 모디파이어를 끈다(안 끄면 애니 굽기가 끝나지 않음).
+  - 다시 가져와서 SUCCESS가 나왔다. 원본 FBX는 `scratch/ue_export/_full_1210/`에 있다. 남은 흠은 C가 팔을 접을 때 어깨 안쪽의 작은 주름이다(게임 거리에서는 안 보임).
+  - 주의: 이 캐릭터들은 블렌더에서 앞이 +X, 좌우가 Y다.
+
+## 캐릭터 B·C·D 언리얼 가져오기 (2026-12-10, Claude, 커밋 안 함)
+- 블렌더 원본: `E:/unreal/.wp-claude/scratch/courier_b|c|d/` (B 애니 v03, C 애니 v09, D 모델 v47·애니 v03). 과정은 `Docs/DevLog/2026-12-06_courier-c.md`, `2026-12-09_courier-b-check.md`, `2026-12-09_courier-d.md`, `2026-12-10_couriers-unreal.md`.
+- 내보내기 `scratch/ue_export/export_courier_fbx.py` → `run_courier_bcd_import_editor.py`(에디터 실행, `COURIERS=B,C,D`로 골라 다시 가져오기) → `/Game/Character/Courier<X>/SK_Courier_<X>` + `Anims/AN_<X>_<클립>` 28개씩.
+- 모두 A1과 같은 뼈 이름 21개, 기본 자세 T 포즈, 앞 +X, 키 168cm. 캐릭터마다 자기 뼈대.
+- 확인용 렌더 `run_courier_bcd_preview_editor.py`(-ExecCmds="py ..."). 주의: 시뮬레이트 중 `load_asset`은 None을 준다(미리 불러둘 것). 캡처한 프레임에 바로 저장하면 이전 그림이 나온다(몇 프레임 기다릴 것). `run_courier_preview_editor.py`(A1)에도 같은 문제가 있다.
+- 남은 것: 게임 연결(플레이어는 아직 A1, `UCourierAnimInstance`가 A1 클립 사용), 물리 에셋, D 겨드랑이 어두운 곳 확인. (면 수 줄이기 12-10, 유니폼 염색 재질 12-15 완료)
+
 ## 현재 진행 중: 트럭 ↔ 배달 루프 연결 (2026-11-04)
 
 사용자 그림: 차고지(창고)에서 트럭 선반에 택배를 싣고 출발 → **배송 맵**(시드 생성 동네: 빌라 1 + 주택 여러 채)에서 트럭과 함께 시작 → 트럭 몰고 다니며 배달 → 트럭 시작 지점 = 차고지 복귀 지점 = 종료 존 + 복귀 투표.
@@ -622,9 +769,9 @@
     - 주문, 상자, 적용, 맵 이동 뒤 유지, 수당 정산이 모두 맞았다.
   - 남은 것
     - PIE에서 직접 확인: 단말기 [E], 마우스 주문, 상자 열기, 스태미나 바닥, [H] 회복.
-    - 단말기와 상자 모양은 임시다.
+    - ~~단말기와 상자 모양은 임시다.~~ → 12-09 자판기·플라스틱 통.
     - 2단계 품목: 손수레, 완충재, 테이프, 밝은 손전등, 평점 보험, 주소 스티커, 꾸미기.
-    - L_MainMenu(창고 복사본)에는 상점 코너가 없다.
+    - ~~L_MainMenu(창고 복사본)에는 상점 코너가 없다.~~ → 12-02에 들어감.
 
   상점 2단계(2026-11-27, 개발 일지 `2026-11-27_shop.md` 2차, PIE 전에 진우 요청으로 올림):
   - 진우가 고른 것
@@ -642,7 +789,7 @@
   - 남은 것
     - PIE에서 [1]/[2]/[G] 직접 써 보기와 색 버튼 마우스 클릭.
     - 유니폼 색이 고른 색보다 옅다(재질이 흰색과 섞는 듯).
-    - 카탈로그 8줄은 스크롤해야 다 보인다.
+    - ~~카탈로그 8줄은 스크롤해야 다 보인다.~~ → 12-09 탭 세 개(진우 선택).
     - 완충재를 감은 상자의 겉모습이 그대로다.
     - 손수레는 나중에 따로 한다.
 
@@ -742,7 +889,19 @@
   - 동네 맵 풀 외 비용 조사(12-09 완료, 바꾼 것 없음): 조용한 상태에서 base 8.5~9.7 ms, SW Lumen 10.5(더 느림), VRS 끔 9.7, 볼류메트릭 안개 끔 10.4, 빛번짐 끔 8.1, 밤 조명 끔 8.2. 모두 같은 설정 반복 차(약 1 ms) 안이라 모습 바꿀 이유 없음. 남은 렉은 PIE 탓일 가능성(개발 일지 `2026-12-09_grass-perf.md`).
     - 클라이언트만 트레이스: `$ClientExtra = "-trace=cpu,gpu,frame -statnamedevents -tracefile=…"`(서버와 같은 인자면 서버가 파일을 먼저 잡음). 분석은 `UnrealInsights.exe -OpenTraceFile=… -NoUI -AutoQuit -ExecOnAnalysisCompleteCmd="@=export.rsp"`, `TimingInsights.ExportTimerStatistics file.csv -threads=RenderThread* -startTime= -endTime= -sortBy=TotalInclusiveTime`. 측정 구간은 트레이스 시작(로그 열린 시각)부터 도착+4~12초.
     - 트레이스에서 본 것(경합 상태라 비율만): 렌더 스레드는 가시성 작업 대기(InitViews), RDG 임시 리소스 할당(매 프레임 텍스처 생성 약 13개), Lumen 장면 갱신, 프리미티브 갱신 순. GPU는 Lumen(스크린 프로브, 장면 갱신), VRS(ContrastAdaptiveShading 약 0.75 ms), 볼류메트릭 안개 순.
-- 남은 순서: 없음(다듬기 모음 끝). 커밋은 진우가 "올려줘" 할 때.
+- 12 들고 걸을 때 상자가 손에서 앞으로 빠짐 (진우 빌드 2회, 쇼케이스 측정·영상·회귀 테스트 완료, PIE 미확인, 커밋 안 함, 개발 일지 `2026-12-09_carry-hands.md`)
+  - 진우: "들고 걷거나 뛸 때 상자가 몸에서 더 멀어지면서 손에서 떨어져서 보임. 뛸 때 더 심해짐." + 벽 문제(A).
+  - 벽 문제는 11-23 16차에 이미 고쳐져 있었음(HANDOFF 6절 1번이 낡았음). 회귀 확인: 벽 끝 깊이 -2.2~2.0 cm, 관통 0. 서버 `srv_wall_body_depth` 최대값은 예전 설정에서도 3.8~52.3 cm로 튐(서버 14.4초 부근, 멈춘 상태, 원인 미확인, 이번 변경과 무관).
+  - 고친 것: `HeldPackageClearancePerSpeed` 0.03 → 0(BP는 C++ 기본값 그대로, `audit_carry_values.py`). `bAnimateCarryAfterPhysics`: 들고(수레 포함) 있는 동안 몸 메시·1인칭 팔 틱을 `TG_PostPhysics`로(`MeshDefaultTickGroup` 복원).
+  - 결과(3인칭 손-그립 평균): 뛰기 18.4 → 10.1 cm(서 있기 약 10 cm가 기본), 상자-몸 뛰기 94 → 77 cm. 1인칭 뛰기 18.6 → 11.4 cm.
+  - 시험 인자 `-WPCarrySpeedClear=`, `-WPCarryAnimEarly`. 측정 `RESULT showcase_tp_hands`·`showcase_fp_hands`(`-WPAnimShowcase`, `scratch/run_showcase.ps1`). 쇼케이스 카메라는 들고 뛰는 구간에서 벽에 가려 캐릭터를 놓침.
+- 13 매점 남은 것 (진우 빌드 3회, 자동 테스트·사진 완료, PIE 미확인, 커밋 안 함, 개발 일지 `2026-12-09_shop-props.md`)
+  - 진우가 시안 사진을 보고 고름: 단말기 C 택배 자판기, 주문 상자 C 플라스틱 통. 블렌더 `SourceArt/shop_props/build_shop_props.py`(`--variant`, `--export`), 가져오기 `run_shop_props_assets_editor.py` → `/Game/Shop/Props`(`SM_ShopVendingMachine`, `SM_ShopTote`, `MI_Shop_*`).
+  - C++: `AShopCatalogTerminal` 몸체 자판기(-70), 통 나오는 곳 (70,0,-40). `AShopItemBox` 통 메시, `ToteBody` 슬롯 `TileColor`. 맵 정리 `fix_shop_corner.py`(창고·메인 메뉴, 초록 판 삭제·재질 덮어쓰기 해제), `build_shop`도 고침.
+  - 카탈로그: 한 화면에 9줄을 넣었더니 진우가 "너무 다닥다닥" → 넉넉하게(이름 22, 설명 16, 여백 11, 판 1160×1000) 되돌리고 A 스크롤 / B 탭 사진 비교 → 진우 **B 탭**(업그레이드 / 도구 · 소모품 / 꾸미기, `TabOf`·`FillRows`·`MakeTabBar`). `-WPCatalogStyle=A`, `-WPCatalogTab=`.
+  - 메인 메뉴 맵 매점 코너는 12-02에 이미 들어가 있었음.
+  - 테스트 `-WPShopShot`에 `shop_corner`·`shop_totes` 사진. `scratch/shop_shot.ps1`.
+- 남은 순서: 없음. 커밋은 진우가 "올려줘" 할 때.
 
 ### 손수레 (빌드·에셋·자동 테스트 완료, **PIE 미확인**, 커밋함, 2026-12-02)
 - 개발 일지 `Docs/DevLog/2026-12-02_hand-cart.md`. 진우가 정한 것: 물리 수레, 매점에서 사기, 트럭에 직접 싣기, 계단은 접지 않고 알아서, 색 A(사진처럼), 동네에 두고 오거나 잃어버리면 소실.
