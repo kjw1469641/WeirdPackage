@@ -735,6 +735,17 @@ protected:
 	bool bRagdollMovementHeld = false;
 	float RagdollSavedMaxFlySpeed = 600.0f;
 	FTimerHandle RagdollAuthorityTimerHandle;
+
+	/**
+	 * "-WPRagdollProbe": logs where the limp body's bones and physics bodies are against the floor, frame by frame from
+	 * the fall until a moment after getting up (couriers B/C/D sinking into the floor, 2026-12-20). Test only.
+	 */
+	void LogRagdollProbe(const TCHAR* Phase);
+	bool bRagdollProbe = false;
+	int32 RagdollProbeFrames = 0;
+	float RagdollProbeLast = 0.0f;
+	/** Seconds since getting up while the probe still follows the recovery; -1 when not. */
+	float RagdollProbeAfterEnd = -1.0f;
 	/** The first-person arms were set up (all materials found) and may be shown to the owner. */
 	bool bFirstPersonArmsReady = false;
 	/** Index into CourierLooks shown now (INDEX_NONE = the blueprint's body). */

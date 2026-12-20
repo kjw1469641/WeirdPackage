@@ -41,6 +41,11 @@ def main():
     if not {"pelvis", "chest", "head", "thigh_L", "thigh_R"} <= names:
         log("FAILED: core bodies missing, nothing saved")
         return
+    # The body on the first bone that keeps the limp body drawn where it lies (2026-12-20).
+    import configure_courier_ragdoll_root_anchor as anchor
+    if not anchor.add(sk, pa):
+        log("FAILED: root anchor, nothing saved")
+        return
     unreal.EditorAssetLibrary.save_loaded_asset(pa, False)
     unreal.EditorAssetLibrary.save_loaded_asset(sk, False)
     log("SUCCESS")
