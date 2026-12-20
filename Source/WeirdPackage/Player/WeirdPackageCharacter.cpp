@@ -152,6 +152,20 @@ void AWeirdPackageCharacter::Tick(float DeltaSeconds)
 	{
 		UpdateRagdoll(DeltaSeconds);
 	}
+	else if (RagdollProbeAfterEnd >= 0.0f)
+	{
+		// Getting up: every frame at first, then every 0.1 s, for 1.5 s.
+		RagdollProbeAfterEnd += DeltaSeconds;
+		if (++RagdollProbeFrames <= 10 || RagdollProbeAfterEnd - RagdollProbeLast >= 0.1f)
+		{
+			RagdollProbeLast = RagdollProbeAfterEnd;
+			LogRagdollProbe(TEXT("rise"));
+		}
+		if (RagdollProbeAfterEnd > 1.5f)
+		{
+			RagdollProbeAfterEnd = -1.0f;
+		}
+	}
 
 	// Only the owner's own copy of the arms runs (and only when the body is not limp).
 	if (FirstPersonArms && bFirstPersonArmsReady)
@@ -745,6 +759,10 @@ bool AWeirdPackageCharacter::StartCourierRagdoll(float Duration, const FVector& 
 	{
 		return false;
 	}
+	LogRagdollProbe(TEXT("before"));
+	RagdollProbeFrames = 0;
+	RagdollProbeLast = 0.0f;
+	RagdollProbeAfterEnd = -1.0f;
 	RagdollElapsed = 0.0f;
 	RagdollRestTimer = 0.0f;
 	bRagdollEndRequested = false;
@@ -831,7 +849,55 @@ bool AWeirdPackageCharacter::StartCourierRagdoll(float Duration, const FVector& 
 	{
 		GetWorldTimerManager().ClearTimer(RagdollTimerHandle);
 	}
+	LogRagdollProbe(TEXT("start"));
 	return true;
+}
+
+void AWeirdPackageCharacter::LogRagdollProbe(const TCHAR* Phase)
+{
+	USkeletalMeshComponent* MeshComponent = GetMesh();
+	if (!bRagdollProbe || !MeshComponent)
+	{
+		return;
+	}
+	const FVector Pelvis = MeshComponent->GetBoneLocation(TEXT("pelvis"));
+	FHitResult Floor;
+	FCollisionQueryParams Params(SCENE_QUERY_STAT(RagdollProbe), false, this);
+	float FloorZ = -99999.0f;
+	if (GetWorld()->LineTraceSingleByChannel(Floor, Pelvis + FVector(0.0f, 0.0f, 200.0f), Pelvis - FVector(0.0f, 0.0f, 400.0f), ECC_WorldStatic, Params))
+	{
+		FloorZ = Floor.ImpactPoint.Z;
+	}
+	// Heights above the floor under the pelvis.
+	auto Bone = [&](const TCHAR* Name) { return MeshComponent->GetBoneLocation(Name).Z - FloorZ; };
+	float LowestBody = TNumericLimits<float>::Max();
+	FName LowestBone = NAME_None;
+	float PelvisBody = -99999.0f;
+	for (FBodyInstance* Body : MeshComponent->Bodies)
+	{
+		// The root anchor (AddRagdollRootAnchor) has no collision: not a body that rests on anything.
+		if (!Body || !Body->IsValidBodyInstance() || Body->InstanceBoneIndex == 0)
+		{
+			continue;
+		}
+		const FName BoneName = MeshComponent->GetBoneName(Body->InstanceBoneIndex);
+		const float Low = Body->GetBodyBounds().Min.Z - FloorZ;
+		if (Low < LowestBody)
+		{
+			LowestBody = Low;
+			LowestBone = BoneName;
+		}
+		if (BoneName == TEXT("pelvis"))
+		{
+			PelvisBody = Body->GetUnrealWorldTransform().GetLocation().Z - FloorZ;
+		}
+	}
+	const TCHAR* ProbeRole = IsLocallyControlled() ? TEXT("owner") : (HasAuthority() ? TEXT("server") : TEXT("other"));
+	UE_LOG(LogTemp, Log, TEXT("[RagdollProbe] %s %s %s t=%.2f/%.2f sim=%d floor=%.1f pelvis=%.1f pelvisBody=%.1f head=%.1f footL=%.1f footR=%.1f calfL=%.1f hand_L=%.1f lowestBody=%.1f(%s) comp=%.1f capsule=%.1f xy=(%.0f,%.0f)"),
+		*GetName(), ProbeRole, Phase, RagdollElapsed, RagdollProbeAfterEnd, MeshComponent->IsSimulatingPhysics() ? 1 : 0, FloorZ,
+		Pelvis.Z - FloorZ, PelvisBody, Bone(TEXT("head")), Bone(TEXT("foot_L")), Bone(TEXT("foot_R")), Bone(TEXT("calf_L")),
+		Bone(TEXT("hand_L")), LowestBody, *LowestBone.ToString(), MeshComponent->GetComponentLocation().Z - FloorZ,
+		GetActorLocation().Z - FloorZ, Pelvis.X, Pelvis.Y);
 }
 
 void AWeirdPackageCharacter::AcceptOwnerRagdollPosition()
@@ -852,6 +918,11 @@ void AWeirdPackageCharacter::UpdateRagdoll(float DeltaSeconds)
 		return;
 	}
 	RagdollElapsed += DeltaSeconds;
+	if (++RagdollProbeFrames <= 12 || RagdollElapsed - RagdollProbeLast >= 0.2f)
+	{
+		RagdollProbeLast = RagdollElapsed;
+		LogRagdollProbe(TEXT("limp"));
+	}
 
 	// Heavier: extra gravity on every limp body part.
 	const float ExtraGravity = GetWorld()->GetGravityZ() * (RagdollGravityScale - 1.0f);
@@ -1080,6 +1151,10 @@ void AWeirdPackageCharacter::EndCourierRagdoll()
 		bRagdolling = false;
 		return;
 	}
+	LogRagdollProbe(TEXT("end"));
+	RagdollProbeFrames = 0;
+	RagdollProbeLast = 0.0f;
+	RagdollProbeAfterEnd = 0.0f;
 	bRagdolling = false;
 	UCourierAnimInstance* Anim = Cast<UCourierAnimInstance>(MeshComponent->GetAnimInstance());
 	FPoseSnapshot Snapshot;
@@ -1125,6 +1200,7 @@ void AWeirdPackageCharacter::BeginPlay()
 	{
 		bRagdollKeepsRolling = false;
 	}
+	bRagdollProbe = FParse::Param(FCommandLine::Get(), TEXT("WPRagdollProbe"));
 	if (GetMesh())
 	{
 		MeshDefaultTickGroup = GetMesh()->PrimaryComponentTick.TickGroup;

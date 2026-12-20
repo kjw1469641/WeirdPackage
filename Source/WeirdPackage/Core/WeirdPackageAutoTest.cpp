@@ -397,8 +397,45 @@ void UWeirdPackageAutoTestSubsystem::TickServerShowcase(float DeltaTime)
 	{
 		// 600 cm off, 40 degrees right of the way the client faced at the start, following it (the front shows going
 		// out and carrying; the back shows running back).
-		const FVector Target = Client->GetActorLocation() + FVector(0.0f, 0.0f, 10.0f);
-		const FVector CameraLocation = Target + FRotator(0.0f, ShowcaseFacingYaw + 40.0f, 0.0f).Vector() * 600.0f + FVector(0.0f, 0.0f, 90.0f);
+		// Limp, it looks at the body itself (the capsule only follows it on the owner).
+		const FVector Target = Client->IsRagdolling()
+			? Client->GetMesh()->GetBoneLocation(TEXT("pelvis")) + FVector(0.0f, 0.0f, 20.0f)
+			: Client->GetActorLocation() + FVector(0.0f, 0.0f, 10.0f);
+		// A wall in between (B/C/D run further and the camera ended up behind the warehouse wall, 2026-12-19): film from
+		// another side that is clear (right, left, then behind), keeping a side as long as it stays clear.
+		static float SideYaw = 40.0f;
+		FCollisionQueryParams WallParams(SCENE_QUERY_STAT(ShowcaseCamera), false, Client);
+		WallParams.AddIgnoredActor(ShowcaseCamera.Get());
+		auto CameraAt = [&](float Side, float& OutClear)
+		{
+			const FVector Want = Target + FRotator(0.0f, ShowcaseFacingYaw + Side, 0.0f).Vector() * 600.0f + FVector(0.0f, 0.0f, 90.0f);
+			FHitResult Wall;
+			if (GetWorld()->LineTraceSingleByObjectType(Wall, Target, Want, FCollisionObjectQueryParams(ECC_WorldStatic), WallParams)
+				&& Wall.bBlockingHit)
+			{
+				OutClear = Wall.Distance;
+				return Wall.Location + (Target - Want).GetSafeNormal() * 30.0f;
+			}
+			OutClear = TNumericLimits<float>::Max();
+			return Want;
+		};
+		float Clear = 0.0f;
+		FVector CameraLocation = CameraAt(SideYaw, Clear);
+		if (Clear < 400.0f)
+		{
+			float BestClear = Clear;
+			for (const float Side : { 40.0f, -40.0f, 140.0f, -140.0f })
+			{
+				float SideClear = 0.0f;
+				const FVector Location = CameraAt(Side, SideClear);
+				if (SideClear > BestClear)
+				{
+					BestClear = SideClear;
+					SideYaw = Side;
+					CameraLocation = Location;
+				}
+			}
+		}
 		ShowcaseCamera->SetActorLocationAndRotation(CameraLocation, (Target - CameraLocation).Rotation());
 	}
 	if (ShowcaseTime - ShowcaseLastLog >= 1.0f)

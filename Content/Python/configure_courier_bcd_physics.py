@@ -48,6 +48,11 @@ def make(x):
         log("{} FAILED: core bodies missing {}".format(x, sorted(CORE - names)))
         return None
     widen_head(x, pa)
+    # The body on the first bone that keeps the limp body drawn where it lies (2026-12-20).
+    import configure_courier_ragdoll_root_anchor as anchor
+    if not anchor.add(sk, pa):
+        log("{} FAILED: root anchor".format(x))
+        return None
     return sk, pa
 
 
