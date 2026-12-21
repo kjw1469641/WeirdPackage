@@ -56,6 +56,20 @@ public:
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Carry", meta = (ClampMin = "0.0", ClampMax = "3.0"))
 	float FirstPersonArmStretch = 0.0f;
 
+	/**
+	 * Short arms (2026-12-21, C's 28 cm arm met the grips 31 cm short): the side grips move this far (cm) from the box's
+	 * middle toward the carrier, and the box is held this much lower than A1 holds it. 0 = A1's.
+	 */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Carry", meta = (ClampMin = "0.0"))
+	float CarryGripPullBack = 0.0f;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Carry", meta = (ClampMin = "0.0"))
+	float CarryHoldDrop = 0.0f;
+
+	/** This body's front by height (X = cm from the feet, Y = cm in front of the capsule axis); empty = A1's (AWeirdPackageCharacter::BodyFrontProfile). */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Carry")
+	TArray<FVector2D> BodyFrontProfile;
+
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Clips") TObjectPtr<UAnimSequenceBase> IdleAnimation;
 	/** 8 directions in UCourierAnimInstance's order: F, FL, L, BL, B, BR, R, FR. */
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Clips") TArray<TObjectPtr<UAnimSequenceBase>> WalkAnimations;

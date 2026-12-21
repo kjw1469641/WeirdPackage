@@ -193,9 +193,10 @@ public:
 	/**
 	 * Current, visible package pose; hand IK must follow this instead of an unreplicated target anchor.
 	 * bForceLowSideGrip uses the low side grips on a small box too (held overhead).
+	 * PullBack moves both grips this far (cm) toward the carrier along the box, for short arms (courier looks).
 	 */
 	UFUNCTION(BlueprintPure, Category = "Package|Carry")
-	bool GetHandGripWorldTransforms(FTransform& LeftGrip, FTransform& RightGrip, bool bForceLowSideGrip = false) const;
+	bool GetHandGripWorldTransforms(FTransform& LeftGrip, FTransform& RightGrip, bool bForceLowSideGrip = false, float PullBack = 0.0f) const;
 
 	/**
 	 * Side grips for the owner's first-person arms, where a camera behind and above the box can see them: TopInset cm

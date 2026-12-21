@@ -530,6 +530,17 @@ protected:
 	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "Interaction|Carry", meta = (ClampMin = "0.0"))
 	float CarryReachPivotForwardHigh = 15.0f;
 
+	/** Short arms: the side grips sit this far (cm) toward the carrier from the box's middle (set by the courier look). */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "Interaction|Carry", meta = (ClampMin = "0.0"))
+	float CarryGripPullBack = 0.0f;
+
+	/** Short bodies: the box is held this much (cm) lower than PackageCarryDownOffset puts it (set by the courier look). */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "Interaction|Carry", meta = (ClampMin = "0.0"))
+	float CarryHoldDrop = 0.0f;
+
+	/** The held box's grips for this carrier (its look's grip pull-back), world space. */
+	bool GetCarryGripWorldTransforms(FTransform& LeftGrip, FTransform& RightGrip) const;
+
 	/**
 	 * Throw: the box first goes up and back over the head with the arms (offset from the hold point, cm, X along the
 	 * view, Z up), then forward, and leaves the hands at ThrowReleaseTime, matching AN_A1_Throw.
@@ -758,6 +769,9 @@ protected:
 	FVector DefaultCarryShoulderOffset = FVector::ZeroVector;
 	float DefaultCarryReach = 0.0f;
 	float DefaultCarryReachPivotForward = 0.0f;
+	float DefaultCarryGripPullBack = 0.0f;
+	float DefaultCarryHoldDrop = 0.0f;
+	TArray<FVector2D> DefaultBodyFrontProfile;
 	bool bCourierLookDefaultsSaved = false;
 
 

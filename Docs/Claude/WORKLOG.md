@@ -5,6 +5,16 @@
 
 ---
 
+## C 들기 손 거리 고침 + 캐릭터별 몸 앞면 (2026-12-21, Claude, 진우 요청으로 Claude가 빌드, 게임 확인 완료, 커밋 안 함)
+- 원인: 상자가 몸에 박히지 않게 하는 몸 앞면 표(`BodyFrontProfile`)가 C++에 A1 것(배 40cm) 하나뿐이었다. 그래서 B·C·D도 상자를 A 배 앞까지 밀어 들었다. 게다가 C는 팔이 28cm(A 62)인데 상자를 A 높이에, 손잡이는 상자 옆면 가운데에 잡았다.
+- 고침(C++): `UCourierLookDefinition`에 `CarryGripPullBack`(손잡이를 몸 쪽으로), `CarryHoldDrop`(상자 낮춤), `BodyFrontProfile`(비면 A 것). `ADeliveryPackage::GetHandGripWorldTransforms`에 `PullBack` 인자를 넣었다. 손 IK·손 닿는 거리·테스트 측정은 `AWeirdPackageCharacter::GetCarryGripWorldTransforms` 하나로 통일했다. 시험용 인자 `-WPCarryGripBack= -WPCarryHoldDrop= -WPCarryReach= -WPCarryPivot= -WPCarryA1Front`.
+- 데이터: `Content/Python/data/courier_body_front.json`(Blender로 잰 A·B·C·D 몸 앞면, `scratch/carry/body_front.py`, `make_profiles.py`). `configure_courier_look_carry.py`가 B·C·D DA에 넣는다. C 값: 손 닿는 거리 34, 회전 중심 30, 당김 16, 낮춤 32(진우가 시안 2를 고름). SUCCESS. 이전 DA는 `E:\unreal\.wp-claude\backup\look_1221`.
+- 확인(쇼케이스 4명, 3인칭 들고 걷기 손~손잡이): A 11→10, B 19→11, C 31→14, D 20→15cm. 1인칭 걷기: A 12, B 16, C 28, D 18.
+- 팔 늘어남 측정(진우 "팔은 많이 늘어나는거야?"): 쇼케이스 결과에 `arm_stretch`(위팔+아래팔 길이 / 원래 길이)를 넣었고, 시험용 `-WPArmStretch=`(3인칭 상한)도 만들었다. 다시 빌드했다. 들고 걸을 때 실제 비율은 3인칭 A 1.05, B 1.17, C 1.38, D 1.47배, 1인칭 A 1.22, B 1.44, C 1.99, D 1.89배다. C 상한을 2.3에서 1.6으로 낮추면 실제 1.29배에 손 거리 17→18cm, 1.3이면 1.15배에 22cm, 1.0이면 26cm다. 3인칭은 상자가 아래팔을 가려서 거의 티가 안 난다.
+- 3인칭 팔 늘림 1.3배 이하(진우: 1인칭은 플레이어가 모르니 괜찮고, 다른 플레이어가 보는 3인칭만 1.3배 이하로): `MaxArmStretch`를 C 2.3→1.6, D 1.9→1.4로 낮췄다(`configure_courier_look_carry.py`, SUCCESS). 1인칭 한도는 그대로다. 결과: C 실제 최대 1.30배, 걷기 손 거리 19cm. D 1.25배, 24cm. D를 1.6으로 하면 1.37배라 기준을 넘었다. 1.4는 옆에서 봐도 차이가 거의 없어서 진우가 골랐다.
+- 남은 것: C 1인칭 28cm(1인칭 팔은 2배 늘어남), C 잡은 직후 서 있을 때 39cm.
+- 일지 `Docs/DevLog/2026-12-21_courier-carry-hands.md`.
+
 ## 넘어질 때 바닥 잠김 고침 (2026-12-20, Claude, 진우 요청으로 Claude가 빌드, 게임 확인 완료, 커밋 안 함)
 - 원인: 네 캐릭터 뼈대 맨 위 뼈(B·C·D `root`, A `A1_Rig`)에 100배 크기가 있다. 엔진 `PerformBlendPhysicsBones`가 그 크기로 두 번 나눠서, 래그돌 중 보이는 몸이 물리 몸체보다 골반 높이만큼 발 쪽으로 밀려 그려졌다(바닥 아래로 들어가 보임, 일어날 때도 그 자세에서 시작). 물리 몸체 자체는 바닥 위였다.
 - 고침: 맨 위 뼈에 충돌 없는 작은 몸체(구 3cm, 1kg)를 골반에 완전 고정(`UCourierEditorTools::AddRagdollRootAnchor`, `configure_courier_ragdoll_root_anchor.py`). PA 4개 적용, 이전은 `E:\unreal\.wp-claude\backup\pa_1220`. PA 생성 스크립트 두 개도 끝에 붙인다.
@@ -160,7 +170,7 @@
 - 확인용 렌더 `run_courier_bcd_preview_editor.py`(-ExecCmds="py ..."). 주의: 시뮬레이트 중 `load_asset`은 None을 준다(미리 불러둘 것). 캡처한 프레임에 바로 저장하면 이전 그림이 나온다(몇 프레임 기다릴 것). `run_courier_preview_editor.py`(A1)에도 같은 문제가 있다.
 - 남은 것: 게임 연결(플레이어는 아직 A1, `UCourierAnimInstance`가 A1 클립 사용), 물리 에셋, D 겨드랑이 어두운 곳 확인. (면 수 줄이기 12-10, 유니폼 염색 재질 12-15 완료)
 
-## 현재 진행 중: 트럭 ↔ 배달 루프 연결 (2026-11-04)
+## 트럭 ↔ 배달 루프 연결 (2026-11-04 시작, ③-6까지 2026-11-10에 끝남. 전체 흐름 PIE 확인은 진우)
 
 사용자 그림: 차고지(창고)에서 트럭 선반에 택배를 싣고 출발 → **배송 맵**(시드 생성 동네: 빌라 1 + 주택 여러 채)에서 트럭과 함께 시작 → 트럭 몰고 다니며 배달 → 트럭 시작 지점 = 차고지 복귀 지점 = 종료 존 + 복귀 투표.
 - 빌라: 같은 맵 안에 외부/내부(크기 다름)를 두고 지금처럼 입구 포털로 연결.
@@ -1384,7 +1394,7 @@
 
 | # | 내용 | 상태 |
 |---|---|---|
-| 2 | 트럭과 배달 루프 연결 | **진행 중** (위 "현재 진행 중" ①② 완료, ③④ 남음) |
+| 2 | 트럭과 배달 루프 연결 | **끝남** (①②③ 완료, ④ 종료 존은 ③-6에서 트럭 옆으로. 2026-11-10) |
 | 3 | 짐 실은 채 주행하면 택배가 물리로 굴러다녀 파손됨. 화물 고정 장치 없음 | **의도적 보류** |
 | 5 | 엔진 토크 커브가 `OffroadCar_TorqueCurve`. BP 설명 문구도 오프로드 그대로 | **의도적 유지** (엔진 새로 만들기 어려움) |
 | 7 | 좌석별 하차 위치. `ExitPoint` z=80이 캡슐 반높이(88)보다 낮아 첫 검사가 늘 실패하고, 예비 위치가 항상 `+Right`(조수석 쪽)였음 | **수정 (2026-11-03, 빌드+BP 적용, PIE 미확인).** 운전자 `ExitPoint` (100,-155,110), 조수석 `PassengerExitPoint` (100,155,110), 짐칸 좌석 2·3 `CargoExitPoint` (-400,0,110). 막혀 있으면 다른 하차 지점 순서로 시도 |
@@ -1393,7 +1403,7 @@
 
 ## 남은 이슈 (프로젝트 전반)
 
-- 디버그 화면 출력 플래그가 기본으로 켜져 있다. 플레이테스트 전에 끌 것.
+- ~~디버그 화면 출력 플래그가 기본으로 켜져 있다.~~ 2026-11-26에 기본 false로 바꿈.
 - 레거시 필드가 남아 있다: `MandatoryOrderCandidates` / `OptionalOrderCandidates`, `PackagePhysicsHandle`, `bAutoRestartRoundOnEnd`, `PreselectedOptionalOrderIds`. `VillaGenerationDefinition`에 트리 방식과 층 방식(MinFloors, LobbyModules 등) 설정이 같이 있다.
 - `AWeirdPackageGameState::TryEndDeliveryRound`는 필수 택배가 빠져도 `SucceedDelivery()`를 호출한다 (페널티만 적용). 결과 UI에서 헷갈릴 수 있다.
 - 메시지 포맷 경고: `"평점 {0:+0.0;-0.0;0.0}"`. FText는 이 숫자 포맷을 지원하지 않는다 (LogTextFormatter Warning).

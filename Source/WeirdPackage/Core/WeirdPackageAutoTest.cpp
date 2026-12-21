@@ -25,6 +25,7 @@
 #include "WeirdPackage/Player/CourierAnimInstance.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "Engine/SkeletalMesh.h"
+#include "AnimationRuntime.h"
 #include "PhysicsEngine/PhysicsAsset.h"
 #include "UnrealClient.h"
 #include "Misc/App.h"
@@ -163,10 +164,36 @@ namespace
 	 */
 	struct FCarryHandStats
 	{
-		double Sum[3][3] = {};
-		float Max[3][3] = {};
+		double Sum[3][4] = {};
+		float Max[3][4] = {};
 		int32 Count[3] = {};
 	};
+
+	/**
+	 * How far an arm is stretched (2026-12-21, 진우: "팔은 많이 늘어나는거야?"): upper arm + forearm length now over
+	 * their length in the reference pose (1 = not stretched; the hand IK may stretch up to MaxArmStretch).
+	 */
+	float ArmStretchRatio(const USkeletalMeshComponent* Mesh, FName HandBone)
+	{
+		const USkeletalMesh* Asset = Mesh ? Mesh->GetSkeletalMeshAsset() : nullptr;
+		const FName Lower = Asset ? Mesh->GetParentBone(HandBone) : NAME_None;
+		const FName Upper = Lower.IsNone() ? NAME_None : Mesh->GetParentBone(Lower);
+		if (Upper.IsNone())
+		{
+			return 0.0f;
+		}
+		const FReferenceSkeleton& Ref = Asset->GetRefSkeleton();
+		const FVector Scale = Mesh->GetComponentScale();
+		auto RefPos = [&](FName Bone)
+		{
+			const int32 Index = Ref.FindBoneIndex(Bone);
+			return Index == INDEX_NONE ? FVector::ZeroVector : FAnimationRuntime::GetComponentSpaceTransformRefPose(Ref, Index).GetLocation() * Scale;
+		};
+		const double RefLength = FVector::Dist(RefPos(Upper), RefPos(Lower)) + FVector::Dist(RefPos(Lower), RefPos(HandBone));
+		const double Length = FVector::Dist(Mesh->GetSocketLocation(Upper), Mesh->GetSocketLocation(Lower))
+			+ FVector::Dist(Mesh->GetSocketLocation(Lower), Mesh->GetSocketLocation(HandBone));
+		return RefLength > 1.0 ? static_cast<float>(Length / RefLength) : 0.0f;
+	}
 
 	// Held: the carrier's held box (NetworkHeldComponent is protected; the subsystem, a friend, passes it in).
 	void MeasureCarryHands(const AWeirdPackageCharacter* Courier, const UPrimitiveComponent* Held, bool bFirstPerson, FCarryHandStats& Stats)
@@ -197,8 +224,9 @@ namespace
 			const FVector Hand = Mesh->GetSocketLocation(Bone);
 			return static_cast<float>(FMath::Min(FVector::Dist(Hand, GripL.GetLocation()), FVector::Dist(Hand, GripR.GetLocation())));
 		};
-		const float Values[3] = { HandGap(TEXT("hand_L")), HandGap(TEXT("hand_R")), static_cast<float>(ToBox.Size()) };
-		for (int32 Index = 0; Index < 3; ++Index)
+		const float Stretch = 0.5f * (ArmStretchRatio(Mesh, TEXT("hand_L")) + ArmStretchRatio(Mesh, TEXT("hand_R")));
+		const float Values[4] = { HandGap(TEXT("hand_L")), HandGap(TEXT("hand_R")), static_cast<float>(ToBox.Size()), Stretch };
+		for (int32 Index = 0; Index < 4; ++Index)
 		{
 			Stats.Sum[Gait][Index] += Values[Index];
 			Stats.Max[Gait][Index] = FMath::Max(Stats.Max[Gait][Index], Values[Index]);
@@ -213,10 +241,11 @@ namespace
 		for (int32 Gait = 0; Gait < 3; ++Gait)
 		{
 			const int32 N = FMath::Max(1, Stats.Count[Gait]);
-			Out += FString::Printf(TEXT(" %s(n=%d hand_L %.1f/%.1f hand_R %.1f/%.1f box_from_body %.1f/%.1f)"), Names[Gait], Stats.Count[Gait],
-				Stats.Sum[Gait][0] / N, Stats.Max[Gait][0], Stats.Sum[Gait][1] / N, Stats.Max[Gait][1], Stats.Sum[Gait][2] / N, Stats.Max[Gait][2]);
+			Out += FString::Printf(TEXT(" %s(n=%d hand_L %.1f/%.1f hand_R %.1f/%.1f box_from_body %.1f/%.1f arm_stretch %.2f/%.2f)"), Names[Gait], Stats.Count[Gait],
+				Stats.Sum[Gait][0] / N, Stats.Max[Gait][0], Stats.Sum[Gait][1] / N, Stats.Max[Gait][1], Stats.Sum[Gait][2] / N, Stats.Max[Gait][2],
+				Stats.Sum[Gait][3] / N, Stats.Max[Gait][3]);
 		}
-		return Out + TEXT(" (avg/max cm)");
+		return Out + TEXT(" (avg/max cm, arm_stretch x)");
 	}
 }
 
@@ -1151,7 +1180,7 @@ void UWeirdPackageAutoTestSubsystem::TickServerWarehouse(float DeltaTime)
 				if (const ADeliveryPackage* HeldPackage = Cast<ADeliveryPackage>(Held->GetOwner()))
 				{
 					FTransform GripA, GripB;
-					if (HeldPackage->GetHandGripWorldTransforms(GripA, GripB, Client->IsCarryingLowSideGrip()) && Client->GetMesh())
+					if (Client->GetCarryGripWorldTransforms(GripA, GripB) && Client->GetMesh())
 					{
 						const FVector HandL = Client->GetMesh()->GetSocketLocation(TEXT("hand_L"));
 						const FVector HandR = Client->GetMesh()->GetSocketLocation(TEXT("hand_R"));
@@ -1780,7 +1809,7 @@ void UWeirdPackageAutoTestSubsystem::TickClientWarehouse(float DeltaTime)
 			const ADeliveryPackage* Box = Cast<ADeliveryPackage>(Held->GetOwner());
 			if (Box)
 			{
-				Box->GetHandGripWorldTransforms(GripA, GripB, Me->IsCarryingLowSideGrip());
+				Me->GetCarryGripWorldTransforms(GripA, GripB);
 			}
 			auto M = [&MeshWorld](const FVector& W) { return Vec(MeshWorld.InverseTransformPosition(W)); };
 			Log(FString::Printf(TEXT("DEBUG_UP raw=%s reached=%s cleared=%s box=%s shoulderL=%s shoulderR=%s gripA=%s gripB=%s handL=%s handR=%s"),

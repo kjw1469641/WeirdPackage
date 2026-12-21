@@ -59,7 +59,7 @@ ADeliveryPackage::ADeliveryPackage()
 	CushionStrapMaterial = StrapMaterial.Object;
 }
 
-bool ADeliveryPackage::GetHandGripWorldTransforms(FTransform& LeftGrip, FTransform& RightGrip, bool bForceLowSideGrip) const
+bool ADeliveryPackage::GetHandGripWorldTransforms(FTransform& LeftGrip, FTransform& RightGrip, bool bForceLowSideGrip, float PullBack) const
 {
 	LeftGrip = FTransform::Identity;
 	RightGrip = FTransform::Identity;
@@ -75,13 +75,18 @@ bool ADeliveryPackage::GetHandGripWorldTransforms(FTransform& LeftGrip, FTransfo
 		PackageMesh->GetLocalBounds(Min, Max);
 		const FVector Center = (Min + Max) * 0.5;
 		const FTransform& MeshWorld = PackageMesh->GetComponentTransform();
+		const FVector Scale = MeshWorld.GetScale3D().GetAbs().ComponentMax(FVector(UE_KINDA_SMALL_NUMBER));
+		// Short arms grip nearer the carrier (-X), never closer than a hand's width to the near edge.
+		auto PullGripBack = [&](double GripX)
+		{
+			return PullBack > 0.0f ? FMath::Max(Min.X + 4.0 / Scale.X, GripX - PullBack / Scale.X) : GripX;
+		};
 		if (UsesLowSideGrip() || bForceLowSideGrip)
 		{
 			// On the side faces near the bottom, toward the far end (the box is carried with +X along the view).
-			const FVector Scale = MeshWorld.GetScale3D().GetAbs().ComponentMax(FVector(UE_KINDA_SMALL_NUMBER));
 			const double Depth = (Max.X - Min.X) * Scale.X;
 			const double Height = (Max.Z - Min.Z) * Scale.Z;
-			const double GripX = Min.X + FMath::Min<double>(Depth * LowGripDepthFraction, LowGripMaxDepth) / Scale.X;
+			const double GripX = PullGripBack(Min.X + FMath::Min<double>(Depth * LowGripDepthFraction, LowGripMaxDepth) / Scale.X);
 			const double GripZ = Min.Z + FMath::Min<double>(LowGripHeight, Height * LowGripMaxHeightFraction) / Scale.Z;
 			const double Outset = LowGripOutset / Scale.Y;
 			LeftGrip.AddToTranslation(MeshWorld.TransformVector(FVector(GripX, Min.Y - Outset, GripZ)));
@@ -90,8 +95,9 @@ bool ADeliveryPackage::GetHandGripWorldTransforms(FTransform& LeftGrip, FTransfo
 		else
 		{
 			// TransformVector includes scale: grip spacing follows scaled boxes too.
-			LeftGrip.AddToTranslation(MeshWorld.TransformVector(FVector(Center.X, Min.Y, Center.Z)));
-			RightGrip.AddToTranslation(MeshWorld.TransformVector(FVector(Center.X, Max.Y, Center.Z)));
+			const double GripX = PullGripBack(Center.X);
+			LeftGrip.AddToTranslation(MeshWorld.TransformVector(FVector(GripX, Min.Y, Center.Z)));
+			RightGrip.AddToTranslation(MeshWorld.TransformVector(FVector(GripX, Max.Y, Center.Z)));
 		}
 	}
 	// IK targets describe a pose, not a scale to apply to the character's hands.
