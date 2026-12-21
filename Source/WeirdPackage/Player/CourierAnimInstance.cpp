@@ -573,6 +573,8 @@ void UCourierAnimInstance::ApplyLookClips()
 	{
 		FirstPersonArmStretch = Look->FirstPersonArmStretch;
 	}
+	// Autotest (2026-12-21, 진우: how far do the arms stretch?): "-WPArmStretch=1.3" tries another third-person limit.
+	FParse::Value(FCommandLine::Get(), TEXT("WPArmStretch="), MaxArmStretch);
 }
 
 void UCourierAnimInstance::PlayAction(ECourierAction Action)

@@ -1658,7 +1658,7 @@ bool AWeirdPackageCharacter::GetHeldPackageHandIKTargetsInSpace(const USceneComp
 	if ((!IsValid(Package) && !bCartGrips) || !Space || (HealthComponent && HealthComponent->bIsDowned)
 		|| !(bCartGrips ? PushedCart->GetHandleGripWorldTransforms(LeftHandTarget, RightHandTarget)
 			: bFirstPersonGrips ? GetFirstPersonGripWorldTransforms(LeftHandTarget, RightHandTarget)
-			: Package->GetHandGripWorldTransforms(LeftHandTarget, RightHandTarget, IsCarryingLowSideGrip())))
+			: GetCarryGripWorldTransforms(LeftHandTarget, RightHandTarget)))
 	{
 		return false;
 	}
@@ -1683,6 +1683,12 @@ bool AWeirdPackageCharacter::GetFirstPersonGripWorldTransforms(FTransform& LeftG
 		Camera->GetComponentLocation().Z - FirstPersonGripBelowEyeBySize[Size], LeftGrip, RightGrip);
 }
 
+bool AWeirdPackageCharacter::GetCarryGripWorldTransforms(FTransform& LeftGrip, FTransform& RightGrip) const
+{
+	const ADeliveryPackage* Package = IsValid(NetworkHeldComponent) ? Cast<ADeliveryPackage>(NetworkHeldComponent->GetOwner()) : nullptr;
+	return IsValid(Package) && Package->GetHandGripWorldTransforms(LeftGrip, RightGrip, IsCarryingLowSideGrip(), CarryGripPullBack);
+}
+
 bool AWeirdPackageCharacter::IsCarryingLowSideGrip() const
 {
 	const ADeliveryPackage* Package = IsValid(NetworkHeldComponent) ? Cast<ADeliveryPackage>(NetworkHeldComponent->GetOwner()) : nullptr;
@@ -1705,7 +1711,8 @@ void AWeirdPackageCharacter::GetEffectiveCarryOffsets(float& HoldDistance, float
 	const ADeliveryPackage* Package = IsValid(NetworkHeldComponent) ? Cast<ADeliveryPackage>(NetworkHeldComponent->GetOwner()) : nullptr;
 	// Bigger boxes are held further out and higher (ADeliveryPackage size offsets), so a large one blocks the view.
 	HoldDistance = FMath::Max(1.0f, PackageHoldDistance + (IsValid(Package) ? FMath::Clamp(Package->GetEffectiveCarryDistanceOffset(), -50.0f, 250.0f) : 0.0f));
-	DownOffset = FMath::Max(0.0f, PackageCarryDownOffset + (IsValid(Package) ? FMath::Clamp(Package->GetEffectiveCarryDownOffset(), -100.0f, 100.0f) : 0.0f));
+	DownOffset = FMath::Max(0.0f, PackageCarryDownOffset + CarryHoldDrop
+		+ (IsValid(Package) ? FMath::Clamp(Package->GetEffectiveCarryDownOffset(), -100.0f, 100.0f) : 0.0f));
 }
 
 void AWeirdPackageCharacter::UpdateHeldPackageTarget(float DeltaSeconds)
@@ -1787,7 +1794,7 @@ FVector AWeirdPackageCharacter::KeepHoldPointInReach(const FVector& TargetLocati
 	FTransform GripA, GripB;
 	// The hands keep the same grips at every view pitch (진우): only the box and the arms move.
 	if (CarryReach <= 0.0f || !IsValid(Package) || !Package->PackageMesh || !GetMesh()
-		|| !Package->GetHandGripWorldTransforms(GripA, GripB, IsCarryingLowSideGrip()))
+		|| !GetCarryGripWorldTransforms(GripA, GripB))
 	{
 		return TargetLocation;
 	}
@@ -2080,6 +2087,9 @@ void AWeirdPackageCharacter::ApplyCourierLook(int32 LookIndex)
 		DefaultCarryShoulderOffset = CarryShoulderOffset;
 		DefaultCarryReach = CarryReach;
 		DefaultCarryReachPivotForward = CarryReachPivotForward;
+		DefaultCarryGripPullBack = CarryGripPullBack;
+		DefaultCarryHoldDrop = CarryHoldDrop;
+		DefaultBodyFrontProfile = BodyFrontProfile;
 	}
 	if (bRagdolling)
 	{
@@ -2094,6 +2104,23 @@ void AWeirdPackageCharacter::ApplyCourierLook(int32 LookIndex)
 	CarryShoulderOffset = Look ? Look->ShoulderPosition : DefaultCarryShoulderOffset;
 	CarryReach = Look && Look->CarryReach > 0.0f ? Look->CarryReach : DefaultCarryReach;
 	CarryReachPivotForward = Look && Look->CarryReachPivotForward > 0.0f ? Look->CarryReachPivotForward : DefaultCarryReachPivotForward;
+	CarryGripPullBack = Look && Look->CarryGripPullBack > 0.0f ? Look->CarryGripPullBack : DefaultCarryGripPullBack;
+	CarryHoldDrop = Look && Look->CarryHoldDrop > 0.0f ? Look->CarryHoldDrop : DefaultCarryHoldDrop;
+	BodyFrontProfile = Look && Look->BodyFrontProfile.Num() > 1 ? Look->BodyFrontProfile : DefaultBodyFrontProfile;
+	// Autotest trials without re-saving the look: "-WPCarryGripBack=15 -WPCarryHoldDrop=20 -WPCarryReach=45 -WPCarryPivot=40"
+	// (every machine of the run gets the same command line). "-WPCarryA1Front" keeps A1's body front.
+	if (Look && Look->Mesh)
+	{
+		const TCHAR* Cmd = FCommandLine::Get();
+		FParse::Value(Cmd, TEXT("WPCarryGripBack="), CarryGripPullBack);
+		FParse::Value(Cmd, TEXT("WPCarryHoldDrop="), CarryHoldDrop);
+		FParse::Value(Cmd, TEXT("WPCarryReach="), CarryReach);
+		FParse::Value(Cmd, TEXT("WPCarryPivot="), CarryReachPivotForward);
+		if (FParse::Param(Cmd, TEXT("WPCarryA1Front")))
+		{
+			BodyFrontProfile = DefaultBodyFrontProfile;
+		}
+	}
 
 	// A new body: the material overrides (the uniform tint) are per slot index, which differs per mesh, so they go;
 	// ApplyShopLook puts the tint back on the new mesh's uniform slot. The AnimInstance restarts on the new skeleton and
