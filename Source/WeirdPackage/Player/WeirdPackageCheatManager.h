@@ -82,6 +82,10 @@ public:
 	UFUNCTION(Exec)
 	void WPDebug(const FString& Args);
 
+	/** Which courier you are: A B C D (or 0-3); no argument = the next one. Same as the warehouse wardrobe, on any map. */
+	UFUNCTION(Exec)
+	void WPLook(const FString& Args);
+
 	/** Runs a cheat on the server, for the player of Controller. Called by the commands above (directly on the server). */
 	static void RunOnServer(AWeirdPackagePlayerController* Controller, const FString& Command, const FString& Args);
 

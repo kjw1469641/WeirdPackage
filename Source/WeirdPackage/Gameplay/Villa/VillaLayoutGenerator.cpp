@@ -9,6 +9,8 @@
 #include "Engine/Engine.h"
 #include "Engine/World.h"
 #include "EngineUtils.h"
+#include "Misc/CommandLine.h"
+#include "Misc/Parse.h"
 #include "Net/UnrealNetwork.h"
 #include "WeirdPackage/Gameplay/Data/VillaGenerationDefinition.h"
 #include "WeirdPackage/Gameplay/DeliveryDropoffZone.h"
@@ -65,6 +67,10 @@ void AVillaLayoutGenerator::BeginPlay()
 				? static_cast<int32>(HashCombine(static_cast<uint32>(PackageGameInstance->GetOrCreateRoundWorldSeed()), VillaSeedSalt))
 				: FMath::Rand();
 		}
+#if !UE_BUILD_SHIPPING
+		// Comparisons and profiling: the same villa every run ("-WPVillaSeed=1234").
+		FParse::Value(FCommandLine::Get(), TEXT("WPVillaSeed="), RequestedSeed);
+#endif
 		GenerateVillaLayout(RequestedSeed);
 	}
 }
@@ -1760,6 +1766,13 @@ void AVillaLayoutGenerator::PlaceCorridorHazards()
 	FRandomStream Stream(GenerationSeed + 7717);
 	// Forced test hazards go first so the random ones cannot take their corridors.
 	TArray<EVillaHazardType> Wanted = DebugForcedVillaHazards;
+#if !UE_BUILD_SHIPPING
+	// "-WPVillaBlackout": one dead corridor for lighting tests (-WPVillaLightShot).
+	if (FParse::Param(FCommandLine::Get(), TEXT("WPVillaBlackout")) && !Wanted.Contains(EVillaHazardType::Blackout))
+	{
+		Wanted.Insert(EVillaHazardType::Blackout, 0);
+	}
+#endif
 	const int32 ForcedCount = Wanted.Num();
 	const int32 Count = Stream.RandRange(FMath::Max(0, MinHazards), FMath::Max(MinHazards, MaxHazards));
 	// Variety across rounds: kinds seen in the last two rounds (and kinds already picked here) weigh less.
@@ -2008,6 +2021,29 @@ void AVillaLayoutGenerator::PlaceCorridorHazards()
 			}
 		}
 	}
+
+#if !UE_BUILD_SHIPPING
+	// "-WPVillaDeadHole": the dead corridor also has a hole with a plank (lighting tests).
+	if (FParse::Param(FCommandLine::Get(), TEXT("WPVillaDeadHole")))
+	{
+		for (FCorridor& Corridor : Corridors)
+		{
+			const auto IsKind = [&Corridor](EVillaHazardType Kind)
+			{
+				return Corridor.Entries.ContainsByPredicate([Kind](const FVillaHazardEntry& Entry) { return Entry.Type == Kind; });
+			};
+			if (IsKind(EVillaHazardType::Blackout) && !IsKind(EVillaHazardType::CollapsedFloor) && !IsKind(EVillaHazardType::FloorTrap))
+			{
+				FVillaHazardEntry& Hole = Corridor.Entries.AddDefaulted_GetRef();
+				Hole.Type = EVillaHazardType::CollapsedFloor;
+				Hole.Length = 260.0f;
+				Hole.StartX = Corridor.Length * 0.5f - Hole.Length * 0.5f;
+				Hole.PlankY = 0.0f;
+				Hole.PlankWidth = 60.0f;
+			}
+		}
+	}
+#endif
 
 	const FTransform GeneratorTransform = GetActorTransform();
 	const TSubclassOf<AVillaCorridorHazards> HazardClass = CorridorHazardClass ? CorridorHazardClass : TSubclassOf<AVillaCorridorHazards>(AVillaCorridorHazards::StaticClass());

@@ -16,7 +16,10 @@
 #include "GameFramework/PlayerController.h"
 #include "Kismet/GameplayStatics.h"
 #include "Materials/MaterialInstanceDynamic.h"
+#include "Misc/CommandLine.h"
+#include "Misc/Parse.h"
 #include "Net/UnrealNetwork.h"
+#include "UObject/ConstructorHelpers.h"
 #include "VillaLayoutGenerator.h"
 #include "VillaModule.h"
 #include "WeirdPackage/Gameplay/DeliveryPackage.h"
@@ -42,6 +45,11 @@ AVillaCorridorHazards::AVillaCorridorHazards()
 	bAlwaysRelevant = true;
 	HazardRoot = CreateDefaultSubobject<USceneComponent>(TEXT("HazardRoot"));
 	SetRootComponent(HazardRoot);
+	static ConstructorHelpers::FObjectFinder<UMaterialInterface> Darkness(TEXT("/Game/Villa/Materials/M_VillaDarkness.M_VillaDarkness"));
+	if (Darkness.Succeeded())
+	{
+		BlackoutDarknessMaterial = Darkness.Object;
+	}
 }
 
 void AVillaCorridorHazards::Configure(AVillaLayoutGenerator* InGenerator, int32 InPlacementIndex, int32 InLevelIndex,
@@ -126,14 +134,19 @@ void AVillaCorridorHazards::ApplyToModule()
 	FloorThickness = Module->SurfaceThickness;
 
 	const bool bBlackout = Entries.ContainsByPredicate([](const FVillaHazardEntry& Entry) { return Entry.Type == EVillaHazardType::Blackout; });
-	if (bBlackout && Module->CeilingLight)
-	{
-		Module->CeilingLight->SetIntensity(0.0f);
-		Module->CeilingLight->SetVisibility(false);
-	}
-	// Ceiling lights cast no shadows, so a neighbour's light shines through the walls into the dead corridor (a long
-	// one stayed lit at both ends). Lights whose reach touches this module cast shadows, which the walls then stop.
+	// The dead corridor's lamps go out and darkness fills it (BuildDarkness). The two patches below are the old
+	// lighting's, kept only for "-WPVillaLightsOld" comparisons.
 	if (bBlackout)
+	{
+		for (UPointLightComponent* Light : Module->GetCeilingLights())
+		{
+			Light->SetIntensity(0.0f);
+			Light->SetVisibility(false);
+		}
+	}
+	const bool bLegacyLighting = AVillaModule::UsesLegacyLighting();
+	// Old: neighbours' lamps whose reach touched the corridor cast shadows (the walls cast none, so this did little).
+	if (bBlackout && bLegacyLighting)
 	{
 		const FBox DeadBox(FVector(0.0f, -Module->ModuleWidth * 0.5f, 0.0f),
 			FVector(Module->ModuleLength, Module->ModuleWidth * 0.5f, Module->ModuleHeight + FMath::Max(0.0f, Module->VerticalRise)));
@@ -152,9 +165,8 @@ void AVillaCorridorHazards::ApplyToModule()
 			}
 		}
 	}
-	// Neighbouring ceiling lights cast no shadows and reach through the walls, and eye adaptation brightens a dark
-	// room back up. Inside the dead corridor, exposure is pulled down hard (flashlights still show).
-	if (bBlackout && !DarkPostProcess)
+	// Old: exposure pulled down inside the dead corridor, because the light through the walls kept it bright.
+	if (bBlackout && bLegacyLighting && !DarkPostProcess)
 	{
 		DarkBounds = NewObject<UBoxComponent>(this, TEXT("BlackoutBounds"));
 		DarkBounds->SetupAttachment(HazardRoot);
@@ -175,6 +187,10 @@ void AVillaCorridorHazards::ApplyToModule()
 		DarkBounds->SetRelativeLocation(FVector(Module->ModuleLength * 0.5f, 0.0f, Module->ModuleHeight * 0.5f));
 		DarkBounds->SetBoxExtent(FVector(Module->ModuleLength * 0.5f, Module->ModuleWidth * 0.5f, Module->ModuleHeight * 0.5f));
 	}
+	if (bBlackout && !bLegacyLighting)
+	{
+		BuildDarkness(Module);
+	}
 	// Flowers treat the dead corridor as a dark, closed space.
 	if (bBlackout && HasAuthority() && !IsValid(DarkVolume))
 	{
@@ -191,6 +207,95 @@ void AVillaCorridorHazards::ApplyToModule()
 		}
 	}
 	BuildFloor(Module);
+}
+
+void AVillaCorridorHazards::BuildDarkness(const AVillaModule* Module)
+{
+	for (UStaticMeshComponent* Piece : DarknessPieces)
+	{
+		if (Piece)
+		{
+			Piece->DestroyComponent();
+		}
+	}
+	DarknessPieces.Reset();
+	if (IsNetMode(NM_DedicatedServer))
+	{
+		return;
+	}
+
+	UStaticMesh* Cube = LoadObject<UStaticMesh>(nullptr, TEXT("/Engine/BasicShapes/Cube.Cube"));
+	auto AddCube = [this, Cube](const FVector& Center, const FVector& Size)
+	{
+		UStaticMeshComponent* Piece = NewObject<UStaticMeshComponent>(this);
+		Piece->SetupAttachment(HazardRoot);
+		Piece->SetStaticMesh(Cube);
+		Piece->SetMobility(EComponentMobility::Movable);
+		Piece->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+		Piece->SetCanEverAffectNavigation(false);
+		Piece->SetRelativeLocation(Center);
+		Piece->SetRelativeScale3D(Size / 100.0f);
+		DarknessPieces.Add(Piece);
+		return Piece;
+	};
+	const float Height = Module->ModuleHeight;
+
+	// Unseen black sheets across the corridor that only indirect light (Lumen) meets. They cast no shadow: at the ends
+	// that cut next door's light off in a hard line on the floor and walls, and it would cut flashlight beams too.
+	float StopDepth = BlackoutBounceStopDepth;
+#if !UE_BUILD_SHIPPING
+	FParse::Value(FCommandLine::Get(), TEXT("WPDarkCurtain="), StopDepth);
+#endif
+	TArray<float, TInlineAllocator<2>> SheetPositions;
+	if (StopDepth > 0.0f)
+	{
+		SheetPositions.Add(FMath::Min(StopDepth, ModuleLength * 0.5f));
+		if (ModuleLength - StopDepth > SheetPositions[0] + 10.0f)
+		{
+			SheetPositions.Add(ModuleLength - StopDepth);
+		}
+	}
+	UMaterialInterface* Plain = LoadObject<UMaterialInterface>(nullptr, TEXT("/Engine/BasicShapes/BasicShapeMaterial.BasicShapeMaterial"));
+	UMaterialInstanceDynamic* Black = Plain ? UMaterialInstanceDynamic::Create(Plain, this) : nullptr;
+	if (Black)
+	{
+		Black->SetVectorParameterValue(TEXT("Color"), FLinearColor::Black);
+	}
+	for (const float X : SheetPositions)
+	{
+		UStaticMeshComponent* Curtain = AddCube(FVector(X, 0.0f, Height * 0.5f), FVector(4.0f, ModuleWidth, Height));
+		if (Black)
+		{
+			Curtain->SetMaterial(0, Black);
+		}
+		Curtain->SetHiddenInGame(true);
+		Curtain->SetCastShadow(false);
+		Curtain->SetAffectIndirectLightingWhileHidden(true);
+		Curtain->RegisterComponent();
+	}
+
+	if (BlackoutDarknessMaterial)
+	{
+		float ClearDistance = BlackoutClearDistance;
+		float DarkDistance = BlackoutDarkDistance;
+#if !UE_BUILD_SHIPPING
+		FParse::Value(FCommandLine::Get(), TEXT("WPDarkClear="), ClearDistance);
+		FParse::Value(FCommandLine::Get(), TEXT("WPDarkFar="), DarkDistance);
+#endif
+		UStaticMeshComponent* Darkness = AddCube(FVector(ModuleLength * 0.5f, 0.0f, Height * 0.5f), FVector(ModuleLength, ModuleWidth, Height));
+		UMaterialInstanceDynamic* Dynamic = UMaterialInstanceDynamic::Create(BlackoutDarknessMaterial, this);
+		Dynamic->SetScalarParameterValue(TEXT("ClearDistance"), ClearDistance);
+		Dynamic->SetScalarParameterValue(TEXT("DarkDistance"), DarkDistance);
+		Darkness->SetMaterial(0, Dynamic);
+		Darkness->SetCastShadow(false);
+		Darkness->SetAffectDynamicIndirectLighting(false);
+		Darkness->SetAffectDistanceFieldLighting(false);
+		Darkness->SetVisibleInRayTracing(false);
+		Darkness->SetReceivesDecals(false);
+		// Behind other see-through things, so a prompt or effect near the player is not painted over.
+		Darkness->SetTranslucentSortPriority(-10);
+		Darkness->RegisterComponent();
+	}
 }
 
 void AVillaCorridorHazards::ClearPieces()
@@ -277,6 +382,27 @@ void AVillaCorridorHazards::BuildFloor(AVillaModule* Module)
 		{
 			AddPiece(FVector((Cursor + ModuleLength) * 0.5f, 0.0f, -FloorThickness * 0.5f),
 				FVector(ModuleLength - Cursor, ModuleWidth, FloorThickness), nullptr, FloorMaterial, true);
+		}
+		// Blackout: a black box under each hole. The pale fog outside the villa showed through and lit the hole up,
+		// flashlight or not. No collision (things still fall through); it ends above the ceiling of the floor below.
+		if (!AVillaModule::UsesLegacyLighting()
+			&& Entries.ContainsByPredicate([](const FVillaHazardEntry& Entry) { return Entry.Type == EVillaHazardType::Blackout; }))
+		{
+			constexpr float PitBottom = -95.0f;
+			const FLinearColor Black = FLinearColor::Black;
+			const float SideHeight = -FloorThickness - PitBottom;
+			const float SideZ = PitBottom + SideHeight * 0.5f;
+			for (const FSpan& Cut : Cuts)
+			{
+				const float Length = Cut.End - Cut.Start;
+				const float Middle = (Cut.Start + Cut.End) * 0.5f;
+				AddPiece(FVector(Middle, 0.0f, PitBottom), FVector(Length, ModuleWidth, 2.0f), &Black, nullptr, false);
+				for (const float Side : {-1.0f, 1.0f})
+				{
+					AddPiece(FVector(Middle + Side * (Length * 0.5f + 1.0f), 0.0f, SideZ), FVector(2.0f, ModuleWidth, SideHeight), &Black, nullptr, false);
+					AddPiece(FVector(Middle, Side * (ModuleWidth * 0.5f - 1.0f), SideZ), FVector(Length, 2.0f, SideHeight), &Black, nullptr, false);
+				}
+			}
 		}
 	}
 

@@ -1260,6 +1260,16 @@ void AWeirdPackageCharacter::BeginPlay()
 	{
 		Flashlight->AttachToComponent(Cameras[0], FAttachmentTransformRules::SnapToTargetNotIncludingScale);
 		Flashlight->SetRelativeLocation(FlashlightOffset);
+#if !UE_BUILD_SHIPPING
+		// Look tests in the dark: "-WPFlashlight=12000" (intensity).
+		float TestIntensity = 0.0f;
+		if (FParse::Value(FCommandLine::Get(), TEXT("WPFlashlight="), TestIntensity))
+		{
+			Flashlight->SetIntensity(TestIntensity);
+		}
+#endif
+		UE_LOG(LogTemp, Verbose, TEXT("Flashlight intensity %.0f radius %.0f cone %.0f/%.0f"), Flashlight->Intensity,
+			Flashlight->AttenuationRadius, Flashlight->InnerConeAngle, Flashlight->OuterConeAngle);
 	}
 
 	// First-person arms: the arms cut from the body mesh (same skeleton) on the camera, with their own AnimInstance.
@@ -2090,6 +2100,11 @@ void AWeirdPackageCharacter::ApplyCourierLook(int32 LookIndex)
 		DefaultCarryGripPullBack = CarryGripPullBack;
 		DefaultCarryHoldDrop = CarryHoldDrop;
 		DefaultBodyFrontProfile = BodyFrontProfile;
+		if (const UCameraComponent* Camera = FindComponentByClass<UCameraComponent>())
+		{
+			DefaultCameraRelativeLocation = Camera->GetRelativeLocation();
+		}
+		DefaultBaseEyeHeight = BaseEyeHeight;
 	}
 	if (bRagdolling)
 	{
@@ -2107,6 +2122,18 @@ void AWeirdPackageCharacter::ApplyCourierLook(int32 LookIndex)
 	CarryGripPullBack = Look && Look->CarryGripPullBack > 0.0f ? Look->CarryGripPullBack : DefaultCarryGripPullBack;
 	CarryHoldDrop = Look && Look->CarryHoldDrop > 0.0f ? Look->CarryHoldDrop : DefaultCarryHoldDrop;
 	BodyFrontProfile = Look && Look->BodyFrontProfile.Num() > 1 ? Look->BodyFrontProfile : DefaultBodyFrontProfile;
+	// The camera at this body's eyes (2026-12-21). BaseEyeHeight too: reach checks use GetPawnViewLocation. The carried
+	// box hangs off the view point, so a lower camera also holds it lower. "-WPCameraHeight=-12" tries another offset.
+	float CameraHeightOffset = Look ? Look->CameraHeightOffset : 0.0f;
+	if (Look && Look->Mesh)
+	{
+		FParse::Value(FCommandLine::Get(), TEXT("WPCameraHeight="), CameraHeightOffset);
+	}
+	if (UCameraComponent* Camera = FindComponentByClass<UCameraComponent>())
+	{
+		Camera->SetRelativeLocation(DefaultCameraRelativeLocation + FVector(0.0f, 0.0f, CameraHeightOffset));
+	}
+	BaseEyeHeight = DefaultBaseEyeHeight + CameraHeightOffset;
 	// Autotest trials without re-saving the look: "-WPCarryGripBack=15 -WPCarryHoldDrop=20 -WPCarryReach=45 -WPCarryPivot=40"
 	// (every machine of the run gets the same command line). "-WPCarryA1Front" keeps A1's body front.
 	if (Look && Look->Mesh)

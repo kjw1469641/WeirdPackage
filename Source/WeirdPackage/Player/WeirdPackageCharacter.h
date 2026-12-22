@@ -772,6 +772,9 @@ protected:
 	float DefaultCarryGripPullBack = 0.0f;
 	float DefaultCarryHoldDrop = 0.0f;
 	TArray<FVector2D> DefaultBodyFrontProfile;
+	/** The blueprint camera's place in the capsule and BaseEyeHeight (A1's), moved by each look's CameraHeightOffset. */
+	FVector DefaultCameraRelativeLocation = FVector::ZeroVector;
+	float DefaultBaseEyeHeight = 0.0f;
 	bool bCourierLookDefaultsSaved = false;
 
 

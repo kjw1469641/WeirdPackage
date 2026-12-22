@@ -13,6 +13,7 @@
 #include "WeirdPackage/Gameplay/PowerCircuit.h"
 #include "WeirdPackage/Gameplay/Vehicles/DeliveryHandCart.h"
 #include "WeirdPackage/Gameplay/Vehicles/DeliveryTruck.h"
+#include "WeirdPackage/Player/CourierLookDefinition.h"
 #include "WeirdPackage/Player/CourierStatsComponent.h"
 #include "WeirdPackage/Player/PlayerHealthComponent.h"
 #include "WeirdPackage/Player/WeirdPackageCharacter.h"
@@ -50,6 +51,7 @@ namespace WeirdPackageCheats
 		TEXT("WPReturn              바로 창고로 복귀"),
 		TEXT("WPPower               정전 켜고 끄기"),
 		TEXT("WPDebug [impact|rules|rating]  디버그 글자 켜고 끄기 (호스트 화면)"),
+		TEXT("WPLook [A|B|C|D]      캐릭터 바꾸기 (비우면 다음 캐릭터, 어느 맵에서나)"),
 		TEXT("엔진 치트: Fly Ghost Walk Slomo 0.5 Teleport (호스트만)"),
 	};
 
@@ -151,6 +153,7 @@ void UWeirdPackageCheatManager::WPEndRound() { Send(TEXT("EndRound")); }
 void UWeirdPackageCheatManager::WPReturn() { Send(TEXT("Return")); }
 void UWeirdPackageCheatManager::WPPower() { Send(TEXT("Power")); }
 void UWeirdPackageCheatManager::WPDebug(const FString& Args) { Send(TEXT("Debug"), Args); }
+void UWeirdPackageCheatManager::WPLook(const FString& Args) { Send(TEXT("Look"), Args); }
 
 void UWeirdPackageCheatManager::RunOnServer(AWeirdPackagePlayerController* Controller, const FString& Command, const FString& Args)
 {
@@ -203,7 +206,7 @@ void UWeirdPackageCheatManager::RunOnServer(AWeirdPackagePlayerController* Contr
 		}
 		return Say(FString::Printf(TEXT("팀 평점 %.1f"), GameState->TeamRating));
 	}
-	if (!Courier && (Is(TEXT("Heal")) || Is(TEXT("God")) || Is(TEXT("Stamina")) || Is(TEXT("Package")) || Is(TEXT("Cart")) || Is(TEXT("Truck"))))
+	if (!Courier && (Is(TEXT("Heal")) || Is(TEXT("God")) || Is(TEXT("Stamina")) || Is(TEXT("Package")) || Is(TEXT("Cart")) || Is(TEXT("Truck")) || Is(TEXT("Look"))))
 	{
 		return Say(TEXT("조종하는 배달원이 없음"));
 	}
@@ -361,6 +364,41 @@ void UWeirdPackageCheatManager::RunOnServer(AWeirdPackagePlayerController* Contr
 			++Circuits;
 		}
 		return Say(Circuits == 0 ? FString(TEXT("이 맵에 전기 회로가 없음")) : FString::Printf(TEXT("회로 %d개 %s"), Circuits, bOn ? TEXT("전기 켬") : TEXT("정전")));
+	}
+	if (Is(TEXT("Look")))
+	{
+		// 2026-12-21 (진우: check each courier anywhere). Same path as the wardrobe, so it is replicated and kept across maps.
+		const int32 Count = Courier->GetCourierLookCount();
+		UCourierStatsComponent* Stats = Courier->StatsComponent;
+		if (!Stats || Count <= 1)
+		{
+			return Say(TEXT("바꿀 캐릭터가 없음"));
+		}
+		if (Courier->IsRagdolling())
+		{
+			return Say(TEXT("넘어져 있을 때는 못 바꿈"));
+		}
+		const int32 Current = FMath::Clamp(Stats->Upgrades.CourierLook, 0, Count - 1);
+		int32 Wanted = (Current + 1) % Count;
+		if (!Words.IsEmpty())
+		{
+			const FString& Word = Words[0];
+			const TCHAR First = FChar::ToUpper(Word[0]);
+			Wanted = Word.IsNumeric() ? FCString::Atoi(*Word) : (First >= TEXT('A') && First <= TEXT('Z') ? First - TEXT('A') : INDEX_NONE);
+			if (Wanted < 0 || Wanted >= Count)
+			{
+				return Say(FString::Printf(TEXT("A~%c (또는 0~%d) 중 하나"), TCHAR(TEXT('A') + Count - 1), Count - 1));
+			}
+		}
+		if (ADeliveryPackage* Held = Courier->GetHeldPackage())
+		{
+			// The new body starts a new anim instance; put the box down first instead of carrying it with the old pose.
+			Courier->ForceReleasePackage(Held);
+		}
+		Stats->SetCourierLook(Wanted);
+		const UCourierLookDefinition* Look = Courier->CourierLooks.IsValidIndex(Wanted) ? Courier->CourierLooks[Wanted].Get() : nullptr;
+		return Say(FString::Printf(TEXT("캐릭터 %c%s"), TCHAR(TEXT('A') + Wanted),
+			Look && !Look->DisplayName.IsEmpty() ? *FString::Printf(TEXT(" (%s)"), *Look->DisplayName.ToString()) : TEXT("")));
 	}
 	if (Is(TEXT("Debug")))
 	{

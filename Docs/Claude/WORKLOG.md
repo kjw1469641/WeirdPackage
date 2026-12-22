@@ -5,6 +5,53 @@
 
 ---
 
+## 정전 복도를 어둠으로 채움 (2026-12-23, Claude, 진우 요청으로 Claude가 빌드, 자동 촬영 완료, PIE 미확인, 커밋 안 함)
+- 진우: 밖에서 보면 검어서 반대편이 안 보이고, 안에서는 짧은 손전등 빛만 보여야 한다(공포게임처럼).
+- `AVillaCorridorHazards::BuildDarkness`(각 화면에서 로컬로 만듦):
+  - 복도 크기 큐브에 `/Game/Villa/Materials/M_VillaDarkness`(`configure_villa_darkness_material.py`)를 씌운다. 시선이 큐브 안을 지난 거리로 까매진다(`BlackoutClearDistance` 120, `BlackoutDarkDistance` 450).
+  - 양 끝에서 3m 안쪽(`BlackoutBounceStopDepth`)에 숨은 검은 판을 둔다. 반사광(Lumen)만 막고 그림자는 안 만든다. 처음에는 입구에서 그림자로 막았는데 바닥·벽에 줄이 생겨 진우가 고치라고 했다. 옆 등의 직접 빛은 약 2.7m에서 저절로 사라진다.
+  - 정전 복도의 구멍(FloorTrap·CollapsedFloor) 아래에는 검은 상자(충돌 없음)를 단다. 없으면 바깥 회색 배경이 비친다. 불 켜진 복도의 구멍은 그대로다.
+- 거리 4.5m/6.5m는 진우가 나중에 정한다. **`BlackoutDarkDistance`는 가장 짧은 복도(600)보다 짧아야 한다.** 650으로 찍으니 6m 복도 반대편 등불이 밖에서 보였다.
+- 시험: `-WPDarkClear=`, `-WPDarkFar=`, `-WPDarkCurtain=`, `-WPFlashlight=`, `-WPVillaDeadOnly`, `-WPVillaDeadHole`(구멍 넣기, 시드 777에서 확인). **게임 렌더 두 개를 동시에 돌리면 메모리 부족으로 꺼진다. 하나씩 돌린다.**
+- 시드를 고정해도 빌라 모양이 실행마다 달라질 때가 있다(주문 수가 달라서로 보임, 확인 안 함).
+- 남은 것: PIE(덫·구멍과 겹칠 때 피할 만한지, 멀티에서 남의 손전등).
+- 일지 `Docs/DevLog/2026-12-22_villa-lighting.md`.
+
+## 빌라 조명 구조 개편 (2026-12-22, Claude, 진우 요청으로 Claude가 빌드, 자동 촬영 완료, PIE 미확인, 커밋 안 함)
+- 11-16에 정해 둔 개편이다(아래 "PIE 피드백 반영 2차"). 맵 조명(동네·빌라·창고)은 11-25에 이미 적용돼 있었다. 688줄의 "남은 것: 실제 맵 조명 적용"은 지난 기록이다.
+- 발견: 빌라 메시가 그림자를 안 만들었다(`SetCastShadow(false)`). 그래서 11-16의 "정전 옆 등 그림자 켜기"는 효과가 없었고, 정전은 노출 -1.5 후처리로만 어두웠다.
+- 고침(`AVillaModule`):
+  - 등과 벽·바닥·천장·계단에 그림자를 켰다(`bCeilingLightShadows`).
+  - 600cm마다 등을 하나 둔다(`CeilingLightSpacing`, 최대 `MaxCeilingLights` 6, 게임 중에만 `ExtraCeilingLights`).
+  - 반경은 칸 안쪽이다(`CeilingLightRadiusScale` 1.15). 40m 밖의 등은 끈다(`CeilingLightMaxDrawDistance`).
+  - 정전(`AVillaCorridorHazards`)은 `GetCeilingLights()`를 모두 끄기만 한다.
+- 시험: `-WPVillaLightsOld`(옛 조명), `-WPVillaSeed=`(+`-WPNeighborhoodSeed=`, 동네가 빌라에 영향), `-WPVillaBlackout`, `-WPVillaLightScale=`, `-WPVillaLightRadius=`, `-WPVillaLightShot`. 실행은 `scratch/villa_light/run.ps1`.
+- 결과(시드 4242, 37모듈, 등 35→73개 모두 그림자):
+  - 정전 복도 벽 밝기는 19.8→20.2로 후처리 없이도 같다.
+  - 홀은 40→80으로 다른 곳만큼 밝아졌다.
+  - GPU는 늘지 않았다(평균 33.9→27.4ms, 오프스크린이라 흔들림 큼).
+- 남은 것: PIE(돌아다닐 때 프레임·그림자), 비교가 끝나면 옛 조명 코드 삭제, `L_Villa`에는 노출 고정 박스가 없음.
+- 일지 `Docs/DevLog/2026-12-22_villa-lighting.md`.
+
+## 캐릭터별 1인칭 카메라 높이 (2026-12-21, Claude, 진우 요청으로 Claude가 빌드, 자동 테스트 완료, PIE 미확인, 커밋 안 함)
+- 눈 높이(Blender, `Eye_Dark` 가운데, 발에서): A 141.2, B 130.6, C 128.5, D 136.7cm. A의 카메라는 154cm(캡슐 +64)로 눈보다 13cm 위다. 다른 캐릭터도 같은 13cm 위로 맞췄다. 카메라는 B 143, C 141, D 149cm가 됐다.
+- `UCourierLookDefinition::CameraHeightOffset`(B −10.6, C −12.7, D −4.5, `configure_courier_look_camera.py` SUCCESS)을 추가했다. `ApplyCourierLook`가 카메라 상대 위치와 `BaseEyeHeight`를 옮긴다. 시험 인자는 `-WPCameraHeight=`, 조사 스크립트는 `audit_courier_camera.py`다.
+- 든 상자도 카메라를 따라 내려가서 들기가 좋아졌다. 3인칭 걷기 손 거리는 B 12.7→10.2, C 18.8→14.4, D 24.3→20.4cm이고, 팔 늘어남 최대는 1.30 이하 그대로다.
+- 빌드: Git Bash 백그라운드에서 Build.bat이 `git status` 단계에서 두 번 멈췄다(exit 127). PowerShell로 돌리니 됐다.
+- 남은 것: 카메라 앞뒤 위치는 A 그대로(캡슐 가운데)다. 직접 플레이 확인 전이다.
+- 일지 `Docs/DevLog/2026-12-21_courier-camera-height.md`.
+
+## 라운드 결과 영수증 + 캐릭터 바꾸기 치트 (2026-12-21, Claude, 진우 요청으로 Claude가 빌드 2회, 자동 테스트 완료, PIE 미확인, 커밋 안 함)
+- 영수증(진우: 성공/실패와 평점 오르내림, 미배달 개수 또는 "미배달 없음"):
+  - 판정 줄을 30pt로 키웠고 실패는 빨강(`UDeliveryPaperHUDWidget::ReceiptVerdict`).
+  - 평점 줄은 `팀 평점 A → B (±C)`다. 실패면 "1.0 이하 실패"를 붙인다.
+  - 미배달 줄은 "미배달 없음" / "미배달 N개 (필수 M개)" / "(모두 선택)" 중 하나다.
+  - 새 필드 `AWeirdPackageGameState::LastRoundRatingChange`(복제, `CommitRoundRating`에서 기록). 글은 `UDeliveryHUDViewModel::RefreshRoundResultText`가 만든다.
+  - 확인: `scratch/result_shot.ps1`(2인 자동 테스트, 클라이언트 촬영)로 성공 "3.0 → 5.8 (+2.8), 미배달 없음", `cheat_shot.ps1`로 실패 "2.5 → -7.5 (-10.0), 미배달 5개 (필수 5개)"를 봤다.
+- 캐릭터 바꾸기: 창고 입구 옷장(12-15)은 창고에만 있다. 그래서 어느 맵에서나 되는 `WPLook [A~D|0~3]`(비우면 다음)를 만들었다. 옷장과 같은 `SetCourierLook`을 쓴다. 들고 있던 상자는 내려놓고, 넘어져 있으면 안 된다. `-WPCheatShot` 멀티(클라이언트 입력)에서 B·D·C·A 순서로 바뀌는 것과 잘못된 값 거절을 확인했다. `Docs/치트.md`에도 추가했다.
+- 평점 0 바닥(12-22, 진우 "0에서 멈추기", Claude 빌드): `CommitRoundRating`·`InitializeTeamRating`에서 `Max(0, …)`. `LastRoundRatingChange`는 실제 바뀐 양이다. 치트 테스트로 "2.5 → 0.0 (-2.5)", 도장 0.0을 확인했다.
+- 일지 `Docs/DevLog/2026-12-21_round-result.md`.
+
 ## C 들기 손 거리 고침 + 캐릭터별 몸 앞면 (2026-12-21, Claude, 진우 요청으로 Claude가 빌드, 게임 확인 완료, 커밋 안 함)
 - 원인: 상자가 몸에 박히지 않게 하는 몸 앞면 표(`BodyFrontProfile`)가 C++에 A1 것(배 40cm) 하나뿐이었다. 그래서 B·C·D도 상자를 A 배 앞까지 밀어 들었다. 게다가 C는 팔이 28cm(A 62)인데 상자를 A 높이에, 손잡이는 상자 옆면 가운데에 잡았다.
 - 고침(C++): `UCourierLookDefinition`에 `CarryGripPullBack`(손잡이를 몸 쪽으로), `CarryHoldDrop`(상자 낮춤), `BodyFrontProfile`(비면 A 것). `ADeliveryPackage::GetHandGripWorldTransforms`에 `PullBack` 인자를 넣었다. 손 IK·손 닿는 거리·테스트 측정은 `AWeirdPackageCharacter::GetCarryGripWorldTransforms` 하나로 통일했다. 시험용 인자 `-WPCarryGripBack= -WPCarryHoldDrop= -WPCarryReach= -WPCarryPivot= -WPCarryA1Front`.
@@ -142,7 +189,7 @@
     - 의심: `EndCourierRagdoll`의 스냅샷 + `RecoverBlend`(로컬 공간 섞기). A1에만 루트와 골반 사이에 `a1_rig` 뼈가 있다.
   - 도구: `-WPCourierLook=N`, 쇼케이스 끝의 던지기·넘어뜨리기, `scratch/run_look_tests.ps1`, `scratch/pick_sheet.ps1`. ffmpeg는 `E:\unreal\.wp-claude\tools\ffmpeg\...\bin\ffmpeg.exe`에 있다.
 - 잰 값: 걷기/달리기 발 속도 B 127/308, C 105/259, D 120/295 cm/s(클립당 한 걸음). 클립 속도는 A1처럼 1.75배/1.5배로 정했다. 어깨(언리얼 메시 공간)는 B (0,16.1,97.9), C (-1.7,28.8,95), D (2.1,36,106)이고 A1은 (0,32,119.5)다.
-- 아직 안 맞춘 것: 카메라 높이, 들기 거리, 손 IK 값 등 A1 기준 수치(캐릭터마다 다를 수 있음).
+- 아직 안 맞춘 것: 카메라 높이, 들기 거리, 손 IK 값 등 A1 기준 수치(캐릭터마다 다를 수 있음). → 들기는 12-21, 카메라 높이도 12-21에 맞춤.
 
 ## B·C·D 유니폼 염색 재질 (2026-12-15, Claude, 커밋 안 함)
 - B·C·D 슬롯이 이제 A1 재질(`CourierA1/V03/<슬롯>`, 색은 `Param`)을 쓴다. 몸만 `Courier<X>/MI_<X>_BodyColor`(부모 A1 몸 재질, 원래 몸 색)다. 매점 염색(`ApplyShopLook`, 슬롯 `CUSTOM_UniformColor`에 `Param`)이 네 캐릭터 모두 먹는 것을 에디터에서 확인했다. 일지는 `Docs/DevLog/2026-12-15_courier-uniform-dye.md`.
@@ -1405,7 +1452,7 @@
 
 - ~~디버그 화면 출력 플래그가 기본으로 켜져 있다.~~ 2026-11-26에 기본 false로 바꿈.
 - 레거시 필드가 남아 있다: `MandatoryOrderCandidates` / `OptionalOrderCandidates`, `PackagePhysicsHandle`, `bAutoRestartRoundOnEnd`, `PreselectedOptionalOrderIds`. `VillaGenerationDefinition`에 트리 방식과 층 방식(MinFloors, LobbyModules 등) 설정이 같이 있다.
-- `AWeirdPackageGameState::TryEndDeliveryRound`는 필수 택배가 빠져도 `SucceedDelivery()`를 호출한다 (페널티만 적용). 결과 UI에서 헷갈릴 수 있다.
+- ~~`TryEndDeliveryRound`는 필수 택배가 빠져도 `SucceedDelivery()`를 호출한다.~~ 의도된 동작(평점으로 판정). 2026-12-21 영수증에 평점 변화와 미배달(필수) 개수를 보여 줘서 해결.
 - 메시지 포맷 경고: `"평점 {0:+0.0;-0.0;0.0}"`. FText는 이 숫자 포맷을 지원하지 않는다 (LogTextFormatter Warning).
 - `Saved/Crashes`에 커맨드릿 실행 리포트가 많이 쌓여 있다 (정리해도 됨).
 
