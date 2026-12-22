@@ -105,6 +105,8 @@ private:
 
 	// Receipt
 	UPROPERTY(Transient) TObjectPtr<UWidget> ReceiptRoot;
+	/** "배달 성공" / "배달 실패 ..." big on the receipt (the first line of the view model's result text). */
+	UPROPERTY(Transient) TObjectPtr<UTextBlock> ReceiptVerdict;
 	UPROPERTY(Transient) TObjectPtr<UTextBlock> ReceiptResult;
 	UPROPERTY(Transient) TObjectPtr<UTextBlock> ReceiptVote;
 	UPROPERTY(Transient) TObjectPtr<UTextBlock> ReceiptEnter;

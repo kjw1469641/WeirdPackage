@@ -299,8 +299,31 @@ public:
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Villa Module|Lighting", meta = (ClampMin = "0.0"))
 	float CeilingLightBrightness = 3.0f;
 
+	/** Legacy reach (only with -WPVillaLightsOld): radius = the module's longer side x 0.9 x this, through the walls. */
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Villa Module|Lighting", meta = (ClampMin = "0.1"))
 	float CeilingLightReach = 1.6f;
+
+	/**
+	 * Lamps cast shadows and the villa's walls, floors and ceilings block them, so light stays in its room and a dead
+	 * (blackout) corridor is dark just by switching its lamps off (진우 2026-11-16 / 2026-12-22).
+	 */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Villa Module|Lighting")
+	bool bCeilingLightShadows = true;
+
+	/** One lamp per this much length and width: a long corridor gets a row of lamps, a wide hall a grid. */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Villa Module|Lighting", meta = (ClampMin = "100.0"))
+	float CeilingLightSpacing = 600.0f;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Villa Module|Lighting", meta = (ClampMin = "1", ClampMax = "8"))
+	int32 MaxCeilingLights = 6;
+
+	/** Lamp radius over the distance from the lamp to the far floor corner of its own patch of the module. */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Villa Module|Lighting", meta = (ClampMin = "0.5"))
+	float CeilingLightRadiusScale = 1.15f;
+
+	/** Lamps further than this from the camera fade out (over the last 500 cm). 0 = always on. */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Villa Module|Lighting", meta = (ClampMin = "0.0"))
+	float CeilingLightMaxDrawDistance = 4000.0f;
 
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Villa Module|Blockout")
 	TObjectPtr<UMaterialInterface> BlockoutMaterial;
@@ -384,6 +407,13 @@ public:
 	/** Must be called before FinishSpawning so static shell components are constructed only once. */
 	void PrepareGeneratedConnectorState(const TArray<int32>& OpenExitConnectorIndices);
 
+	/** CeilingLight and, in play, the extra lamps of a long or wide module. */
+	TArray<UPointLightComponent*> GetCeilingLights() const;
+
+	/** Test aid "-WPVillaLightsOld": the lighting before 2026-12-22 (no shadows, one lamp reaching through walls,
+	 *  blackout darkened by a post process), for before/after comparisons. */
+	static bool UsesLegacyLighting();
+
 	UFUNCTION(BlueprintImplementableEvent, Category = "Villa Module|Generated", meta = (DisplayName = "On Generated Placement Applied"))
 	void BP_OnGeneratedPlacementApplied();
 
@@ -392,6 +422,11 @@ private:
 	void UpdateBlockoutGeometry();
 	void RebuildFixedConnectorShell(float SafeLength, float SafeWidth, float SafeHeight, float SafeThickness);
 	void ConfigureBlockoutMesh(UStaticMeshComponent* MeshComponent, bool bVisible) const;
+	void UpdateCeilingLights(float SafeLength, float SafeWidth, float SafeHeight);
+
+	/** Lamps after the first in a long or wide module (play only; the editor shows CeilingLight alone). */
+	UPROPERTY(Transient)
+	TArray<TObjectPtr<UPointLightComponent>> ExtraCeilingLights;
 
 	/** BlockoutMaterial, or with bInteriorColors the flat colour for this surface (floor and stairs, ceiling, wall). */
 	UMaterialInterface* GetSurfaceMaterial(const UStaticMeshComponent* MeshComponent) const;

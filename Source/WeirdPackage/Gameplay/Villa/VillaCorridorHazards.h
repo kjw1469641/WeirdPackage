@@ -120,9 +120,32 @@ public:
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Villa Hazard|Slippery Floor", meta = (ClampMin = "0.0"))
 	float SlideAcceleration = 120.0f;
 
-	/** Blackout: exposure bias inside the dead corridor so eye adaptation cannot brighten it back up. */
+	/** Old lighting only (-WPVillaLightsOld): exposure bias inside the dead corridor. Now its lamps simply go out. */
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Villa Hazard|Blackout")
 	float BlackoutExposureBias = -1.5f;
+
+	/**
+	 * Blackout: the corridor is filled with darkness (진우 2026-12-23: from outside a black mouth whose far end cannot be
+	 * seen, inside nothing but a short flashlight beam). What the player sees through this much darkness (cm) is still
+	 * clear; from BlackoutDarkDistance on it is pitch black. "-WPDarkClear= -WPDarkFar=" override both for tests.
+	 */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Villa Hazard|Blackout", meta = (ClampMin = "0.0"))
+	float BlackoutClearDistance = 120.0f;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Villa Hazard|Blackout", meta = (ClampMin = "50.0"))
+	float BlackoutDarkDistance = 450.0f;
+
+	/**
+	 * Next door's lamps shine in and die away over the first metres, so there is no line where the darkness begins
+	 * (진우 2026-12-23). Bounced light is stopped this far (cm) in from each end, past the lamps' own reach; at most
+	 * the middle of the corridor. 0 = not stopped. "-WPDarkCurtain=" overrides it for tests.
+	 */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Villa Hazard|Blackout", meta = (ClampMin = "0.0"))
+	float BlackoutBounceStopDepth = 300.0f;
+
+	/** M_VillaDarkness (configure_villa_darkness_material.py), on a cube stretched over the corridor. */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Villa Hazard|Blackout")
+	TObjectPtr<UMaterialInterface> BlackoutDarknessMaterial;
 
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Villa Hazard|Slippery Floor|Level")
 	FYardHazardLevelValue SlipDamageByLevel = FYardHazardLevelValue(5.0f, 8.0f, 10.0f);
@@ -236,6 +259,12 @@ private:
 
 	UPROPERTY(Transient)
 	TObjectPtr<APackageEnvironmentVolume> DarkVolume;
+
+	/** Local: the darkness cube, and unseen black sheets inside it that stop bounced light from next door. */
+	UPROPERTY(Transient)
+	TArray<TObjectPtr<UStaticMeshComponent>> DarknessPieces;
+
+	void BuildDarkness(const AVillaModule* Module);
 
 	/** Local: bounds and post process that keep the blackout dark (neighbouring lights cast no shadows). */
 	UPROPERTY(Transient)

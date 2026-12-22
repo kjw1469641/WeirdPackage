@@ -7,7 +7,10 @@
 #include "Components/PointLightComponent.h"
 #include "Components/SceneComponent.h"
 #include "Components/StaticMeshComponent.h"
+#include "Engine/World.h"
 #include "Materials/MaterialInstanceDynamic.h"
+#include "Misc/CommandLine.h"
+#include "Misc/Parse.h"
 #include "UObject/ConstructorHelpers.h"
 
 AVillaModule::AVillaModule()
@@ -309,7 +312,7 @@ void AVillaModule::UpdateBlockoutGeometry()
 	StairStepsMesh->SetVisibility(bBuildSteps);
 	StairStepsMesh->SetHiddenInGame(!bBuildSteps);
 	StairStepsMesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
-	StairStepsMesh->SetCastShadow(false);
+	StairStepsMesh->SetCastShadow(!UsesLegacyLighting());
 	StairStepsMesh->SetMobility(EComponentMobility::Static);
 	if (UMaterialInterface* Surface = GetSurfaceMaterial(StairStepsMesh))
 	{
@@ -320,7 +323,7 @@ void AVillaModule::UpdateBlockoutGeometry()
 	FixedShellMesh->SetHiddenInGame(!bBuildConnectorShell);
 	FixedShellMesh->SetCollisionEnabled(bBuildConnectorShell ? ECollisionEnabled::QueryAndPhysics : ECollisionEnabled::NoCollision);
 	FixedShellMesh->SetCollisionResponseToAllChannels(ECR_Block);
-	FixedShellMesh->SetCastShadow(false);
+	FixedShellMesh->SetCastShadow(!UsesLegacyLighting());
 	FixedShellMesh->SetMobility(EComponentMobility::Static);
 	if (UMaterialInterface* Surface = GetSurfaceMaterial(FixedShellMesh))
 	{
@@ -559,11 +562,114 @@ void AVillaModule::UpdateBlockoutGeometry()
 		ConfigureBlockoutMesh(BackWallSecondMesh, false);
 	}
 
-	CeilingLight->SetVisibility(bHasCeilingLight);
-	CeilingLight->SetLightColor(CeilingLightColor);
-	CeilingLight->SetIntensity(bHasCeilingLight ? CeilingLightIntensity * CeilingLightBrightness : 0.0f);
-	CeilingLight->SetAttenuationRadius(FMath::Max(SafeLength, SafeWidth) * 0.9f * CeilingLightReach);
-	CeilingLight->SetRelativeLocation(FVector(SafeLength * 0.5f, 0.0f, VerticalRise * 0.5f + SafeHeight - 35.0f));
+	UpdateCeilingLights(SafeLength, SafeWidth, SafeHeight);
+}
+
+bool AVillaModule::UsesLegacyLighting()
+{
+#if UE_BUILD_SHIPPING
+	return false;
+#else
+	static const bool bLegacy = FParse::Param(FCommandLine::Get(), TEXT("WPVillaLightsOld"));
+	return bLegacy;
+#endif
+}
+
+TArray<UPointLightComponent*> AVillaModule::GetCeilingLights() const
+{
+	TArray<UPointLightComponent*> Lights;
+	if (CeilingLight)
+	{
+		Lights.Add(CeilingLight);
+	}
+	for (UPointLightComponent* Light : ExtraCeilingLights)
+	{
+		if (Light)
+		{
+			Lights.Add(Light);
+		}
+	}
+	return Lights;
+}
+
+void AVillaModule::UpdateCeilingLights(float SafeLength, float SafeWidth, float SafeHeight)
+{
+	const bool bLegacy = UsesLegacyLighting();
+	float IntensityScale = 1.0f;
+	float RadiusScale = CeilingLightRadiusScale;
+#if !UE_BUILD_SHIPPING
+	// Tuning without a rebuild: "-WPVillaLightScale=1.5 -WPVillaLightRadius=1.3".
+	FParse::Value(FCommandLine::Get(), TEXT("WPVillaLightScale="), IntensityScale);
+	FParse::Value(FCommandLine::Get(), TEXT("WPVillaLightRadius="), RadiusScale);
+#endif
+	const float Intensity = bHasCeilingLight ? CeilingLightIntensity * CeilingLightBrightness * IntensityScale : 0.0f;
+	auto SetUpLamp = [&](UPointLightComponent* Light, const FVector& Location, float Radius)
+	{
+		Light->SetVisibility(bHasCeilingLight);
+		Light->SetLightColor(CeilingLightColor);
+		Light->SetIntensity(Intensity);
+		Light->SetAttenuationRadius(Radius);
+		Light->SetRelativeLocation(Location);
+		Light->SetCastShadows(!bLegacy && bCeilingLightShadows);
+		Light->MaxDrawDistance = bLegacy ? 0.0f : CeilingLightMaxDrawDistance;
+		Light->MaxDistanceFadeRange = FMath::Min(500.0f, Light->MaxDrawDistance * 0.25f);
+		Light->MarkRenderStateDirty();
+	};
+
+	int32 Columns = 1;
+	int32 Rows = 1;
+	if (!bLegacy)
+	{
+		const int32 MaxLamps = FMath::Max(1, MaxCeilingLights);
+		Columns = FMath::Clamp(FMath::RoundToInt(SafeLength / CeilingLightSpacing), 1, MaxLamps);
+		Rows = FMath::Clamp(FMath::RoundToInt(SafeWidth / CeilingLightSpacing), 1, MaxLamps);
+		while (Columns * Rows > MaxLamps && Rows > 1)
+		{
+			--Rows;
+		}
+		Columns = FMath::Min(Columns, MaxLamps / Rows);
+	}
+
+	// Extra lamps exist only in play: components made here in the editor would pile up on every construction rerun.
+	const UWorld* World = GetWorld();
+	const int32 ExtraCount = World && World->IsGameWorld() ? Columns * Rows - 1 : 0;
+	while (ExtraCeilingLights.Num() > ExtraCount)
+	{
+		if (UPointLightComponent* Light = ExtraCeilingLights.Pop())
+		{
+			Light->DestroyComponent();
+		}
+	}
+	while (ExtraCeilingLights.Num() < ExtraCount)
+	{
+		UPointLightComponent* Light = NewObject<UPointLightComponent>(this, NAME_None, RF_Transient);
+		Light->SetMobility(EComponentMobility::Movable);
+		Light->SetupAttachment(ModuleRoot);
+		Light->RegisterComponent();
+		ExtraCeilingLights.Add(Light);
+	}
+
+	if (bLegacy)
+	{
+		SetUpLamp(CeilingLight, FVector(SafeLength * 0.5f, 0.0f, VerticalRise * 0.5f + SafeHeight - 35.0f),
+			FMath::Max(SafeLength, SafeWidth) * 0.9f * CeilingLightReach);
+		return;
+	}
+
+	// Lamps hang 35 cm under the ceiling, which follows the ramp (a half-turn stair has a flat ceiling at the top).
+	const bool bFlatTopCeiling = StairStyle == EVillaStairStyle::HalfTurn && !FMath::IsNearlyZero(VerticalRise);
+	const float LampDrop = SafeHeight - 35.0f + (bFlatTopCeiling ? FMath::Abs(VerticalRise) : 0.0f);
+	const float PatchLength = SafeLength / Columns;
+	const float PatchWidth = SafeWidth / Rows;
+	const float Radius = RadiusScale * FMath::Sqrt(FMath::Square(PatchLength * 0.5f) + FMath::Square(PatchWidth * 0.5f) + FMath::Square(LampDrop));
+	const TArray<UPointLightComponent*> Lamps = GetCeilingLights();
+	for (int32 Index = 0; Index < Lamps.Num() && Index < Columns * Rows; ++Index)
+	{
+		const float X = (Index % Columns + 0.5f) * PatchLength;
+		const float Y = -SafeWidth * 0.5f + (Index / Columns + 0.5f) * PatchWidth;
+		const float CeilingZ = bFlatTopCeiling ? VerticalRise + SafeHeight : VerticalRise * X / SafeLength + SafeHeight;
+		SetUpLamp(Lamps[Index], FVector(X, Y, CeilingZ - 35.0f), Radius);
+	}
 }
 
 void AVillaModule::RebuildFixedConnectorShell(float SafeLength, float SafeWidth, float SafeHeight, float SafeThickness)
@@ -717,7 +823,8 @@ void AVillaModule::ConfigureBlockoutMesh(UStaticMeshComponent* MeshComponent, bo
 	MeshComponent->SetHiddenInGame(!bVisible);
 	MeshComponent->SetCollisionEnabled(bVisible ? ECollisionEnabled::QueryAndPhysics : ECollisionEnabled::NoCollision);
 	MeshComponent->SetCollisionResponseToAllChannels(ECR_Block);
-	MeshComponent->SetCastShadow(false);
+	// Villa surfaces block the lamps, so each lamp's light stays in its own room.
+	MeshComponent->SetCastShadow(!UsesLegacyLighting());
 	MeshComponent->SetMobility(EComponentMobility::Static);
 	if (UMaterialInterface* Surface = GetSurfaceMaterial(MeshComponent))
 	{

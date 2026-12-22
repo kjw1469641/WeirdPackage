@@ -418,6 +418,13 @@ void UDeliveryPaperHUDWidget::BuildReceipt(UCanvasPanel* Root)
 	{
 		DashSlot->SetPadding(FMargin(0.0f, 10.0f));
 	}
+	ReceiptVerdict = MakeText(FText::GetEmpty(), 30, Ink, true);
+	ReceiptVerdict->SetJustification(ETextJustify::Center);
+	ReceiptVerdict->SetAutoWrapText(true);
+	if (UVerticalBoxSlot* VerdictSlot = Lines->AddChildToVerticalBox(ReceiptVerdict))
+	{
+		VerdictSlot->SetPadding(FMargin(0.0f, 0.0f, 0.0f, 8.0f));
+	}
 	ReceiptResult = MakeText(FText::GetEmpty(), 20, Ink);
 	ReceiptResult->SetAutoWrapText(true);
 	Lines->AddChildToVerticalBox(ReceiptResult);
@@ -642,7 +649,15 @@ void UDeliveryPaperHUDWidget::RefreshReceipt()
 	}
 	if (bResolved && ViewModel)
 	{
-		SetTextIfChanged(ReceiptResult, ViewModel->RoundResultBodyText);
+		// The verdict line on its own, big; red when the run is over.
+		FString Verdict, Rest;
+		if (!ViewModel->RoundResultBodyText.ToString().Split(TEXT("\n"), &Verdict, &Rest))
+		{
+			Verdict = ViewModel->RoundResultBodyText.ToString();
+		}
+		SetTextIfChanged(ReceiptVerdict, FText::FromString(Verdict));
+		ReceiptVerdict->SetColorAndOpacity(FSlateColor(GameState->bDeliveryFailed ? PaperHUD::StampRed : PaperHUD::Ink));
+		SetTextIfChanged(ReceiptResult, FText::FromString(Rest));
 		SetTextIfChanged(ReceiptEnter, GameState->bDeliveryFailed
 			? LOCTEXT("ReceiptRestart", "[Enter] 1라운드부터 다시 시작 찬성")
 			: LOCTEXT("ReceiptEnter", "[Enter] 창고 복귀 찬성"));

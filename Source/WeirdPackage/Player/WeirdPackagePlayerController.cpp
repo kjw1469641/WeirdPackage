@@ -51,6 +51,12 @@
 #include "GameFramework/CharacterMovementComponent.h"
 #include "Kismet/GameplayStatics.h"
 #include "WeirdPackage/Gameplay/Villa/VillaModule.h"
+#include "WeirdPackage/Gameplay/Villa/VillaCorridorHazards.h"
+#include "WeirdPackage/Gameplay/Villa/VillaLayoutGenerator.h"
+#include "Components/PointLightComponent.h"
+#include "DynamicRHI.h"
+#include "HAL/PlatformTime.h"
+#include "Misc/App.h"
 #include "WeirdPackage/Player/WeirdPackageCheatManager.h"
 #include "WeirdPackage/Gameplay/PowerCircuit.h"
 #include "GameFramework/DamageType.h"
@@ -204,6 +210,10 @@ void AWeirdPackagePlayerController::BeginPlay()
 		if (FParse::Param(FCommandLine::Get(), TEXT("WPLookShot")) && GetNetMode() == NM_Standalone)
 		{
 			GetWorldTimerManager().SetTimer(LookShotTimerHandle, this, &AWeirdPackagePlayerController::RunLookShotStep, 1.0f, true, 12.0f);
+		}
+		if (FParse::Param(FCommandLine::Get(), TEXT("WPVillaLightShot")) && GetNetMode() == NM_Standalone)
+		{
+			GetWorldTimerManager().SetTimer(VillaLightShotTimerHandle, this, &AWeirdPackagePlayerController::RunVillaLightShotStep, 0.25f, true, 15.0f);
 		}
 		// Standalone only: it spawns and cushions boxes itself.
 		if (FParse::Param(FCommandLine::Get(), TEXT("WPCushionShot")) && GetNetMode() == NM_Standalone)
@@ -756,6 +766,167 @@ void AWeirdPackagePlayerController::RunLookShotStep()
 	}
 }
 
+void AWeirdPackagePlayerController::RunVillaLightShotStep()
+{
+	AWeirdPackageCharacter* Courier = Cast<AWeirdPackageCharacter>(GetPawn());
+	if (VillaLightSpots.IsEmpty())
+	{
+		AVillaLayoutGenerator* Villa = nullptr;
+		for (TActorIterator<AVillaLayoutGenerator> It(GetWorld()); It; ++It)
+		{
+			Villa = *It;
+			break;
+		}
+		if (!Courier || !Villa || Villa->GeneratedLayout.IsEmpty())
+		{
+			UE_LOG(LogTemp, Warning, TEXT("[VillaLight] no courier or no generated villa"));
+			GetWorldTimerManager().ClearTimer(VillaLightShotTimerHandle);
+			ConsoleCommand(TEXT("quit"));
+			return;
+		}
+		int32 DeadIndex = INDEX_NONE;
+		float DeadHoleStart = -1.0f;
+		for (TActorIterator<AVillaCorridorHazards> It(GetWorld()); It; ++It)
+		{
+			if (It->Entries.ContainsByPredicate([](const FVillaHazardEntry& Entry) { return Entry.Type == EVillaHazardType::Blackout; }))
+			{
+				DeadIndex = It->PlacementIndex;
+				if (const FVillaHazardEntry* Hole = It->Entries.FindByPredicate([](const FVillaHazardEntry& Entry) { return Entry.Type == EVillaHazardType::CollapsedFloor; }))
+				{
+					DeadHoleStart = Hole->StartX;
+				}
+				break;
+			}
+		}
+		const AVillaModule* Corridor = nullptr;
+		const AVillaModule* Hall = nullptr;
+		const AVillaModule* Stair = nullptr;
+		int32 Lamps = 0;
+		int32 ShadowedLamps = 0;
+		for (int32 Index = 0; Index < Villa->GeneratedLayout.Num(); ++Index)
+		{
+			const AVillaModule* Module = Villa->FindSpawnedModule(Index);
+			if (!Module)
+			{
+				continue;
+			}
+			for (const UPointLightComponent* Lamp : Module->GetCeilingLights())
+			{
+				Lamps += Lamp->IsVisible() ? 1 : 0;
+				ShadowedLamps += Lamp->IsVisible() && Lamp->CastShadows ? 1 : 0;
+			}
+			if (Index == DeadIndex)
+			{
+				continue;
+			}
+			const bool bFlat = FMath::IsNearlyZero(Module->VerticalRise);
+			if (!Corridor && bFlat && Module->ModuleKind == EVillaModuleKind::Corridor && Module->ModuleLength >= 1200.0f && Module->ModuleWidth < 900.0f)
+			{
+				Corridor = Module;
+			}
+			if (!Hall && bFlat && Module->ModuleWidth >= 1200.0f && Module->ModuleLength >= 1200.0f)
+			{
+				Hall = Module;
+			}
+			if (!Stair && Module->VerticalRise > 0.0f
+				&& (Module->StairStyle == EVillaStairStyle::StraightSteps || Module->StairStyle == EVillaStairStyle::Grand))
+			{
+				Stair = Module;
+			}
+		}
+		auto AddSpot = [this](const TCHAR* Name, const AVillaModule* Module, const FVector& FromEntry, float Pitch, float Yaw, bool bFlashlight)
+		{
+			const FTransform Transform = Module->GetActorTransform();
+			const FVector Feet = Transform.TransformPosition(Module->EntryRelativeLocation + FromEntry);
+			VillaLightSpots.Add({Name, Feet, FRotator(Pitch, Transform.Rotator().Yaw + Yaw, 0.0f), bFlashlight});
+			UE_LOG(LogTemp, Display, TEXT("[VillaLight] spot %s in %s at %s"), Name, *Module->GetClass()->GetName(), *Feet.ToCompactString());
+		};
+		// "-WPVillaDeadOnly": just the dead corridor.
+		if (FParse::Param(FCommandLine::Get(), TEXT("WPVillaDeadOnly"))) { Corridor = Hall = Stair = nullptr; }
+		if (Corridor) { AddSpot(TEXT("corridor"), Corridor, FVector(60.0f, 0.0f, 0.0f), -4.0f, 0.0f, false); }
+		if (Hall) { AddSpot(TEXT("hall"), Hall, FVector(80.0f, 0.0f, 0.0f), -4.0f, 0.0f, false); }
+		if (Stair) { AddSpot(TEXT("stair"), Stair, FVector(40.0f, 0.0f, 0.0f), 12.0f, 0.0f, false); }
+		if (const AVillaModule* Dead = DeadIndex != INDEX_NONE ? Villa->FindSpawnedModule(DeadIndex) : nullptr)
+		{
+			// From outside, at the threshold (does the darkness begin without a line?), then inside.
+			const float Length = Dead->ModuleLength;
+			AddSpot(TEXT("dead_from_entry"), Dead, FVector(-350.0f, 0.0f, 40.0f), -4.0f, 0.0f, false);
+			AddSpot(TEXT("dead_from_entry_light"), Dead, FVector(-350.0f, 0.0f, 40.0f), -4.0f, 0.0f, true);
+			AddSpot(TEXT("dead_doorway"), Dead, FVector(-120.0f, 0.0f, 40.0f), -18.0f, 0.0f, false);
+			AddSpot(TEXT("dead_doorway_light"), Dead, FVector(-120.0f, 0.0f, 40.0f), -18.0f, 0.0f, true);
+			AddSpot(TEXT("dead_step_in"), Dead, FVector(120.0f, 0.0f, 0.0f), -18.0f, 0.0f, false);
+			AddSpot(TEXT("dead_inside"), Dead, FVector(Length * 0.4f, 0.0f, 0.0f), -4.0f, 0.0f, false);
+			AddSpot(TEXT("dead_flashlight"), Dead, FVector(Length * 0.4f, 0.0f, 0.0f), -4.0f, 0.0f, true);
+			AddSpot(TEXT("dead_flashlight_floor"), Dead, FVector(Length * 0.4f, 0.0f, 0.0f), -30.0f, 0.0f, true);
+			if (DeadHoleStart > 0.0f)
+			{
+				// Standing before the hole in its floor (-WPVillaDeadHole).
+				AddSpot(TEXT("dead_hole"), Dead, FVector(DeadHoleStart - 90.0f, 0.0f, 0.0f), -30.0f, 0.0f, false);
+				AddSpot(TEXT("dead_hole_light"), Dead, FVector(DeadHoleStart - 90.0f, 0.0f, 0.0f), -30.0f, 0.0f, true);
+			}
+			AddSpot(TEXT("dead_leaving"), Dead, FVector(Length - 200.0f, 0.0f, 0.0f), -4.0f, 0.0f, true);
+		}
+		UE_LOG(LogTemp, Display, TEXT("[VillaLight] seed %d modules %d lamps %d shadowed %d dead %d legacy %d"), Villa->GenerationSeed,
+			Villa->GeneratedLayout.Num(), Lamps, ShadowedLamps, DeadIndex, AVillaModule::UsesLegacyLighting() ? 1 : 0);
+		if (VillaLightSpots.IsEmpty())
+		{
+			GetWorldTimerManager().ClearTimer(VillaLightShotTimerHandle);
+			ConsoleCommand(TEXT("quit"));
+			return;
+		}
+		// The dead corridor alone is about its look: capped, so the run stays light on the PC.
+		ConsoleCommand(FParse::Param(FCommandLine::Get(), TEXT("WPVillaDeadOnly")) ? TEXT("t.MaxFPS 30") : TEXT("t.MaxFPS 0"));
+	}
+
+	// Per spot: move there, let lighting and shadows settle, sample frame and GPU time for 3 s, photograph.
+	constexpr int32 TicksPerSpot = 26;
+	const int32 SpotIndex = VillaLightShotStep / TicksPerSpot;
+	const int32 SpotTick = VillaLightShotStep++ % TicksPerSpot;
+	if (!Courier || SpotIndex >= VillaLightSpots.Num())
+	{
+		UE_LOG(LogTemp, Display, TEXT("[VillaLight] DONE"));
+		GetWorldTimerManager().ClearTimer(VillaLightShotTimerHandle);
+		ConsoleCommand(TEXT("quit"));
+		return;
+	}
+	const FVillaLightSpot& Spot = VillaLightSpots[SpotIndex];
+	SetControlRotation(Spot.View);
+	if (SpotTick == 0)
+	{
+		Courier->GetCharacterMovement()->StopMovementImmediately();
+		Courier->TeleportTo(Spot.Feet + FVector(0.0f, 0.0f, Courier->GetCapsuleComponent()->GetScaledCapsuleHalfHeight() + 5.0f),
+			FRotator(0.0f, Spot.View.Yaw, 0.0f));
+		if (Courier->bFlashlightOn != Spot.bFlashlight)
+		{
+			Courier->ToggleFlashlight();
+		}
+		VillaLightFrameMs.Reset();
+		VillaLightGpuMs.Reset();
+	}
+	else if (SpotTick >= 12 && SpotTick < 24)
+	{
+		VillaLightFrameMs.Add(FApp::GetDeltaTime() * 1000.0f);
+		VillaLightGpuMs.Add(FPlatformTime::ToMilliseconds(RHIGetGPUFrameCycles(0)));
+	}
+	else if (SpotTick == 24)
+	{
+		FString Tag = TEXT("shot");
+		FParse::Value(FCommandLine::Get(), TEXT("WPShotTag="), Tag);
+		FScreenshotRequest::RequestScreenshot(FString::Printf(TEXT("E:/unreal/.wp-claude/scratch/villa_light/%s_%s.png"), *Tag, *Spot.Name), false, false);
+	}
+	else if (SpotTick == 25)
+	{
+		auto Average = [](const TArray<float>& Values)
+		{
+			float Total = 0.0f;
+			for (const float Value : Values) { Total += Value; }
+			return Values.IsEmpty() ? 0.0f : Total / Values.Num();
+		};
+		UE_LOG(LogTemp, Display, TEXT("[VillaLight] RESULT villa_light %s frame_ms=%.1f gpu_ms=%.1f at %s"), *Spot.Name,
+			Average(VillaLightFrameMs), Average(VillaLightGpuMs), *Courier->GetActorLocation().ToCompactString());
+	}
+}
+
 void AWeirdPackagePlayerController::RunCushionShotStep()
 {
 	AWeirdPackageCharacter* Courier = Cast<AWeirdPackageCharacter>(GetPawn());
@@ -1133,10 +1304,11 @@ void AWeirdPackagePlayerController::RunCheatShotStep()
 			PowerOff += It->bPowerOn ? 0 : 1;
 		}
 		const ADeliveryTruck* Truck = TActorIterator<ADeliveryTruck>(World) ? *TActorIterator<ADeliveryTruck>(World) : nullptr;
-		UE_LOG(LogTemp, Display, TEXT("[CheatShot] %s phase=%d money=%d rating=%.1f health=%.0f stamina=%.0f infinite=%d can_be_damaged=%d packages=%d not_required=%d carts=%d power_off=%d truck_dist=%.0f cheat_manager=%s"),
+		UE_LOG(LogTemp, Display, TEXT("[CheatShot] %s phase=%d money=%d rating=%.1f health=%.0f stamina=%.0f infinite=%d can_be_damaged=%d packages=%d not_required=%d carts=%d power_off=%d truck_dist=%.0f look=%d mesh=%s cheat_manager=%s"),
 			When, int32(GameState->DeliveryPhase), GameState->TeamMoney, GameState->TeamRating, Health ? Health->CurrentHealth : -1.0f,
 			Stats ? Stats->Stamina : -1.0f, Stats && Stats->bCheatInfiniteStamina ? 1 : 0, Courier->CanBeDamaged() ? 1 : 0, Packages, Spare, Carts,
-			PowerOff, Truck ? FVector::Dist2D(Truck->GetActorLocation(), Courier->GetActorLocation()) : -1.0, *GetNameSafe(CheatManager));
+			PowerOff, Truck ? FVector::Dist2D(Truck->GetActorLocation(), Courier->GetActorLocation()) : -1.0, Courier->GetCourierLookIndex(),
+			*GetNameSafe(Courier->GetMesh() ? Courier->GetMesh()->GetSkeletalMeshAsset() : nullptr), *GetNameSafe(CheatManager));
 	};
 
 	const int32 Step = CheatShotStep++;
@@ -1172,9 +1344,14 @@ void AWeirdPackagePlayerController::RunCheatShotStep()
 	case 7: Log(TEXT("mortal_hit40")); Type(TEXT("WPHeal")); Type(TEXT("WPStamina")); break;
 	case 8: Log(TEXT("healed")); Type(TEXT("WPPower")); break;
 	case 9: Log(TEXT("power")); Shot(TEXT("cheat_power")); Type(TEXT("WPPower")); Type(TEXT("WPDebug rules")); Type(TEXT("WPPackage nothing")); break;
-	case 10: Type(TEXT("WPTruck")); break;
-	case 11: Log(TEXT("at_truck")); Shot(TEXT("cheat_truck")); Type(TEXT("WPLoad")); break;
-	case 12: Log(TEXT("loaded")); Shot(TEXT("cheat_loaded")); Type(TEXT("WPDispatch")); break;
+	// WPLook (2026-12-21): next, by letter, by number, a wrong one, then back to A.
+	case 10: Type(TEXT("WPLook")); break;
+	case 11: Log(TEXT("look_next")); Type(TEXT("WPLook d")); break;
+	case 12: Log(TEXT("look_d")); Type(TEXT("WPLook 2")); break;
+	case 13: Log(TEXT("look_2")); Type(TEXT("WPLook z")); Type(TEXT("WPLook a")); break;
+	case 14: Log(TEXT("look_a")); Type(TEXT("WPTruck")); break;
+	case 15: Log(TEXT("at_truck")); Shot(TEXT("cheat_truck")); Type(TEXT("WPLoad")); break;
+	case 16: Log(TEXT("loaded")); Shot(TEXT("cheat_loaded")); Type(TEXT("WPDispatch")); break;
 	default: break;
 	}
 }

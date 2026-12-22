@@ -39,6 +39,13 @@ public:
 	FVector ShoulderPosition = FVector(0.0, 32.0, 119.5);
 
 	/**
+	 * First-person camera height against A1's (cm, + up; 0 = A1's). 2026-12-21: this body's eye height minus A1's eye
+	 * height (141 cm from the feet), so every courier looks from the same place over its own eyes as A1 does.
+	 */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Look")
+	float CameraHeightOffset = 0.0f;
+
+	/**
 	 * Carry, for this body's arms (0 keeps the character / AnimInstance default, A1's). CarryReach: the held box is
 	 * pulled in until its grips are this close to the shoulders (A1's arm is 62 cm). CarryReachPivotForward: where an
 	 * out-of-reach box is pulled towards, this far in front of the shoulders (in front of the belly).

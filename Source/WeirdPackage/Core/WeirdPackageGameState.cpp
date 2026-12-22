@@ -82,6 +82,7 @@ void AWeirdPackageGameState::AddRoundRatingDelta(float Amount)
 
 void AWeirdPackageGameState::InitializeTeamRating(float NewTeamRating)
 {
+	NewTeamRating = FMath::Max(0.0f, NewTeamRating);
 	if (!HasAuthority() || FMath::IsNearlyEqual(TeamRating, NewTeamRating))
 	{
 		return;
@@ -385,6 +386,7 @@ void AWeirdPackageGameState::GetLifetimeReplicatedProps(TArray<FLifetimeProperty
 	DOREPLIFETIME(AWeirdPackageGameState, WarehouseReturnVoteState);
 	DOREPLIFETIME(AWeirdPackageGameState, TeamMoney);
 	DOREPLIFETIME(AWeirdPackageGameState, LastRoundEarnings);
+	DOREPLIFETIME(AWeirdPackageGameState, LastRoundRatingChange);
 	DOREPLIFETIME(AWeirdPackageGameState, DeliveryDay);
 	DOREPLIFETIME(AWeirdPackageGameState, RunId);
 }
@@ -539,7 +541,9 @@ void AWeirdPackageGameState::CommitRoundRating()
 
 	const float PreviousRating = TeamRating;
 	const float PreviousDelta = RoundRatingDelta;
-	TeamRating += RoundRatingDelta;
+	// Never below 0 (2026-12-21, 진우); the receipt shows the change that really happened ("3.0 -> 0.0 (-3.0)").
+	TeamRating = FMath::Max(0.0f, TeamRating + RoundRatingDelta);
+	LastRoundRatingChange = TeamRating - PreviousRating;
 	RoundRatingDelta = 0.0f;
 	OnTeamRatingChanged.Broadcast(TeamRating, TeamRating - PreviousRating);
 	OnRoundRatingDeltaChanged.Broadcast(RoundRatingDelta, -PreviousDelta);

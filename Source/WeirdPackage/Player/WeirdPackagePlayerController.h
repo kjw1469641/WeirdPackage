@@ -141,6 +141,26 @@ protected:
 	int32 LookShotStep = 0;
 
 	/**
+	 * -WPVillaLightShot (auto test, standalone, 2026-12-22 빌라 조명 개편): in a map with a villa (with -WPVillaSeed= and
+	 * -WPVillaBlackout for the same villa every run and a dead corridor), stands in a corridor, a hall, on a stair, and
+	 * before / inside the dead corridor (flashlight off and on), photographs each to scratch/villa_light/<-WPShotTag=>_<spot>
+	 * and logs "RESULT villa_light" frame and GPU times there, then quits.
+	 */
+	void RunVillaLightShotStep();
+	FTimerHandle VillaLightShotTimerHandle;
+	int32 VillaLightShotStep = 0;
+	struct FVillaLightSpot
+	{
+		FString Name;
+		FVector Feet = FVector::ZeroVector;
+		FRotator View = FRotator::ZeroRotator;
+		bool bFlashlight = false;
+	};
+	TArray<FVillaLightSpot> VillaLightSpots;
+	TArray<float> VillaLightFrameMs;
+	TArray<float> VillaLightGpuMs;
+
+	/**
 	 * -WPCushionShot (auto test, standalone, 2026-12-03 "완충재 표시"): a plain box beside a cushioned small and large one,
 	 * photographed from two sides, then the cushioned small one held in first person.
 	 */

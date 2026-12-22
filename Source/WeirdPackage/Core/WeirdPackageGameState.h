@@ -69,6 +69,10 @@ public:
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, ReplicatedUsing = OnRep_RoundRatingDelta, Category = "Delivery|Rating")
 	float RoundRatingDelta = 0.0f;
 
+	/** Rating change committed when this round ended (0 if it failed before that). The result receipt shows TeamRating - this -> TeamRating. */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Replicated, Category = "Delivery|Rating")
+	float LastRoundRatingChange = 0.0f;
+
 	/** The lowest allowed rating before the delivery fails. */
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Delivery|Rating")
 	float MinTeamRating = 1.0f;

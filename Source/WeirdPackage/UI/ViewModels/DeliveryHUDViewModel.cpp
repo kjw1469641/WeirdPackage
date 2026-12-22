@@ -315,6 +315,7 @@ void UDeliveryHUDViewModel::RefreshRoundResultText()
 	int32 DestroyedCount = 0;
 	int32 LostCount = 0;
 	int32 UndeliveredCount = 0;
+	int32 UndeliveredRequiredCount = 0;
 	for (const FDeliveryManifestEntry& Entry : GameStateSource->DeliveryManifest)
 	{
 		if (!Entry.bInTransit)
@@ -327,28 +328,49 @@ void UDeliveryHUDViewModel::RefreshRoundResultText()
 		DestroyedCount += Entry.bDestroyed ? 1 : 0;
 		LostCount += Entry.bLost ? 1 : 0;
 		DamagedCount += Entry.bDamaged && !Entry.bDestroyed && !Entry.bLost ? 1 : 0;
-		UndeliveredCount += !Entry.bDelivered && !Entry.bDestroyed && !Entry.bLost ? 1 : 0;
+		// Not delivered for any reason (still out, destroyed or lost); the required ones cost rating.
+		UndeliveredCount += Entry.bDelivered ? 0 : 1;
+		UndeliveredRequiredCount += !Entry.bDelivered && Entry.bRequired ? 1 : 0;
 	}
 
 	FNumberFormattingOptions RatingFormat;
 	RatingFormat.SetMinimumFractionalDigits(1);
 	RatingFormat.SetMaximumFractionalDigits(1);
+	// The verdict is the first line (the paper receipt shows it big); the failure reason goes on the rating line.
 	const FText ResultTitle = GameStateSource->bDeliveryFailed
-		? LOCTEXT("DetailedFailureResult", "배달 실패 · 게임 오버 (평점 {0} 이하)")
+		? LOCTEXT("DetailedFailureResult2", "배달 실패 · 게임 오버")
 		: LOCTEXT("DetailedSuccessResult", "배달 성공");
 
+	// 2026-12-21 (진우): the result with the rating change, and how many were not delivered (or "미배달 없음").
+	const float RatingChange = GameStateSource->LastRoundRatingChange;
+	const FText ChangeNumber = FText::AsNumber(FMath::Abs(RatingChange), &RatingFormat);
+	FText RatingLine = FText::Format(LOCTEXT("ResultRatingLine", "팀 평점 {0} → {1} ({2})"),
+		FText::AsNumber(GameStateSource->TeamRating - RatingChange, &RatingFormat),
+		FText::AsNumber(GameStateSource->TeamRating, &RatingFormat),
+		RatingChange > 0.05f ? FText::Format(LOCTEXT("ResultRatingUp", "+{0}"), ChangeNumber)
+			: RatingChange < -0.05f ? FText::Format(LOCTEXT("ResultRatingDown", "-{0}"), ChangeNumber)
+			: LOCTEXT("ResultRatingSame", "변화 없음"));
+	if (GameStateSource->bDeliveryFailed)
+	{
+		RatingLine = FText::Format(LOCTEXT("ResultRatingFailed", "{0}  ·  {1} 이하 실패"), RatingLine,
+			FText::AsNumber(GameStateSource->MinTeamRating, &RatingFormat));
+	}
+	const FText UndeliveredLine = UndeliveredCount == 0
+		? LOCTEXT("ResultNoUndelivered", "미배달 없음")
+		: UndeliveredRequiredCount > 0
+			? FText::Format(LOCTEXT("ResultUndeliveredRequired", "미배달 {0}개 (필수 {1}개)"), UndeliveredCount, UndeliveredRequiredCount)
+			: FText::Format(LOCTEXT("ResultUndelivered", "미배달 {0}개 (모두 선택)"), UndeliveredCount);
+
 	FText ResultBody = FText::Format(
-		LOCTEXT("DetailedRoundResultFormat", "{0}\n배송 완료 {1}/{2}  |  파손 {3}  |  파괴 {4}\n분실 {5}  |  미배송 {6}\n팀 평점 {7}"),
-		GameStateSource->bDeliveryFailed
-			? FText::Format(ResultTitle, FText::AsNumber(GameStateSource->MinTeamRating, &RatingFormat))
-			: ResultTitle,
+		LOCTEXT("DetailedRoundResultFormat2", "{0}\n{1}\n배송 완료 {2}/{3}  |  파손 {4}  |  파괴 {5}  |  분실 {6}\n{7}"),
+		ResultTitle,
+		RatingLine,
 		FText::AsNumber(DeliveredCount),
 		FText::AsNumber(ActivePackageCount),
 		FText::AsNumber(DamagedCount),
 		FText::AsNumber(DestroyedCount),
 		FText::AsNumber(LostCount),
-		FText::AsNumber(UndeliveredCount),
-		FText::AsNumber(GameStateSource->TeamRating, &RatingFormat));
+		UndeliveredLine);
 	if (GameStateSource->bDeliverySucceeded)
 	{
 		// Delivery pay (the shop money) of this round.
