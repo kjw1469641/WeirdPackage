@@ -115,7 +115,8 @@ private:
 	int32 ClientSlot = INDEX_NONE;
 
 	// Contest (two players grab one box) and driving tests.
-	const FVector2D ContestSpot = FVector2D(300.0f, 400.0f);
+	// Open floor of the middle aisle, 140 cm clear of the package zone (its boxes reach y -309). (300, 400) ended up under the conveyor, and the throw went overhead.
+	const FVector2D ContestSpot = FVector2D(0.0f, -450.0f);
 	TWeakObjectPtr<ADeliveryPackage> ContestPackage;
 	bool bContestHostGrab1 = false;
 	bool bContestReport1 = false;
@@ -135,6 +136,11 @@ private:
 	bool bThrowHitThrow = false;
 	bool bThrowHitReport = false;
 	bool bThrowHitRagdollSeen = false;
+	bool bThrowBackSetup = false;
+	bool bThrowBackGrab = false;
+	bool bThrowBackReport = false;
+	bool bThrowBackRagdollSeen = false;
+	float ThrowBackHealthBefore = 0.0f;
 	float ThrowHitHealthBefore = 0.0f;
 	FVector ThrowHitStart = FVector::ZeroVector;
 	float ThrowHitRolled = 0.0f;

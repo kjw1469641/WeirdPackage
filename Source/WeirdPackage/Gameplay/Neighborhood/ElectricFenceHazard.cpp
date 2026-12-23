@@ -2,6 +2,7 @@
 
 #include "ElectricFenceHazard.h"
 
+#include "Components/AudioComponent.h"
 #include "Components/PointLightComponent.h"
 #include "Components/SceneComponent.h"
 #include "Components/StaticMeshComponent.h"
@@ -12,6 +13,7 @@
 #include "Net/UnrealNetwork.h"
 #include "NeighborhoodGenerator.h"
 #include "UObject/ConstructorHelpers.h"
+#include "WeirdPackage/Gameplay/Data/GameSoundSet.h"
 #include "WeirdPackage/Player/PlayerHealthComponent.h"
 #include "WeirdPackage/Player/WeirdPackageCharacter.h"
 
@@ -132,6 +134,7 @@ void AElectricFenceHazard::BeginPlay()
 	}
 	UpdateGate(0.0f);
 	UpdateWireLook();
+	Hum = UGameSoundSet::MakeLoop(this, &UGameSoundSet::FenceLoop, RootComponent, FVector(0.0f, 0.0f, 110.0f));
 }
 
 float AElectricFenceHazard::RandomizedDuration(float Base) const
@@ -154,6 +157,34 @@ void AElectricFenceHazard::Tick(float DeltaSeconds)
 	LookTime += DeltaSeconds;
 	FlashTimeLeft = FMath::Max(0.0f, FlashTimeLeft - DeltaSeconds);
 	UpdateWireLook();
+	UpdateHum();
+}
+
+void AElectricFenceHazard::UpdateHum()
+{
+	if (Charge == HumCharge)
+	{
+		return;
+	}
+	const EElectricFenceCharge Before = HumCharge;
+	HumCharge = Charge;
+	const UGameSoundSet* Sounds = Hum ? UGameSoundSet::Get(this) : nullptr;
+	if (!Sounds)
+	{
+		return;
+	}
+	if (Charge == EElectricFenceCharge::Off)
+	{
+		Hum->FadeOut(0.15f, 0.0f);
+		return;
+	}
+	const bool bWarning = Charge == EElectricFenceCharge::Warning;
+	Hum->SetVolumeMultiplier(Sounds->FenceLoop.Volume * (bWarning ? Sounds->FenceWarningScale : 1.0f));
+	if (Before == EElectricFenceCharge::Off)
+	{
+		Hum->Play();
+	}
+	UE_LOG(LogWPSound, Verbose, TEXT("%s hum %s"), *GetName(), bWarning ? TEXT("warning") : TEXT("live"));
 }
 
 void AElectricFenceHazard::UpdateCharge(float DeltaSeconds)
@@ -368,6 +399,7 @@ void AElectricFenceHazard::UpdateWireLook()
 void AElectricFenceHazard::MulticastShock_Implementation(FVector Location)
 {
 	FlashTimeLeft = ElectricFlashDuration;
+	UGameSoundSet::Play(this, &UGameSoundSet::FenceShock, Location);
 	BP_OnShock(Location);
 }
 

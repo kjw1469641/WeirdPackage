@@ -3,6 +3,7 @@
 #include "DownpourHazard.h"
 
 #include "CollisionQueryParams.h"
+#include "Components/AudioComponent.h"
 #include "Components/InstancedStaticMeshComponent.h"
 #include "Components/SceneComponent.h"
 #include "Engine/StaticMesh.h"
@@ -11,6 +12,7 @@
 #include "Materials/MaterialInstanceDynamic.h"
 #include "Net/UnrealNetwork.h"
 #include "UObject/ConstructorHelpers.h"
+#include "WeirdPackage/Gameplay/Data/GameSoundSet.h"
 #include "WeirdPackage/Gameplay/DeliveryPackage.h"
 #include "WeirdPackage/Player/WeirdPackageCharacter.h"
 
@@ -102,12 +104,52 @@ void ADownpourHazard::BeginPlay()
 	OnRep_RainState();
 	// Joining mid-state (or becoming relevant again) shows the settled look, not the start of a fade.
 	LocalStateTime = 100.0f;
+
+	RainSound = UGameSoundSet::MakeLoop(this, &UGameSoundSet::RainLoop, HazardRoot, FVector(0.0f, 0.0f, CloudHeight * 0.5f));
+	if (RainSound)
+	{
+		// Even all over the yard and from no direction.
+		FSoundAttenuationSettings Reach;
+		Reach.bAttenuate = true;
+		Reach.bSpatialize = false;
+		Reach.AttenuationShape = EAttenuationShape::Box;
+		Reach.AttenuationShapeExtents = FVector(AreaHalfSize.X, AreaHalfSize.Y, CloudHeight * 0.5f);
+		Reach.FalloffDistance = FMath::Max(UGameSoundSet::Get(this)->RainFade, 1.0f);
+		RainSound->bOverrideAttenuation = true;
+		RainSound->AttenuationOverrides = Reach;
+	}
+}
+
+void ADownpourHazard::UpdateRainSound()
+{
+	if (RainState == HeardState)
+	{
+		return;
+	}
+	HeardState = RainState;
+	if (RainState == EDownpourState::Gathering)
+	{
+		UGameSoundSet::Play(this, &UGameSoundSet::Thunder, GetActorLocation() + FVector(0.0f, 0.0f, CloudHeight));
+	}
+	if (RainSound)
+	{
+		UE_LOG(LogWPSound, Verbose, TEXT("%s rain %s"), *GetName(), IsRaining() ? TEXT("on") : TEXT("off"));
+		if (IsRaining())
+		{
+			RainSound->FadeIn(0.6f);
+		}
+		else
+		{
+			RainSound->FadeOut(1.0f, 0.0f);
+		}
+	}
 }
 
 void ADownpourHazard::Tick(float DeltaSeconds)
 {
 	Super::Tick(DeltaSeconds);
 	LocalStateTime += DeltaSeconds;
+	UpdateRainSound();
 
 	if (HasAuthority())
 	{

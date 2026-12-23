@@ -8,6 +8,7 @@
 #include "Camera/CameraComponent.h"
 #include "ChaosVehicleMovementComponent.h"
 #include "ChaosWheeledVehicleMovementComponent.h"
+#include "Components/AudioComponent.h"
 #include "Components/BoxComponent.h"
 #include "Components/CapsuleComponent.h"
 #include "Components/SceneComponent.h"
@@ -18,6 +19,7 @@
 #include "WeirdPackage/Core/Data/DispatchPackageSnapshot.h"
 #include "WeirdPackage/Core/WeirdPackageGameMode.h"
 #include "WeirdPackage/Core/WeirdPackageGameState.h"
+#include "WeirdPackage/Gameplay/Data/GameSoundSet.h"
 #include "WeirdPackage/Gameplay/DeliveryPackage.h"
 #include "EnhancedInputComponent.h"
 #include "Engine/CollisionProfile.h"
@@ -325,6 +327,7 @@ void ADeliveryTruck::BeginPlay()
 		// Blueprint defaults may change the shelf layout after construction.
 		CargoSlotPackages.SetNum(GetCargoSlotCount());
 	}
+	EngineSound = UGameSoundSet::MakeLoop(this, &UGameSoundSet::TruckEngine, GetMesh(), FVector(200.0f, 0.0f, 100.0f));
 }
 
 void ADeliveryTruck::Tick(float DeltaSeconds)
@@ -335,6 +338,38 @@ void ADeliveryTruck::Tick(float DeltaSeconds)
 		UpdateCargoOpenState(DeltaSeconds);
 	}
 	UpdateCargoAnimation(DeltaSeconds);
+	UpdateEngineSound(DeltaSeconds);
+}
+
+void ADeliveryTruck::UpdateEngineSound(float DeltaSeconds)
+{
+	const UGameSoundSet* Sounds = EngineSound ? UGameSoundSet::Get(this) : nullptr;
+	if (!Sounds)
+	{
+		return;
+	}
+	const bool bRun = IsValid(DriverCharacter);
+	if (bRun != bEngineRunning)
+	{
+		bEngineRunning = bRun;
+		UE_LOG(LogWPSound, Verbose, TEXT("%s engine %s"), *GetName(), bRun ? TEXT("on") : TEXT("off"));
+		if (bRun)
+		{
+			EnginePitch = Sounds->TruckEnginePitch.X;
+			EngineSound->SetPitchMultiplier(EnginePitch);
+			EngineSound->FadeIn(0.25f);
+		}
+		else
+		{
+			EngineSound->FadeOut(0.5f, 0.0f);
+		}
+	}
+	if (bRun)
+	{
+		const float Wanted = FMath::GetMappedRangeValueClamped(FVector2D(0.0, Sounds->TruckEngineTopSpeed), Sounds->TruckEnginePitch, GetVelocity().Size());
+		EnginePitch = FMath::FInterpTo(EnginePitch, Wanted, DeltaSeconds, 4.0f);
+		EngineSound->SetPitchMultiplier(EnginePitch);
+	}
 }
 
 void ADeliveryTruck::UpdateCargoOpenState(float DeltaSeconds)
@@ -367,9 +402,11 @@ void ADeliveryTruck::UpdateCargoOpenState(float DeltaSeconds)
 
 void ADeliveryTruck::UpdateCargoAnimation(float DeltaSeconds)
 {
+	bHasBeenDriven |= IsValid(DriverCharacter);
 	const float Target = bCargoOpen ? 2.0f : 0.0f;
 	if (FMath::IsNearlyEqual(CargoAnimProgress, Target))
 	{
+		CargoSoundStage = INDEX_NONE;
 		return;
 	}
 
@@ -377,6 +414,16 @@ void ADeliveryTruck::UpdateCargoAnimation(float DeltaSeconds)
 	// boundary for this frame so the two stages keep their own durations.
 	const bool bOpening = Target > CargoAnimProgress;
 	const bool bDoorStage = bOpening ? CargoAnimProgress < 1.0f : CargoAnimProgress <= 1.0f;
+	const int32 Stage = (bOpening ? 0 : 2) + (bDoorStage ? 0 : 1);
+	if (Stage != CargoSoundStage)
+	{
+		CargoSoundStage = Stage;
+		// The truck parked at the start of a map opens by itself; nobody did that, so it stays quiet.
+		if (bHasBeenDriven)
+		{
+			UGameSoundSet::Play(this, &UGameSoundSet::CargoDoor, CargoDoorMesh ? CargoDoorMesh->GetComponentLocation() : GetActorLocation());
+		}
+	}
 	const float StageDuration = bDoorStage ? CargoDoorDuration : CargoRampDuration;
 	const float StageLimit = bOpening ? (bDoorStage ? 1.0f : 2.0f) : (bDoorStage ? 0.0f : 1.0f);
 	CargoAnimProgress = FMath::FInterpConstantTo(CargoAnimProgress, StageLimit, DeltaSeconds, 1.0f / FMath::Max(StageDuration, KINDA_SMALL_NUMBER));
@@ -840,6 +887,10 @@ USceneComponent* ADeliveryTruck::GetPassengerSeat(int32 PassengerIndex) const
 void ADeliveryTruck::MulticastSetOccupantPresentation_Implementation(AWeirdPackageCharacter* Character, bool bRiding)
 {
 	SetOccupantPresentation(Character, bRiding);
+	if (IsValid(Character))
+	{
+		UGameSoundSet::Play(this, &UGameSoundSet::TruckDoor, Character->GetActorLocation());
+	}
 }
 
 void ADeliveryTruck::SetOccupantPresentation(AWeirdPackageCharacter* Character, bool bRiding) const

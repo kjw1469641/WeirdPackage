@@ -943,7 +943,9 @@ void AVillaCorridorHazards::MulticastCreak_Implementation(int32 EntryIndex)
 	if (Entries.IsValidIndex(EntryIndex))
 	{
 		const FVillaHazardEntry& Entry = Entries[EntryIndex];
-		BP_OnFloorCreak(GetActorTransform().TransformPosition(FVector(Entry.StartX + Entry.Length * 0.5f, 0.0f, 0.0f)));
+		const FVector Middle = GetActorTransform().TransformPosition(FVector(Entry.StartX + Entry.Length * 0.5f, 0.0f, 0.0f));
+		UGameSoundSet::Play(this, &UGameSoundSet::FloorCreak, Middle);
+		BP_OnFloorCreak(Middle);
 	}
 }
 
@@ -952,7 +954,9 @@ void AVillaCorridorHazards::MulticastFloorCollapsed_Implementation(int32 EntryIn
 	if (Entries.IsValidIndex(EntryIndex))
 	{
 		const FVillaHazardEntry& Entry = Entries[EntryIndex];
-		BP_OnFloorCollapsed(GetActorTransform().TransformPosition(FVector(Entry.StartX + Entry.Length * 0.5f, 0.0f, 0.0f)));
+		const FVector Middle = GetActorTransform().TransformPosition(FVector(Entry.StartX + Entry.Length * 0.5f, 0.0f, 0.0f));
+		UGameSoundSet::Play(this, &UGameSoundSet::FloorCollapse, Middle);
+		BP_OnFloorCollapsed(Middle);
 	}
 }
 

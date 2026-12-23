@@ -402,6 +402,8 @@ private:
 	void UpdateCargoOpenState(float DeltaSeconds);
 	void UpdateCargoAnimation(float DeltaSeconds);
 	void ApplyCargoPose();
+	/** Every machine: the engine runs while someone drives, higher with speed. */
+	void UpdateEngineSound(float DeltaSeconds);
 
 	FTimerHandle ParkCheckTimerHandle;
 
@@ -410,4 +412,16 @@ private:
 
 	/** 0 = closed, 0..1 door opening, 1..2 ramp deploying, 2 = fully open. */
 	float CargoAnimProgress = 0.0f;
+
+	/** The cargo stage last heard (see UpdateCargoAnimation), none while it rests. */
+	int32 CargoSoundStage = INDEX_NONE;
+
+	/** This machine has seen a driver in it since the map opened (cargo sounds start then). */
+	bool bHasBeenDriven = false;
+
+	UPROPERTY(Transient)
+	TObjectPtr<class UAudioComponent> EngineSound;
+
+	bool bEngineRunning = false;
+	float EnginePitch = 1.0f;
 };

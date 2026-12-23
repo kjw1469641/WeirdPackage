@@ -5,6 +5,7 @@
 #include "Components/StaticMeshComponent.h"
 #include "EngineUtils.h"
 #include "Net/UnrealNetwork.h"
+#include "WeirdPackage/Gameplay/Data/GameSoundSet.h"
 #include "WeirdPackage/Player/PlayerHealthComponent.h"
 #include "WeirdPackage/Player/WeirdPackageCharacter.h"
 #include "Kismet/GameplayStatics.h"
@@ -61,6 +62,7 @@ void AGuardDog::ReturnHome(float DeltaSeconds)
 void AGuardDog::Tick(float DeltaSeconds)
 {
 	Super::Tick(DeltaSeconds);
+	UpdateVoice(DeltaSeconds);
 
 	if (!HasAuthority())
 	{
@@ -139,6 +141,30 @@ void AGuardDog::AttackTarget()
 	UGameplayStatics::ApplyDamage(TargetCharacter, AttackDamage, nullptr, this, AppliedDamageType);
 	TimeUntilNextAttack = AttackCooldown;
 	OnDogAttack.Broadcast();
+	MulticastBite();
+}
+
+void AGuardDog::MulticastBite_Implementation()
+{
+	UGameSoundSet::Play(this, &UGameSoundSet::DogBite, GetActorLocation());
+	SinceVoice = 0.0f;
+}
+
+void AGuardDog::UpdateVoice(float DeltaSeconds)
+{
+	SinceVoice += DeltaSeconds;
+	const bool bChasing = IsValid(TargetCharacter);
+	// At once when it notices someone, unless it has only just barked (a player hopping in and out of the yard).
+	if (bChasing && SinceVoice >= (bWasChasing ? NextVoiceGap : 1.5f))
+	{
+		if (const UGameSoundSet* Sounds = UGameSoundSet::Get(this))
+		{
+			NextVoiceGap = FMath::FRandRange(Sounds->DogVoiceGap.X, Sounds->DogVoiceGap.Y);
+		}
+		SinceVoice = 0.0f;
+		UGameSoundSet::Play(this, &UGameSoundSet::DogVoice, GetActorLocation());
+	}
+	bWasChasing = bChasing;
 }
 
 void AGuardDog::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const
