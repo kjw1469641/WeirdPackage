@@ -1112,6 +1112,12 @@ void UWeirdPackageAutoTestSubsystem::TickServerWarehouse(float DeltaTime)
 			}
 		}
 		const FVector Forward = FRotator(0.0f, Client->GetControlRotation().Yaw, 0.0f).Vector();
+		// The players start 68 cm apart: turning with a large box snagged on the host and it slipped out of the hands
+		// (as in play, by design). Stand the host on open floor, away from the client's way to the truck.
+		if (AWeirdPackageCharacter* Host = GetLocalCharacter())
+		{
+			TeleportCharacter(Host, FVector(-650.0f, -400.0f, Client->GetActorLocation().Z), Host->GetActorRotation());
+		}
 		// The carry test is about the heaviest case unless -WPCarrySize=S|M picks another size.
 		EPackageSize CarrySize = EPackageSize::Large;
 		FString SizeArg;
@@ -1507,6 +1513,12 @@ void UWeirdPackageAutoTestSubsystem::TickServerWarehouse(float DeltaTime)
 			const FVector ToClient = (Client->GetActorLocation() - Host->GetActorLocation()).GetSafeNormal2D();
 			Log(FString::Printf(TEXT("THROWHIT host holds=%d"), Host->HasHeldPackage() ? 1 : 0));
 			ThrowHitDir = ToClient;
+			// Standing on something (a prop placed on the spot later) sends the box over the other's head: say so.
+			if (FMath::Abs(Host->GetActorLocation().Z - Client->GetActorLocation().Z) > 20.0f)
+			{
+				Log(FString::Printf(TEXT("FAIL THROWHIT spot is not level: host z=%.0f client z=%.0f (something stands on ContestSpot)"),
+					Host->GetActorLocation().Z, Client->GetActorLocation().Z));
+			}
 			Host->ThrowHeldPackage((ToClient + FVector(0.0f, 0.0f, 0.1f)).GetSafeNormal());
 		}
 		if (bThrowHitThrow && Client && Client->IsRagdolling())
@@ -1541,8 +1553,40 @@ void UWeirdPackageAutoTestSubsystem::TickServerWarehouse(float DeltaTime)
 				bThrowHitRagdollSeen ? 1 : 0,
 				ThrowHitHealthBefore - (Client && Client->HealthComponent ? Client->HealthComponent->CurrentHealth : 0.0f),
 				ThrowHitRolled, Travel.IsNearlyZero() ? 0.0f : FVector::DotProduct(Travel.GetSafeNormal(), ThrowHitDir), ThrowHitLastGap));
+			if (!bThrowHitRagdollSeen)
+			{
+				Log(TEXT("FAIL the thrown box did not knock the client over"));
+			}
 		}
-		if (StepTime > 16.0f)
+		// The other way round: the client's own process throws (its real server request) and the host should go down.
+		if (!bThrowBackSetup && StepTime > 16.0f && Host && Client && Box)
+		{
+			bThrowBackSetup = true;
+			ReleaseAll();
+			const float FloorZ = Host->GetActorLocation().Z;
+			TeleportCharacter(Client, FVector(ContestSpot.X, ContestSpot.Y, FloorZ), FRotator::ZeroRotator);
+			TeleportCharacter(Host, FVector(ContestSpot.X + 160.0f, ContestSpot.Y, FloorZ), FRotator(0.0f, 180.0f, 0.0f));
+			PlacePackageOnFloor(Box, FVector(ContestSpot.X + 80.0f, ContestSpot.Y, FloorZ));
+			ThrowBackHealthBefore = Host->HealthComponent ? Host->HealthComponent->CurrentHealth : 0.0f;
+		}
+		if (!bThrowBackGrab && StepTime > 17.0f && Client && Box)
+		{
+			bThrowBackGrab = true;
+			Client->ServerRequestGrabPackage_Implementation(Box);
+			Log(FString::Printf(TEXT("THROWBACK client holds=%d"), Client->HasHeldPackage() ? 1 : 0));
+		}
+		bThrowBackRagdollSeen |= bThrowBackGrab && Host && Host->IsRagdolling();
+		if (!bThrowBackReport && StepTime > 20.5f)
+		{
+			bThrowBackReport = true;
+			Log(FString::Printf(TEXT("RESULT throw_back host_ragdolled=%d damage=%.0f"), bThrowBackRagdollSeen ? 1 : 0,
+				ThrowBackHealthBefore - (Host && Host->HealthComponent ? Host->HealthComponent->CurrentHealth : 0.0f)));
+			if (!bThrowBackRagdollSeen)
+			{
+				Log(TEXT("FAIL the box the client threw did not knock the host over"));
+			}
+		}
+		if (StepTime > 23.5f)
 		{
 			ReleaseAll();
 			SetStep(8);
@@ -2207,10 +2251,38 @@ void UWeirdPackageAutoTestSubsystem::TickClientWarehouse(float DeltaTime)
 		if (StepTime > 10.5f)
 		{
 			ClientMark = 0.0f;
-			SetStep(30);
+			SetStep(22);
 		}
 		break;
 	}
+
+	case 22: // Throw back: the server puts the box in this client's hands; throw it at the other player.
+		if (Held && ClientMark <= 0.0f)
+		{
+			ClientMark = StepTime;
+		}
+		if (Held && ClientMark > 0.0f && StepTime > ClientMark + 0.8f)
+		{
+			for (TActorIterator<AWeirdPackageCharacter> It(GetWorld()); It; ++It)
+			{
+				if (*It != Me)
+				{
+					const FVector ToOther = (It->GetActorLocation() - Me->GetActorLocation()).GetSafeNormal2D();
+					Me->ServerThrowHeldPackage((ToOther + FVector(0.0f, 0.0f, 0.1f)).GetSafeNormal());
+					Log(TEXT("CLI throws at the host"));
+					break;
+				}
+			}
+			ClientMark = 0.0f;
+			SetStep(30);
+		}
+		else if (StepTime > 20.0f)
+		{
+			Log(TEXT("FAIL CLI was never given the box to throw back"));
+			ClientMark = 0.0f;
+			SetStep(30);
+		}
+		break;
 
 	case 30: // Driving: wait to be put at the driver's door, then get in.
 	{

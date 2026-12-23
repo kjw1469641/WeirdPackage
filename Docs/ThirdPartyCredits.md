@@ -35,5 +35,20 @@ No attribution is required; listed here so their origin is known. Cut, layered a
 
 | Asset in project | Original work | Creator | Source | Changes |
 |---|---|---|---|---|
-| `Content/Audio/SW_GlassWarn`, `SW_GlassBreak` | glass break | Till Behrend | https://opengameart.org/content/glass-break | Cut, pitch and tone changed, thump added (break). **CC0 according to search results; the label on the page still has to be checked by eye** |
+| `Content/Audio/SW_GlassWarn`, `SW_GlassBreak` | glass break | Till Behrend | https://opengameart.org/content/glass-break | Cut, pitch and tone changed, thump added (break). CC0 label confirmed on the page 2026-12-23 |
 | `Content/Audio/SW_SodaWarn`, `SW_SodaBoom` | Soda Free Sample Pack (007, 071, 087, 094, 095) | muted.io | https://muted.io/soda | Hiss lengthened; burst layered from five recordings |
+
+Cut and layered by `SourceArt/sfx/make_hazards.py` (all `Content/Audio/`, CC0 label confirmed on each page 2026-12-23):
+
+| Asset in project | Original work | Creator | Source | Changes |
+|---|---|---|---|---|
+| `SW_DogBark` | Dog sounds (Dog Bark) | pauliuw | https://opengameart.org/content/dog-sounds | Barks cut out and lowered |
+| `SW_DogGrowl`, `SW_DogBite` | Dog Growl; Dog Snarl Grunt Grumble | bonebrah; qubodup | https://opengameart.org/content/dog-growl<br>https://opengameart.org/content/dog-snarl-grunt-grumble | Pieces joined and lowered; a wood hit added to the bite |
+| `SW_MowerLoop`, part of `SW_CargoDoor` | 68 Workshop Sounds | bart | https://opengameart.org/content/68-workshop-sounds | Drill looped with a blade beat; drill slowed for the cargo door motor |
+| part of `SW_MowerLoop` | Generator (loop) | YCbCr | https://opengameart.org/content/generator-loop | Mixed in under the drill |
+| `SW_FenceBuzz`, `SW_FenceShock` | Electricity Sound Effects | BMacZero | https://opengameart.org/content/electricity-sound-effects-0 | Single sparks repeated; thump added (shock) |
+| `SW_MowerHit`, `SW_FloorCreak`, `SW_FloorFall`, `SW_CargoDoor`, `SW_DogBite` | 100 CC0 metal and wood SFX; 75 CC0 breaking / falling / hit sfx | rubberduck | https://opengameart.org/content/100-cc0-metal-and-wood-sfx<br>https://opengameart.org/content/75-cc0-breaking-falling-hit-sfx | Lowered, layered, thump added |
+| `SW_FloorFall` | 5 break, crunch impacts | Independent.nu | https://opengameart.org/content/5-break-crunch-impacts | Cut and lowered |
+| `SW_TruckEngine` | racing car engine sound loops (loop_0) | domasx2 | https://opengameart.org/content/racing-car-engine-sound-loops | Lowered, looped, knock added |
+| `SW_TruckDoor` | Car_door_SFX | looneybits | https://opengameart.org/content/cardoorsfx | Cut, thump added |
+| `SW_RainLoop` | Rain on Window Loop; Rain in the Gutter Loop; Dripping water loop; Rain (Ambient) | alxl; Ogrebane; Independent.nu; Ove Melaa | https://opengameart.org/content/rain-on-window-loop<br>https://opengameart.org/content/rain-gutter-loop<br>https://opengameart.org/content/dripping-water-loop<br>https://opengameart.org/content/rain-ambient-not-loopable-2-versions-available | Single drops cut out and scattered over a quiet bed. The first is offered under several licences; used under CC0 |

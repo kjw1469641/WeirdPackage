@@ -6,6 +6,8 @@
 #include "Engine/DataAsset.h"
 #include "GameSoundSet.generated.h"
 
+class UAudioComponent;
+class USceneComponent;
 class USoundBase;
 
 /** Log every sound the game asks for (tests run with -nosound): -LogCmds="LogWPSound Verbose". */
@@ -47,6 +49,13 @@ public:
 	/** Plays on this machine only (nothing on a dedicated server). Replication is the caller's business. */
 	static void Play(const UObject* WorldContext, FGameSound UGameSoundSet::* Which, const FVector& Location,
 		float VolumeScale = 1.0f, float PitchScale = 1.0f);
+
+	/**
+	 * A component for a sound that keeps going (engine, hum), at its entry's volume; the caller plays and stops it.
+	 * Null on a dedicated server or when no sound is set. How far it carries is set on the sound itself.
+	 */
+	static UAudioComponent* MakeLoop(AActor* Owner, FGameSound UGameSoundSet::* Which, USceneComponent* Parent,
+		const FVector& RelativeLocation = FVector::ZeroVector);
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Courier")
 	FGameSound Footstep;
@@ -98,4 +107,68 @@ public:
 	/** How far away (cm) along the corridor they seem to be. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Dark Corridor")
 	FVector2D DarkDistantRange = FVector2D(900.0f, 1800.0f);
+
+	/** Barks and growls: one when the dog notices someone, then more while it chases. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Guard Dog")
+	FGameSound DogVoice;
+
+	/** Seconds between them during a chase. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Guard Dog")
+	FVector2D DogVoiceGap = FVector2D(2.5f, 4.5f);
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Guard Dog")
+	FGameSound DogBite;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Robot Mower")
+	FGameSound MowerLoop;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Robot Mower")
+	FGameSound MowerHit;
+
+	/** Current in the fence, a loop. Quieter while it only warns. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Electric Fence")
+	FGameSound FenceLoop;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Electric Fence", meta = (ClampMin = "0.0"))
+	float FenceWarningScale = 0.45f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Electric Fence")
+	FGameSound FenceShock;
+
+	/** Weak corridor floor: someone stands on it. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Villa Floor")
+	FGameSound FloorCreak;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Villa Floor")
+	FGameSound FloorCollapse;
+
+	/** A loop while someone sits at the wheel. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Truck")
+	FGameSound TruckEngine;
+
+	/** Engine pitch standing still and at TruckEngineTopSpeed (cm/s). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Truck")
+	FVector2D TruckEnginePitch = FVector2D(0.9f, 1.6f);
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Truck", meta = (ClampMin = "1.0"))
+	float TruckEngineTopSpeed = 1500.0f;
+
+	/** Getting in and out. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Truck")
+	FGameSound TruckDoor;
+
+	/** Cargo door, then ramp: once for each as it moves. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Truck")
+	FGameSound CargoDoor;
+
+	/** Heard all over the yard it rains on, fading out over RainFade (cm) outside. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Rain")
+	FGameSound RainLoop;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Rain", meta = (ClampMin = "0.0"))
+	float RainFade = 900.0f;
+
+	/** The cloud gathers: rain is about to start. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Rain")
+	FGameSound Thunder;
 };

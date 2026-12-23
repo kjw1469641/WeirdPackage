@@ -1,4 +1,4 @@
-"""Imports SourceArt/sfx/sounds/*.wav (make_sfx.py ... game <box>) into /Game/Audio and wires them up (2026-12-23).
+"""Imports SourceArt/sfx/sounds/*.wav (make_sfx.py ... game <box>, make_real.py and make_hazards.py ... game) into /Game/Audio and wires them up (2026-12-23).
 
 - SA_Near / SA_Box / SA_Loud / SA_Far: how far each sound carries. Set on the sound itself, so every way of playing it gets it.
 - DA_GameSounds (UGameSoundSet): footsteps, flashlight, boxes, dark corridor.
@@ -17,11 +17,19 @@ tools = unreal.AssetToolsHelpers.get_asset_tools()
 
 # inner radius (full volume), falloff (cm)
 REACH = {"SA_Near": (150, 1300), "SA_Box": (250, 2200), "SA_Loud": (600, 6000), "SA_Far": (2000, 1500)}
-REACH_OF = {"Step": "SA_Near", "Flashlight": "SA_Near", "Box": "SA_Box", "Glass": "SA_Box", "SodaWarn": "SA_Box", "SodaBoom": "SA_Loud", "Far": "SA_Far"}
+REACH_OF = {"Step": "SA_Near", "Flashlight": "SA_Near", "Box": "SA_Box", "Glass": "SA_Box", "SodaWarn": "SA_Box", "SodaBoom": "SA_Loud", "Far": "SA_Far",
+            "Dog": "SA_Loud", "Mower": "SA_Box", "Fence": "SA_Box", "FloorCreak": "SA_Box", "FloorFall": "SA_Loud",
+            "TruckEngine": "SA_Loud", "TruckDoor": "SA_Box", "CargoDoor": "SA_Box", "Rain": "SA_Box"}
+LOOPS = {"SW_DarkHum", "SW_MowerLoop", "SW_FenceBuzz", "SW_TruckEngine", "SW_RainLoop"}
 # entry: (name prefix of its takes, first volume, pitch jitter)
 ENTRIES = {"footstep": ("SW_Step_", 0.7, 0.07), "flashlight": ("SW_Flashlight", 0.6, 0.02),
            "box_pick": ("SW_BoxPick_", 0.7, 0.06), "box_soft": ("SW_BoxSoft_", 0.8, 0.06), "box_drop": ("SW_BoxDrop_", 0.9, 0.06),
-           "box_hit": ("SW_BoxHit_", 1.0, 0.05), "dark_ambience": ("SW_DarkHum", 0.45, 0.0), "dark_distant": ("SW_Far", 0.6, 0.08)}
+           "box_hit": ("SW_BoxHit_", 1.0, 0.05), "dark_ambience": ("SW_DarkHum", 0.45, 0.0), "dark_distant": ("SW_Far", 0.6, 0.08),
+           "dog_voice": (("SW_DogBark", "SW_DogGrowl"), 0.9, 0.05), "dog_bite": ("SW_DogBite", 1.0, 0.05),
+           "mower_loop": ("SW_MowerLoop", 0.6, 0.0), "mower_hit": ("SW_MowerHit", 1.0, 0.05),
+           "fence_loop": ("SW_FenceBuzz", 0.7, 0.0), "fence_shock": ("SW_FenceShock", 1.0, 0.04),
+           "floor_creak": ("SW_FloorCreak", 1.0, 0.06), "floor_collapse": ("SW_FloorFall", 1.0, 0.04),
+           "truck_engine": ("SW_TruckEngine", 0.4, 0.0), "truck_door": ("SW_TruckDoor", 0.8, 0.04), "cargo_door": ("SW_CargoDoor", 0.8, 0.03), "rain_loop": ("SW_RainLoop", 0.8, 0.0)}
 CUES = {"/Game/DA/DA_Package_FragileGlass": {"warning_feedback": ("SW_GlassWarn", 0.9, 1.0), "outcome_feedback": ("SW_GlassBreak", 1.0, 1.0)},
         "/Game/DA/DA_Package_Carbonated": {"warning_feedback": ("SW_SodaWarn", 0.7, 1.0), "critical_feedback": ("SW_SodaWarn", 1.0, 1.25),
                                            "outcome_feedback": ("SW_SodaBoom", 1.0, 1.0)}}
@@ -45,8 +53,8 @@ def create(name, cls, factory):
 
 def main():
     names = sorted(os.path.splitext(os.path.basename(p))[0] for p in glob.glob(os.path.join(SRC, "SW_*.wav")))
-    if len(names) != 26:
-        raise RuntimeError("expected 26 wav files, found {}".format(len(names)))
+    if len(names) != 39:
+        raise RuntimeError("expected 39 wav files, found {}".format(len(names)))
     tasks = []
     for name in names:
         task = unreal.AssetImportTask()
@@ -71,7 +79,7 @@ def main():
         dirty.append(asset)
     for name in names:
         wave = load(name)
-        wave.set_editor_property("looping", name == "SW_DarkHum")
+        wave.set_editor_property("looping", name in LOOPS)
         for prefix, reach in REACH_OF.items():
             if name.startswith("SW_" + prefix):
                 wave.set_editor_property("attenuation_settings", load(reach))
@@ -82,8 +90,9 @@ def main():
     sounds, is_new = create("DA_GameSounds", unreal.GameSoundSet, factory)
     for entry, (prefix, volume, jitter) in ENTRIES.items():
         value = sounds.get_editor_property(entry)
+        first = is_new or not value.get_editor_property("sounds")
         value.set_editor_property("sounds", [load(n) for n in names if n.startswith(prefix)])
-        if is_new:
+        if first:
             value.set_editor_property("volume", volume)
             value.set_editor_property("pitch_jitter", jitter)
         sounds.set_editor_property(entry, value)

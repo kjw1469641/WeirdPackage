@@ -2,6 +2,7 @@
 
 #include "RobotMowerHazard.h"
 
+#include "Components/AudioComponent.h"
 #include "Components/SceneComponent.h"
 #include "Components/StaticMeshComponent.h"
 #include "Engine/StaticMesh.h"
@@ -10,6 +11,7 @@
 #include "GameFramework/PlayerController.h"
 #include "Materials/MaterialInstanceDynamic.h"
 #include "UObject/ConstructorHelpers.h"
+#include "WeirdPackage/Gameplay/Data/GameSoundSet.h"
 #include "WeirdPackage/Gameplay/DeliveryPackage.h"
 #include "WeirdPackage/Player/PlayerHealthComponent.h"
 #include "WeirdPackage/Player/WeirdPackageCharacter.h"
@@ -95,6 +97,10 @@ void ARobotMowerHazard::BeginPlay()
 		Paint(Body, BodyColor);
 		Paint(Blade, FLinearColor(0.7f, 0.7f, 0.72f));
 		Paint(WarningLight, FLinearColor(1.0f, 0.1f, 0.02f));
+	}
+	if (UAudioComponent* Motor = UGameSoundSet::MakeLoop(this, &UGameSoundSet::MowerLoop, HazardRoot, FVector(0.0f, 0.0f, 20.0f)))
+	{
+		Motor->Play();
 	}
 }
 
@@ -239,5 +245,6 @@ void ARobotMowerHazard::HitThingsInReach()
 
 void ARobotMowerHazard::MulticastMowerHit_Implementation(FVector Location, bool bHitPlayer)
 {
+	UGameSoundSet::Play(this, &UGameSoundSet::MowerHit, Location);
 	BP_OnMowerHit(Location, bHitPlayer);
 }

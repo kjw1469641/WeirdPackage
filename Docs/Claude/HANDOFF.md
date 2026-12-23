@@ -109,6 +109,7 @@
 | `fp_hand_shake_walking` | 걸을 때 손 흔들림(cm/프레임). 측정은 걷기 시작 1.5~3.5초(위 보기 후 상자 하강 제외) |
 | `wall` | 트럭에 대고 걷기: 관통 프레임, 상자 유지, `box_from_pawn`(끝날 때 상자 중심과 몸 중심 거리) |
 | `throw_hit` | 호스트가 던진 상자에 클라이언트가 맞음: 날아간 거리 `capsule_followed`, 던진 방향 일치 `along_throw`(1=정확히) |
+| `throw_back` | 참가자가 던진 상자에 방장이 맞음: `host_ragdolled=1`이어야 한다 |
 | `cli_exit_ragdoll` | 약 400cm/s로 굴러가는 트럭에서 내렸을 때 이동 거리·최대 회전 |
 | `tp_carry_shots` | 3인칭 사진 몇 장 찍었는지(3/3) |
 | `after_delivery delivered=` | 배송 성공 수 |

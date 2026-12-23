@@ -5,6 +5,25 @@
 
 ---
 
+## 효과음 2차: 방해 요소·트럭·비 (2026-12-23, Claude, 진우 요청으로 Claude가 빌드 2회, PIE 녹음·음량·2인 자동 테스트(창고) 완료, 진우 플레이 확인 전, 커밋 완료)
+- 진우가 고른 13개를 넣었다(`SourceArt/sfx/make_hazards.py`의 `CHOSEN`). 천둥과 시동 소리는 진우가 뺐다. `DA_GameSounds`의 `Thunder` 칸은 비워 둔 채 남아 있다(채우면 구름이 몰려올 때 난다).
+- 만들기: `make_hazards.py <wav 폴더> <폴더> <페이지.html> game` → `SourceArt/sfx/sounds`(이제 39개). 녹음 wav는 `.wp-claude/scratch/sfx/haz/w`, 원본은 `.wp-claude/sfx_samples/set2`. 가져오기는 `run_game_sounds_editor.py`. 다시 가져오면 안 바뀐 SW_ 에셋도 다시 저장되니 바뀌지 않은 것은 되돌린다.
+- 반복음은 `UGameSoundSet::MakeLoop(주인, 칸, 부모, 위치)`로 만들고 부르는 쪽이 켜고 끈다. 전용 서버나 빈 칸이면 null.
+- 자리(소리는 각 컴퓨터에서 낸다): 경비견 `UpdateVoice`·`MulticastBite`, 잔디깎이 BeginPlay·`MulticastMowerHit`, 대문 `UpdateHum`·`MulticastShock`, 바닥 `MulticastCreak`·`MulticastFloorCollapsed`, 트럭 `UpdateEngineSound`·`MulticastSetOccupantPresentation`·짐칸 단계, 비 `UpdateRainSound`.
+- 크기·음 높이·간격은 `DA_GameSounds`에서 빌드 없이 바꾼다.
+- 소리 기록: `-LogCmds="LogWPSound Verbose"`. 게임 안 녹음 시험: `.wp-claude/scratch/sfx/pie/go_haz.ps1`(규칙대로), `go_vol.ps1`(음량). 방해 요소는 `NeighborhoodGenerator.DebugForcedHazards`를 저장하지 않고 메모리에서만 채워 불러낸다.
+- 짐칸 소리는 그 맵에서 누군가 한 번 운전한 뒤부터 난다(`bHasBeenDriven`). 맵이 열릴 때 트럭 짐칸이 스스로 열리는 소리를 없애려고(진우 요청).
+- 확인 안 한 것: 참가자 쪽 방해 요소 소리는 에디터 2인에서만(따로 켠 게임 두 개로는 트럭만). 출처는 `Docs/ThirdPartyCredits.md`. 일지 `Docs/DevLog/2026-12-23_sound-effects.md`의 "2차".
+
+## 상자 던져 맞히기 점검: 테스트 자리 문제 (2026-12-23, Claude, 진우 요청으로 Claude가 빌드 3회, 자동 테스트 통과, 커밋 완료)
+- `throw_hit`이 12-09부터 0이던 원인: 게임이 아니라 테스트. `ContestSpot` (300, 400)에 새 창고의 컨베이어가 놓여 방장이 벨트 위에서 던졌다. 게임의 던져 맞히기는 정상(방장·참가자 양쪽, 던지는 쪽 A~D, 1.6~4.5m).
+- `WeirdPackageAutoTest`: `ContestSpot`을 (0, -450)으로, 두 사람 높이가 20cm 넘게 다르면 `FAIL`, 안 맞으면 `FAIL`, 참가자가 던지는 `throw_back` 추가(클라이언트 단계 22), 상자 들기 시험 전에 방장을 (-650, -400)으로 떨어뜨림(68cm 옆에 있어 큰 상자가 걸려 놓쳤다).
+- 창고 바닥에서 비어 있는 곳: x -700~800, y -340~-560(12-23 확인). **택배 구역은 x 175~625와 -925~-475, y -260~80**(상자 끝 -309).
+- 창고 부분만 도는 짧은 테스트: `scratch/throwtest.ps1`(1분 반). 출발·빌라까지는 이번에 돌리지 않았다.
+- 에디터 파이썬에서 참가자 쪽 함수를 부르면 서버 RPC가 전달되지 않고 그 자리에서 실행된다. 참가자 행동은 자동 테스트(게임 두 개)로 확인한다.
+- 일지 `Docs/DevLog/2026-12-23_throw-hit.md`.
+
+
 ## 효과음 1차 (2026-12-23, Claude, 진우 요청으로 Claude가 빌드 3회, 녹음·2인 자동 테스트·PIE 녹음 시험 완료, 진우 플레이 확인 전, 커밋 완료)
 - 소리는 모두 `UGameSoundSet::Play(this, &UGameSoundSet::칸, 위치)`로 낸다(그 컴퓨터에서만, 복제는 부르는 쪽 책임). 파일·볼륨은 `/Game/Audio/DA_GameSounds`에서 **빌드 없이** 바꾼다. GameInstance가 `GameSounds`로 들고 있다. 들리는 거리는 소리 에셋의 `SA_Near/Box/Loud/Far`.
 - 만들기: `SourceArt/sfx/make_sfx.py`(Blender 파이썬, numpy). 게임용은 `make_sfx.py <폴더> <페이지.html> game 214` → `SourceArt/sfx/sounds` 26개. 가져오기는 `run_game_sounds_editor.py`(에디터 실행). 다시 돌려도 손으로 바꾼 볼륨은 남는다. 단, 유리·탄산 DA의 소리 칸은 다시 쓴다.
@@ -22,10 +41,10 @@
 - 소리를 추가하면 이 시험으로 설정이 먹는지 꼭 확인한다(진우 요청).
 - **유리·탄산 소리 교체 완료 (진우 확정):** 실제 녹음(CC0)으로 다시 만들었다. `SourceArt/sfx/make_real.py <녹음 폴더> <폴더> <페이지.html> game` → `SW_GlassWarn/GlassBreak/SodaWarn/SodaBoom.wav`(확정본은 `CHOSEN`). 녹음 원본은 저장소 밖 `E:\unreal\.wp-claude\sfx_samples`. `make_sfx.py game`은 이제 이 네 개를 만들지 않는다. 이전 소리는 `.wp-claude/backup/audio_gs_1223`.
   - PIE 2인 녹음: 네 소리 모두 실제 규칙으로 나고, 18.6%에서 -14.6dB, 0%에서 무음(`pie/go_gs.ps1`, `find3.py`).
-  - 유리 녹음(OpenGameArt "glass break")의 CC0 표시는 검색 결과로만 봤다. **배포 전에 페이지에서 눈으로 확인할 것.** 출처는 `Docs/ThirdPartyCredits.md`.
+  - 유리 녹음(OpenGameArt "glass break")의 CC0 표시는 페이지에서 확인했다(12-23). 출처는 `Docs/ThirdPartyCredits.md`.
   - 탄산 경고음은 압력 단계가 **올라갈 때만** 난다(진우 결정). `NotifyCarbonatedPressureStateChanged(PreviousState)`, 클라이언트는 `OnRep`의 이전 값으로 판단. 위험→경고→안정으로 내려갈 때 방장·참가자 모두 조용한 것을 PIE 녹음으로 확인(`pie/go_decay.ps1`). BP 이벤트와 델리게이트는 내려갈 때도 그대로 불린다.
 - 남은 것: 직접 플레이로 크기·느낌, 바닥별 발소리, 방해 요소·트럭·비 소리.
-- **따로 발견(미해결):** 자동 테스트 `throw_hit`(던진 상자로 상대 넘어뜨리기)가 0이다. 11-24 기록은 1, 12-09 기록부터 0. 게임 문제인지 테스트 위치 문제인지 아직 안 봤다.
+- 따로 발견했던 `throw_hit` 실패는 해결했다(위 항목).
 - 일지 `Docs/DevLog/2026-12-23_sound-effects.md`.
 
 ## 정전 복도를 어둠으로 채움 (2026-12-23, Claude, 진우 요청으로 Claude가 빌드, 자동 촬영 완료, PIE 미확인, 커밋 2a566f2)

@@ -120,6 +120,7 @@ private:
 	void BuildCloud();
 	void UpdateCloudColor();
 	void UpdateRainStreaks(float DeltaSeconds);
+	void UpdateRainSound();
 
 	/** Rain area in the hazard's local frame (the actor sits at the area centre on the ground). */
 	FVector2D AreaHalfSize = FVector2D(200.0f, 200.0f);
@@ -135,4 +136,10 @@ private:
 
 	UPROPERTY(Transient)
 	TObjectPtr<UMaterialInstanceDynamic> CloudMaterial;
+
+	UPROPERTY(Transient)
+	TObjectPtr<class UAudioComponent> RainSound;
+
+	/** The state the sound was last set for. */
+	EDownpourState HeardState = EDownpourState::Dry;
 };

@@ -138,6 +138,7 @@ private:
 	bool IsInGateway(const FVector& WorldLocation) const;
 	float RandomizedDuration(float Base) const;
 	void UpdateWireLook();
+	void UpdateHum();
 
 	float OffDuration = 3.5f;
 	float WarningDuration = 0.7f;
@@ -154,6 +155,12 @@ private:
 	float SwingAngle = 0.0f;
 	float FlashTimeLeft = 0.0f;
 	float LookTime = 0.0f;
+
+	/** The charge the hum was last set for. */
+	EElectricFenceCharge HumCharge = EElectricFenceCharge::Off;
+
+	UPROPERTY(Transient)
+	TObjectPtr<class UAudioComponent> Hum;
 
 	UPROPERTY(Transient)
 	TObjectPtr<UMaterialInstanceDynamic> WireMaterial;

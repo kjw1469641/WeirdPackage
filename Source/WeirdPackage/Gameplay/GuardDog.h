@@ -80,8 +80,19 @@ protected:
 	void ChaseTarget(float DeltaSeconds);
 	void AttackTarget();
 	void ReturnHome(float DeltaSeconds);
+
+	UFUNCTION(NetMulticast, Unreliable)
+	void MulticastBite();
+
+	/** Every machine: barks and growls while TargetCharacter (replicated) is set. */
+	void UpdateVoice(float DeltaSeconds);
 	bool IsValidTarget(const AWeirdPackageCharacter* Candidate) const;
 
 	float TimeUntilNextAttack = 0.0f;
 	FVector HomeLocation = FVector::ZeroVector;
+
+	// Local sound.
+	bool bWasChasing = false;
+	float SinceVoice = 100.0f;
+	float NextVoiceGap = 0.0f;
 };
