@@ -397,6 +397,13 @@ protected:
 	bool CanServerGrabPackage(const ADeliveryPackage* Package) const;
 	void ReleaseHeldPackage();
 
+	/** Every machine: footsteps on the body animation's own beat, and a heavier one on landing. */
+	void UpdateFootstepSounds();
+	int32 LastGaitStep = 0;
+	float LastFootstepTime = -1.0f;
+	float FallSpeed = 0.0f;
+	bool bFlashlightSoundOn = false;
+
 	UFUNCTION(NetMulticast, Unreliable)
 	void MulticastPlayCourierAction(ECourierAction Action);
 

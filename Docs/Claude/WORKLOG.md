@@ -5,7 +5,30 @@
 
 ---
 
-## 정전 복도를 어둠으로 채움 (2026-12-23, Claude, 진우 요청으로 Claude가 빌드, 자동 촬영 완료, PIE 미확인, 커밋 안 함)
+## 효과음 1차 (2026-12-23, Claude, 진우 요청으로 Claude가 빌드 3회, 녹음·2인 자동 테스트·PIE 녹음 시험 완료, 진우 플레이 확인 전, 커밋 완료)
+- 소리는 모두 `UGameSoundSet::Play(this, &UGameSoundSet::칸, 위치)`로 낸다(그 컴퓨터에서만, 복제는 부르는 쪽 책임). 파일·볼륨은 `/Game/Audio/DA_GameSounds`에서 **빌드 없이** 바꾼다. GameInstance가 `GameSounds`로 들고 있다. 들리는 거리는 소리 에셋의 `SA_Near/Box/Loud/Far`.
+- 만들기: `SourceArt/sfx/make_sfx.py`(Blender 파이썬, numpy). 게임용은 `make_sfx.py <폴더> <페이지.html> game 214` → `SourceArt/sfx/sounds` 26개. 가져오기는 `run_game_sounds_editor.py`(에디터 실행). 다시 돌려도 손으로 바꾼 볼륨은 남는다. 단, 유리·탄산 DA의 소리 칸은 다시 쓴다.
+- 자리:
+  - 발소리 `AWeirdPackageCharacter::UpdateFootstepSounds`(모든 화면, `UCourierAnimInstance::GaitCycles` 반 바퀴마다, `MinFootstepGap` 0.24초).
+  - 상자 `ADeliveryPackage::MulticastImpactSound`(세기 0/1/2, 피해 기준 속도의 0.3·0.7배, 0.45초에 한 번, 더 세면 바로). 들기는 `TryClaim`/`OnRep_HoldingCharacter`, 선반은 `SetStoredInTruck`.
+  - 정전 복도 `AVillaCorridorHazards::StartDarkSounds/UpdateDarkSounds`. 먼 소리는 각 컴퓨터가 따로 정한다.
+  - 유리·탄산은 `DA_Package_*`의 기존 Feedback 칸(이전 DA는 `.wp-claude/backup/da_package_1223`).
+- 상자 소리 확정: `BOX["214"]`(놓기·떨어뜨리기·부딪힘은 6차 1번 "묵직", 집기는 7차 4번 "턱"). 진우 취향: 통통 튀지 않고 한 번에 끝나기, '착착' 하는 종이 소리(1kHz 위) 없이 묵직하게. **시안을 확정받기 전에 게임에 넣지 않는다.**
+- 진우가 정한 것: 카펫 발소리, 웅웅거림, 삐걱·쿵쿵쿵·쇠 우는 소리.
+- 시험: `-LogCmds="LogWPSound Verbose"`(재생 기록, -nosound에서도 나옴), `-WPSoundRec=<초>`(정전 복도로 걸어 들어가며 `Saved/SoundRec`에 녹음, `-nosound` 없이), `-WPDistantGap=`(먼 소리 간격 배수). `scratch/sfx/check.ps1`, `rec.py`.
+- 화면 없이 돌리면 엔진이 소리를 끈다(`UnfocusedVolumeMultiplier` 0). 녹음 시험만 1로 푼다.
+- **에디터 플레이(2인) 녹음 시험 완료:** 전체 음량 설정이 새 소리에도 먹힌다(50% -6dB, 18.6% -14.7dB, 0% 무음). 유리·탄산 소리도 규칙대로 난다. 시험은 `scratch/sfx/pie/go.ps1`(에디터 파이썬으로 PIE를 켜고 녹음, 설정 ini는 복사본, 빌드 필요 없음), 크기 `measure.py`, 녹음 속 소리 찾기 `find*.py`.
+  - 화면 없이 PIE를 돌리면 플레이 창이 모두 음소거된다 → `au.Debug.PlayAllPIEAudio`. 무음 구간은 녹음에서 빠진다. 유리·탄산 규칙은 배달 중에만 돈다(`BeginDeliveryPhase`).
+- 소리를 추가하면 이 시험으로 설정이 먹는지 꼭 확인한다(진우 요청).
+- **유리·탄산 소리 교체 완료 (진우 확정):** 실제 녹음(CC0)으로 다시 만들었다. `SourceArt/sfx/make_real.py <녹음 폴더> <폴더> <페이지.html> game` → `SW_GlassWarn/GlassBreak/SodaWarn/SodaBoom.wav`(확정본은 `CHOSEN`). 녹음 원본은 저장소 밖 `E:\unreal\.wp-claude\sfx_samples`. `make_sfx.py game`은 이제 이 네 개를 만들지 않는다. 이전 소리는 `.wp-claude/backup/audio_gs_1223`.
+  - PIE 2인 녹음: 네 소리 모두 실제 규칙으로 나고, 18.6%에서 -14.6dB, 0%에서 무음(`pie/go_gs.ps1`, `find3.py`).
+  - 유리 녹음(OpenGameArt "glass break")의 CC0 표시는 검색 결과로만 봤다. **배포 전에 페이지에서 눈으로 확인할 것.** 출처는 `Docs/ThirdPartyCredits.md`.
+  - 탄산 경고음은 압력 단계가 **올라갈 때만** 난다(진우 결정). `NotifyCarbonatedPressureStateChanged(PreviousState)`, 클라이언트는 `OnRep`의 이전 값으로 판단. 위험→경고→안정으로 내려갈 때 방장·참가자 모두 조용한 것을 PIE 녹음으로 확인(`pie/go_decay.ps1`). BP 이벤트와 델리게이트는 내려갈 때도 그대로 불린다.
+- 남은 것: 직접 플레이로 크기·느낌, 바닥별 발소리, 방해 요소·트럭·비 소리.
+- **따로 발견(미해결):** 자동 테스트 `throw_hit`(던진 상자로 상대 넘어뜨리기)가 0이다. 11-24 기록은 1, 12-09 기록부터 0. 게임 문제인지 테스트 위치 문제인지 아직 안 봤다.
+- 일지 `Docs/DevLog/2026-12-23_sound-effects.md`.
+
+## 정전 복도를 어둠으로 채움 (2026-12-23, Claude, 진우 요청으로 Claude가 빌드, 자동 촬영 완료, PIE 미확인, 커밋 2a566f2)
 - 진우: 밖에서 보면 검어서 반대편이 안 보이고, 안에서는 짧은 손전등 빛만 보여야 한다(공포게임처럼).
 - `AVillaCorridorHazards::BuildDarkness`(각 화면에서 로컬로 만듦):
   - 복도 크기 큐브에 `/Game/Villa/Materials/M_VillaDarkness`(`configure_villa_darkness_material.py`)를 씌운다. 시선이 큐브 안을 지난 거리로 까매진다(`BlackoutClearDistance` 120, `BlackoutDarkDistance` 450).
@@ -17,7 +40,7 @@
 - 남은 것: PIE(덫·구멍과 겹칠 때 피할 만한지, 멀티에서 남의 손전등).
 - 일지 `Docs/DevLog/2026-12-22_villa-lighting.md`.
 
-## 빌라 조명 구조 개편 (2026-12-22, Claude, 진우 요청으로 Claude가 빌드, 자동 촬영 완료, PIE 미확인, 커밋 안 함)
+## 빌라 조명 구조 개편 (2026-12-22, Claude, 진우 요청으로 Claude가 빌드, 자동 촬영 완료, PIE 미확인, 커밋 2a566f2)
 - 11-16에 정해 둔 개편이다(아래 "PIE 피드백 반영 2차"). 맵 조명(동네·빌라·창고)은 11-25에 이미 적용돼 있었다. 688줄의 "남은 것: 실제 맵 조명 적용"은 지난 기록이다.
 - 발견: 빌라 메시가 그림자를 안 만들었다(`SetCastShadow(false)`). 그래서 11-16의 "정전 옆 등 그림자 켜기"는 효과가 없었고, 정전은 노출 -1.5 후처리로만 어두웠다.
 - 고침(`AVillaModule`):
@@ -33,7 +56,7 @@
 - 남은 것: PIE(돌아다닐 때 프레임·그림자), 비교가 끝나면 옛 조명 코드 삭제, `L_Villa`에는 노출 고정 박스가 없음.
 - 일지 `Docs/DevLog/2026-12-22_villa-lighting.md`.
 
-## 캐릭터별 1인칭 카메라 높이 (2026-12-21, Claude, 진우 요청으로 Claude가 빌드, 자동 테스트 완료, PIE 미확인, 커밋 안 함)
+## 캐릭터별 1인칭 카메라 높이 (2026-12-21, Claude, 진우 요청으로 Claude가 빌드, 자동 테스트 완료, PIE 미확인, 커밋 2a566f2)
 - 눈 높이(Blender, `Eye_Dark` 가운데, 발에서): A 141.2, B 130.6, C 128.5, D 136.7cm. A의 카메라는 154cm(캡슐 +64)로 눈보다 13cm 위다. 다른 캐릭터도 같은 13cm 위로 맞췄다. 카메라는 B 143, C 141, D 149cm가 됐다.
 - `UCourierLookDefinition::CameraHeightOffset`(B −10.6, C −12.7, D −4.5, `configure_courier_look_camera.py` SUCCESS)을 추가했다. `ApplyCourierLook`가 카메라 상대 위치와 `BaseEyeHeight`를 옮긴다. 시험 인자는 `-WPCameraHeight=`, 조사 스크립트는 `audit_courier_camera.py`다.
 - 든 상자도 카메라를 따라 내려가서 들기가 좋아졌다. 3인칭 걷기 손 거리는 B 12.7→10.2, C 18.8→14.4, D 24.3→20.4cm이고, 팔 늘어남 최대는 1.30 이하 그대로다.
@@ -41,7 +64,7 @@
 - 남은 것: 카메라 앞뒤 위치는 A 그대로(캡슐 가운데)다. 직접 플레이 확인 전이다.
 - 일지 `Docs/DevLog/2026-12-21_courier-camera-height.md`.
 
-## 라운드 결과 영수증 + 캐릭터 바꾸기 치트 (2026-12-21, Claude, 진우 요청으로 Claude가 빌드 2회, 자동 테스트 완료, PIE 미확인, 커밋 안 함)
+## 라운드 결과 영수증 + 캐릭터 바꾸기 치트 (2026-12-21, Claude, 진우 요청으로 Claude가 빌드 2회, 자동 테스트 완료, PIE 미확인, 커밋 2a566f2)
 - 영수증(진우: 성공/실패와 평점 오르내림, 미배달 개수 또는 "미배달 없음"):
   - 판정 줄을 30pt로 키웠고 실패는 빨강(`UDeliveryPaperHUDWidget::ReceiptVerdict`).
   - 평점 줄은 `팀 평점 A → B (±C)`다. 실패면 "1.0 이하 실패"를 붙인다.
@@ -52,7 +75,7 @@
 - 평점 0 바닥(12-22, 진우 "0에서 멈추기", Claude 빌드): `CommitRoundRating`·`InitializeTeamRating`에서 `Max(0, …)`. `LastRoundRatingChange`는 실제 바뀐 양이다. 치트 테스트로 "2.5 → 0.0 (-2.5)", 도장 0.0을 확인했다.
 - 일지 `Docs/DevLog/2026-12-21_round-result.md`.
 
-## C 들기 손 거리 고침 + 캐릭터별 몸 앞면 (2026-12-21, Claude, 진우 요청으로 Claude가 빌드, 게임 확인 완료, 커밋 안 함)
+## C 들기 손 거리 고침 + 캐릭터별 몸 앞면 (2026-12-21, Claude, 진우 요청으로 Claude가 빌드, 게임 확인 완료, 커밋 1f0d2df)
 - 원인: 상자가 몸에 박히지 않게 하는 몸 앞면 표(`BodyFrontProfile`)가 C++에 A1 것(배 40cm) 하나뿐이었다. 그래서 B·C·D도 상자를 A 배 앞까지 밀어 들었다. 게다가 C는 팔이 28cm(A 62)인데 상자를 A 높이에, 손잡이는 상자 옆면 가운데에 잡았다.
 - 고침(C++): `UCourierLookDefinition`에 `CarryGripPullBack`(손잡이를 몸 쪽으로), `CarryHoldDrop`(상자 낮춤), `BodyFrontProfile`(비면 A 것). `ADeliveryPackage::GetHandGripWorldTransforms`에 `PullBack` 인자를 넣었다. 손 IK·손 닿는 거리·테스트 측정은 `AWeirdPackageCharacter::GetCarryGripWorldTransforms` 하나로 통일했다. 시험용 인자 `-WPCarryGripBack= -WPCarryHoldDrop= -WPCarryReach= -WPCarryPivot= -WPCarryA1Front`.
 - 데이터: `Content/Python/data/courier_body_front.json`(Blender로 잰 A·B·C·D 몸 앞면, `scratch/carry/body_front.py`, `make_profiles.py`). `configure_courier_look_carry.py`가 B·C·D DA에 넣는다. C 값: 손 닿는 거리 34, 회전 중심 30, 당김 16, 낮춤 32(진우가 시안 2를 고름). SUCCESS. 이전 DA는 `E:\unreal\.wp-claude\backup\look_1221`.
@@ -62,7 +85,7 @@
 - 남은 것: C 1인칭 28cm(1인칭 팔은 2배 늘어남), C 잡은 직후 서 있을 때 39cm.
 - 일지 `Docs/DevLog/2026-12-21_courier-carry-hands.md`.
 
-## 넘어질 때 바닥 잠김 고침 (2026-12-20, Claude, 진우 요청으로 Claude가 빌드, 게임 확인 완료, 커밋 안 함)
+## 넘어질 때 바닥 잠김 고침 (2026-12-20, Claude, 진우 요청으로 Claude가 빌드, 게임 확인 완료, 커밋 0639c2f)
 - 원인: 네 캐릭터 뼈대 맨 위 뼈(B·C·D `root`, A `A1_Rig`)에 100배 크기가 있다. 엔진 `PerformBlendPhysicsBones`가 그 크기로 두 번 나눠서, 래그돌 중 보이는 몸이 물리 몸체보다 골반 높이만큼 발 쪽으로 밀려 그려졌다(바닥 아래로 들어가 보임, 일어날 때도 그 자세에서 시작). 물리 몸체 자체는 바닥 위였다.
 - 고침: 맨 위 뼈에 충돌 없는 작은 몸체(구 3cm, 1kg)를 골반에 완전 고정(`UCourierEditorTools::AddRagdollRootAnchor`, `configure_courier_ragdoll_root_anchor.py`). PA 4개 적용, 이전은 `E:\unreal\.wp-claude\backup\pa_1220`. PA 생성 스크립트 두 개도 끝에 붙인다.
 - 확인: `-WPRagdollProbe`(골반 뼈·몸체 높이 기록) + 쇼케이스 4명. 뼈-몸체 차이 0.1~0.2cm(전 45~62cm), 누운 몸·일어나기 모두 바닥 위. 쇼케이스 카메라는 벽에 막히면 다른 쪽에서 찍는다.

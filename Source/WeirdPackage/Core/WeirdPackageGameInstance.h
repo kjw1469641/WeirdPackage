@@ -27,8 +27,13 @@ class WEIRDPACKAGE_API UWeirdPackageGameInstance : public UGameInstance
 
 public:
 	/** Listens for network and travel failures so the main menu can say why a join did not work. */
+	UWeirdPackageGameInstance();
 	virtual void Init() override;
 	virtual void Shutdown() override;
+
+	/** Shared sounds (DA_GameSounds), kept loaded here for UGameSoundSet::Play. */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Sound")
+	TObjectPtr<class UGameSoundSet> GameSounds;
 
 	/** The last connection or travel failure as a message for the player, then cleared. Empty when there was none. */
 	FText ConsumeConnectionError();

@@ -603,7 +603,7 @@ protected:
 	void SetCarbonatedPressure(float NewPressure);
 	ECarbonatedPressureState CalculateCarbonatedPressureState(float Pressure) const;
 	void NotifyCarbonatedPressureChanged();
-	void NotifyCarbonatedPressureStateChanged();
+	void NotifyCarbonatedPressureStateChanged(ECarbonatedPressureState PreviousState);
 	void UpdateFragileGlass(float DeltaSeconds);
 	void ResetFragileGlassExposure();
 	void SetGlassFloorExposureProgress(float NewProgress);
@@ -694,10 +694,19 @@ protected:
 	void OnRep_CarbonatedPressure();
 
 	UFUNCTION()
-	void OnRep_CarbonatedPressureState();
+	void OnRep_CarbonatedPressureState(ECarbonatedPressureState PreviousState);
 
 	UFUNCTION()
 	void OnRep_GlassFloorExposureProgress();
+
+	/** Hardness: 0 set down, 1 dropped, 2 near or past the blow that damages it. */
+	UFUNCTION(NetMulticast, Unreliable)
+	void MulticastImpactSound(uint8 Hardness, float VolumeScale);
+
+	/** Larger boxes sound deeper. */
+	float GetSoundPitch() const;
+	float LastImpactSoundTime = -1.0f;
+	uint8 LastImpactHardness = 0;
 
 	UFUNCTION(NetMulticast, Reliable)
 	void MulticastCarbonatedDetonated();

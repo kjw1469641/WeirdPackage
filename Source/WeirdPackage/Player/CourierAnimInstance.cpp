@@ -211,6 +211,7 @@ void FCourierAnimInstanceProxy::PreUpdate(UAnimInstance* InAnimInstance, float D
 	const float ClipSpeed = FMath::Lerp(Courier->WalkClipSpeed, Courier->RunClipSpeed, WalkRun.Alpha);
 	const float LocoRate = Speed > 5.0f ? FMath::Clamp(Speed / FMath::Max(ClipSpeed, 1.0f), Courier->MinPlayRate, Courier->MaxPlayRate) : 0.0f;
 	LocoCycles = FMath::Fmod(LocoCycles + Dt * LocoRate / Cycle, 6.0f);
+	Courier->GaitCycles = LocoCycles;
 	auto Place = [this](FAnimNode_SequencePlayer_Standalone& Player, int32 Cycles)
 	{
 		const UAnimSequenceBase* Clip = Player.GetSequence();

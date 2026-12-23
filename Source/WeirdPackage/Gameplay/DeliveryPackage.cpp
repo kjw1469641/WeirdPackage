@@ -21,6 +21,7 @@
 #include "UObject/ConstructorHelpers.h"
 #include "WeirdPackage/Core/WeirdPackageGameInstance.h"
 #include "WeirdPackage/Core/WeirdPackageGameState.h"
+#include "WeirdPackage/Gameplay/Data/GameSoundSet.h"
 #include "WeirdPackage/Gameplay/Data/PackageDefinition.h"
 #include "WeirdPackage/Gameplay/Data/WorldFeedbackCue.h"
 #include "WeirdPackage/Player/PlayerHealthComponent.h"
@@ -429,7 +430,19 @@ bool ADeliveryPackage::TryClaim(AWeirdPackageCharacter* ClaimingCharacter)
 	}
 
 	HoldingCharacter = ClaimingCharacter;
+	UGameSoundSet::Play(this, &UGameSoundSet::BoxPick, GetActorLocation(), 1.0f, GetSoundPitch());
 	return true;
+}
+
+float ADeliveryPackage::GetSoundPitch() const
+{
+	return PackageSize == EPackageSize::Large ? 0.82f : (PackageSize == EPackageSize::Medium ? 0.91f : 1.0f);
+}
+
+void ADeliveryPackage::MulticastImpactSound_Implementation(uint8 Hardness, float VolumeScale)
+{
+	UGameSoundSet::Play(this, Hardness >= 2 ? &UGameSoundSet::BoxHit : (Hardness == 1 ? &UGameSoundSet::BoxDrop : &UGameSoundSet::BoxSoft),
+		GetActorLocation(), VolumeScale, GetSoundPitch());
 }
 
 void ADeliveryPackage::OnRep_HoldingCharacter()
@@ -441,6 +454,10 @@ void ADeliveryPackage::OnRep_HoldingCharacter()
 	const bool bHeld = IsValid(HoldingCharacter);
 	PackageMesh->SetEnableGravity(!bHeld);
 	PackageMesh->CanCharacterStepUpOn = bHeld ? ECB_No : ECB_Yes;
+	if (bHeld)
+	{
+		UGameSoundSet::Play(this, &UGameSoundSet::BoxPick, GetActorLocation(), 1.0f, GetSoundPitch());
+	}
 }
 
 void ADeliveryPackage::SetStoredInTruck(ADeliveryTruck* Truck)
@@ -448,6 +465,11 @@ void ADeliveryPackage::SetStoredInTruck(ADeliveryTruck* Truck)
 	if (HasAuthority() && StoredInTruck != Truck)
 	{
 		StoredInTruck = Truck;
+		// Not for the boxes put back on their shelves when the delivery map opens.
+		if (IsStoredInCargo() && GetGameTimeSinceCreation() > 3.0f)
+		{
+			MulticastImpactSound(0, 1.0f);
+		}
 		ForceNetUpdate();
 	}
 }
@@ -781,6 +803,22 @@ void ADeliveryPackage::HandlePackageHit(
 		return;
 	}
 
+	// Heard everywhere, the warehouse included. Resting contact pushes by about 16 cm/s a step and stays silent.
+	{
+		const float Speed = NormalImpulse.Size() / FMath::Max(PackageMesh->GetMass(), 1.0f);
+		const float Limit = FMath::Max(DamageImpactSpeedThreshold, 1.0f);
+		const float Now = GetWorld()->GetTimeSeconds();
+		const uint8 Hardness = Speed >= Limit * 0.7f ? 2 : (Speed >= Limit * 0.3f ? 1 : 0);
+		// A tumbling box touches down many times a second: one knock, not a rattle (진우 2026-12-23). Only a harder blow cuts in.
+		const float Since = Now - LastImpactSoundTime;
+		if (Speed > 40.0f && (Since > 0.45f || (Since > 0.12f && Hardness > LastImpactHardness)) && GetGameTimeSinceCreation() > 2.0f)
+		{
+			LastImpactSoundTime = Now;
+			LastImpactHardness = Hardness;
+			MulticastImpactSound(Hardness, (bCushioned ? 0.6f : 1.0f) * FMath::GetMappedRangeValueClamped(FVector2f(40.0f, Limit), FVector2f(0.6f, 1.0f), Speed));
+		}
+	}
+
 	// A freshly thrown box knocks over the player it hits (not the thrower). In the warehouse too: trolling.
 	if (ThrownTime >= 0.0f)
 	{
@@ -935,7 +973,8 @@ void ADeliveryPackage::SetCarbonatedPressure(float NewPressure)
 	const float ClampedPressure = FMath::Clamp(NewPressure, 0.0f, 1.0f);
 	const ECarbonatedPressureState NewState = CalculateCarbonatedPressureState(ClampedPressure);
 	const bool bPressureChanged = !FMath::IsNearlyEqual(CarbonatedPressure, ClampedPressure, 0.001f);
-	const bool bStateChanged = CarbonatedPressureState != NewState;
+	const ECarbonatedPressureState PreviousState = CarbonatedPressureState;
+	const bool bStateChanged = PreviousState != NewState;
 
 	CarbonatedPressure = ClampedPressure;
 	CarbonatedPressureState = NewState;
@@ -947,7 +986,7 @@ void ADeliveryPackage::SetCarbonatedPressure(float NewPressure)
 
 	if (bStateChanged)
 	{
-		NotifyCarbonatedPressureStateChanged();
+		NotifyCarbonatedPressureStateChanged(PreviousState);
 		ForceNetUpdate();
 	}
 }
@@ -970,10 +1009,11 @@ void ADeliveryPackage::NotifyCarbonatedPressureChanged()
 	BP_OnCarbonatedPressureChanged(CarbonatedPressure);
 }
 
-void ADeliveryPackage::NotifyCarbonatedPressureStateChanged()
+void ADeliveryPackage::NotifyCarbonatedPressureStateChanged(ECarbonatedPressureState PreviousState)
 {
 	OnCarbonatedPressureStateChanged.Broadcast(this, CarbonatedPressureState);
-	if (PackageDefinition)
+	/** Only a rise is a warning; settling back from Critical to Warning is good news and stays silent. */
+	if (PackageDefinition && CarbonatedPressureState > PreviousState)
 	{
 		if (CarbonatedPressureState == ECarbonatedPressureState::Warning)
 		{
@@ -1414,9 +1454,9 @@ void ADeliveryPackage::OnRep_CarbonatedPressure()
 	NotifyCarbonatedPressureChanged();
 }
 
-void ADeliveryPackage::OnRep_CarbonatedPressureState()
+void ADeliveryPackage::OnRep_CarbonatedPressureState(ECarbonatedPressureState PreviousState)
 {
-	NotifyCarbonatedPressureStateChanged();
+	NotifyCarbonatedPressureStateChanged(PreviousState);
 }
 
 void ADeliveryPackage::OnRep_GlassFloorExposureProgress()

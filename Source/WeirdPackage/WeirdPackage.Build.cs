@@ -19,6 +19,9 @@ public class WeirdPackage : ModuleRules
 		// RenderCore/RHI: thread and GPU frame times in the autotest (stat unit numbers).
 		PrivateDependencyModuleNames.AddRange(new string[] { "RenderCore", "RHI" });
 
+		// AudioMixer: records the game's own sound output to a file (-WPSoundRec).
+		PrivateDependencyModuleNames.Add("AudioMixer");
+
 		// Editor-only helpers for Content/Python asset scripts (UCourierEditorTools).
 		if (Target.bBuildEditor)
 		{

@@ -2,6 +2,7 @@
 
 #include "VillaCorridorHazards.h"
 
+#include "Components/AudioComponent.h"
 #include "Components/BoxComponent.h"
 #include "Components/CapsuleComponent.h"
 #include "Components/PointLightComponent.h"
@@ -15,6 +16,7 @@
 #include "GameFramework/DamageType.h"
 #include "GameFramework/PlayerController.h"
 #include "Kismet/GameplayStatics.h"
+#include "Camera/PlayerCameraManager.h"
 #include "Materials/MaterialInstanceDynamic.h"
 #include "Misc/CommandLine.h"
 #include "Misc/Parse.h"
@@ -22,6 +24,7 @@
 #include "UObject/ConstructorHelpers.h"
 #include "VillaLayoutGenerator.h"
 #include "VillaModule.h"
+#include "WeirdPackage/Gameplay/Data/GameSoundSet.h"
 #include "WeirdPackage/Gameplay/DeliveryPackage.h"
 #include "WeirdPackage/Gameplay/PackageEnvironmentVolume.h"
 #include "WeirdPackage/Gameplay/Neighborhood/YardHazard.h"
@@ -90,6 +93,7 @@ void AVillaCorridorHazards::Tick(float DeltaSeconds)
 	Super::Tick(DeltaSeconds);
 	// Modules are local actors that may appear (or be rebuilt) after this hazard arrived.
 	ApplyToModule();
+	UpdateDarkSounds(DeltaSeconds);
 
 	if (HasAuthority() && AppliedModule.IsValid())
 	{
@@ -132,6 +136,7 @@ void AVillaCorridorHazards::ApplyToModule()
 	ModuleLength = Module->ModuleLength;
 	ModuleWidth = Module->ModuleWidth;
 	FloorThickness = Module->SurfaceThickness;
+	ModuleHeight = Module->ModuleHeight;
 
 	const bool bBlackout = Entries.ContainsByPredicate([](const FVillaHazardEntry& Entry) { return Entry.Type == EVillaHazardType::Blackout; });
 	// The dead corridor's lamps go out and darkness fills it (BuildDarkness). The two patches below are the old
@@ -191,6 +196,10 @@ void AVillaCorridorHazards::ApplyToModule()
 	{
 		BuildDarkness(Module);
 	}
+	if (bBlackout)
+	{
+		StartDarkSounds();
+	}
 	// Flowers treat the dead corridor as a dark, closed space.
 	if (bBlackout && HasAuthority() && !IsValid(DarkVolume))
 	{
@@ -207,6 +216,65 @@ void AVillaCorridorHazards::ApplyToModule()
 		}
 	}
 	BuildFloor(Module);
+}
+
+void AVillaCorridorHazards::StartDarkSounds()
+{
+	const UGameSoundSet* Sounds = UGameSoundSet::Get(this);
+	USoundBase* Loop = Sounds && !IsNetMode(NM_DedicatedServer) ? Sounds->DarkAmbience.Pick() : nullptr;
+	if (!Loop)
+	{
+		return;
+	}
+	if (!DarkAmbience)
+	{
+		DarkAmbience = NewObject<UAudioComponent>(this);
+		DarkAmbience->SetupAttachment(HazardRoot);
+		DarkAmbience->bAutoActivate = false;
+		DarkAmbience->RegisterComponent();
+	}
+	// Even all through the corridor and from no direction, fading out past its ends.
+	DarkAmbience->SetRelativeLocation(FVector(ModuleLength * 0.5f, 0.0f, ModuleHeight * 0.5f));
+	FSoundAttenuationSettings Reach;
+	Reach.bAttenuate = true;
+	Reach.bSpatialize = false;
+	Reach.AttenuationShape = EAttenuationShape::Box;
+	Reach.AttenuationShapeExtents = FVector(ModuleLength, ModuleWidth, ModuleHeight) * 0.5f;
+	Reach.FalloffDistance = FMath::Max(Sounds->DarkAmbienceFade, 1.0f);
+	DarkAmbience->bOverrideAttenuation = true;
+	DarkAmbience->AttenuationOverrides = Reach;
+	DarkAmbience->SetSound(Loop);
+	DarkAmbience->SetVolumeMultiplier(Sounds->DarkAmbience.Volume);
+	DarkAmbience->Play();
+	DistantSoundIn = FMath::FRandRange(Sounds->DarkDistantGap.X, Sounds->DarkDistantGap.Y) * 0.4f;
+	UE_LOG(LogWPSound, Verbose, TEXT("%s loop in dark corridor %d"), *Loop->GetName(), PlacementIndex);
+}
+
+void AVillaCorridorHazards::UpdateDarkSounds(float DeltaSeconds)
+{
+	const UGameSoundSet* Sounds = DarkAmbience ? UGameSoundSet::Get(this) : nullptr;
+	const APlayerCameraManager* Camera = Sounds ? UGameplayStatics::GetPlayerCameraManager(this, 0) : nullptr;
+	if (!Camera)
+	{
+		return;
+	}
+	const FVector Ear = ToLocal(Camera->GetCameraLocation());
+	if (Ear.X < 0.0f || Ear.X > ModuleLength || FMath::Abs(Ear.Y) > ModuleWidth * 0.5f || Ear.Z < 0.0f || Ear.Z > ModuleHeight)
+	{
+		return;
+	}
+	DistantSoundIn -= DeltaSeconds;
+	if (DistantSoundIn <= 0.0f)
+	{
+		float Scale = 1.0f;
+#if !UE_BUILD_SHIPPING
+		FParse::Value(FCommandLine::Get(), TEXT("WPDistantGap="), Scale);
+#endif
+		DistantSoundIn = FMath::FRandRange(Sounds->DarkDistantGap.X, Sounds->DarkDistantGap.Y) * Scale;
+		const float Side = FMath::RandBool() ? 1.0f : -1.0f;
+		const FVector From = Ear + FVector(Side * FMath::FRandRange(Sounds->DarkDistantRange.X, Sounds->DarkDistantRange.Y), FMath::FRandRange(-300.0f, 300.0f), 0.0f);
+		UGameSoundSet::Play(this, &UGameSoundSet::DarkDistant, GetActorTransform().TransformPosition(From));
+	}
 }
 
 void AVillaCorridorHazards::BuildDarkness(const AVillaModule* Module)

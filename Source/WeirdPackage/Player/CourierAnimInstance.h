@@ -316,6 +316,10 @@ public:
 	/** Current state, for debugging, tests and Blueprint children. */
 	UPROPERTY(Transient, BlueprintReadOnly, Category = "Courier|State")
 	float GroundSpeed = 0.0f;
+
+	/** Shared locomotion clock in gait cycles, wrapping at 6: a foot comes down at every half cycle (footstep sounds). */
+	UPROPERTY(Transient, BlueprintReadOnly, Category = "Courier|State")
+	float GaitCycles = 0.0f;
 	/** 1 while the spine / chest / head follow the view pitch (0 on the first-person arms and when downed). */
 	UPROPERTY(Transient, BlueprintReadOnly, Category = "Courier|State")
 	float AimPitchWeight = 0.0f;

@@ -266,6 +266,15 @@ private:
 
 	void BuildDarkness(const AVillaModule* Module);
 
+	/** Local: the dark corridor's hum, and the odd far-off noise while this machine's player is inside. */
+	void StartDarkSounds();
+	void UpdateDarkSounds(float DeltaSeconds);
+
+	UPROPERTY(Transient)
+	TObjectPtr<class UAudioComponent> DarkAmbience;
+	float DistantSoundIn = -1.0f;
+	float ModuleHeight = 300.0f;
+
 	/** Local: bounds and post process that keep the blackout dark (neighbouring lights cast no shadows). */
 	UPROPERTY(Transient)
 	TObjectPtr<UBoxComponent> DarkBounds;

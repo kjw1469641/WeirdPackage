@@ -16,6 +16,7 @@
 #include "Engine/LocalPlayer.h"
 #include "GameFramework/PlayerController.h"
 #include "GameFramework/CharacterMovementComponent.h"
+#include "WeirdPackage/Gameplay/Data/GameSoundSet.h"
 #include "InputAction.h"
 #include "InputActionValue.h"
 #include "InputMappingContext.h"
@@ -113,6 +114,7 @@ AWeirdPackageCharacter::AWeirdPackageCharacter(const FObjectInitializer& ObjectI
 void AWeirdPackageCharacter::Tick(float DeltaSeconds)
 {
 	Super::Tick(DeltaSeconds);
+	UpdateFootstepSounds();
 
 	// Focus is only a local presentation/input aid. Authority still validates pickup later.
 	if (IsLocallyControlled())
@@ -2263,8 +2265,53 @@ void AWeirdPackageCharacter::ApplyFlashlightState()
 	{
 		Flashlight->SetVisibility(bFlashlightOn, true);
 	}
+	if (bFlashlightSoundOn != bFlashlightOn)
+	{
+		bFlashlightSoundOn = bFlashlightOn;
+		UGameSoundSet::Play(this, &UGameSoundSet::Flashlight, GetPawnViewLocation(), 1.0f, bFlashlightOn ? 1.0f : 0.9f);
+	}
 
 	BP_OnFlashlightStateChanged(bFlashlightOn);
+}
+
+void AWeirdPackageCharacter::UpdateFootstepSounds()
+{
+	const UCharacterMovementComponent* Movement = GetCharacterMovement();
+	const UCourierAnimInstance* Anim = GetMesh() ? Cast<UCourierAnimInstance>(GetMesh()->GetAnimInstance()) : nullptr;
+	const UGameSoundSet* Sounds = UGameSoundSet::Get(this);
+	if (!Movement || !Anim || !Sounds)
+	{
+		return;
+	}
+	const int32 GaitStep = FMath::FloorToInt32(Anim->GaitCycles * 2.0f);
+	const bool bStepped = GaitStep != LastGaitStep;
+	LastGaitStep = GaitStep;
+	// Limp, or riding the truck: no feet on the ground.
+	if (bRagdolling || GetAttachParentActor())
+	{
+		FallSpeed = 0.0f;
+		return;
+	}
+	const FVector Feet = GetActorLocation() - FVector(0.0f, 0.0f, GetCapsuleComponent()->GetScaledCapsuleHalfHeight());
+	const float OwnScale = IsLocallyControlled() ? Sounds->OwnFootstepScale : 1.0f;
+	if (Movement->IsFalling())
+	{
+		FallSpeed = FMath::Max(FallSpeed, -GetVelocity().Z);
+		return;
+	}
+	if (FallSpeed > 150.0f)
+	{
+		UGameSoundSet::Play(this, &UGameSoundSet::Footstep, Feet, OwnScale * FMath::GetMappedRangeValueClamped(FVector2f(150.0f, 700.0f), FVector2f(0.8f, 1.6f), FallSpeed), 0.85f);
+		LastFootstepTime = GetWorld()->GetTimeSeconds();
+	}
+	else if (bStepped && Movement->IsMovingOnGround() && GetVelocity().Size2D() > 40.0f
+		&& GetWorld()->GetTimeSeconds() - LastFootstepTime >= Sounds->MinFootstepGap)
+	{
+		LastFootstepTime = GetWorld()->GetTimeSeconds();
+		const float Run = FMath::GetRangePct(WalkSpeed, FMath::Max(SprintSpeed, WalkSpeed + 1.0f), static_cast<float>(GetVelocity().Size2D()));
+		UGameSoundSet::Play(this, &UGameSoundSet::Footstep, Feet, OwnScale * FMath::Lerp(Sounds->WalkFootstepScale, 1.0f, FMath::Clamp(Run, 0.0f, 1.0f)));
+	}
+	FallSpeed = 0.0f;
 }
 
 void AWeirdPackageCharacter::ThrowHeldPackage(const FVector& ThrowDirection)
