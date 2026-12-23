@@ -17,7 +17,9 @@
 #include "WeirdPackage/UI/PauseMenuWidget.h"
 #include "WeirdPackage/UI/SettingsPanelWidget.h"
 #include "WeirdPackage/Core/WeirdPackageGameUserSettings.h"
+#include "AudioMixerBlueprintLibrary.h"
 #include "Misc/CommandLine.h"
+#include "Misc/Paths.h"
 #include "Misc/Parse.h"
 #include "UnrealClient.h"
 #include "WeirdPackage/UI/DeliveryPaperHUDWidget.h"
@@ -214,6 +216,10 @@ void AWeirdPackagePlayerController::BeginPlay()
 		if (FParse::Param(FCommandLine::Get(), TEXT("WPVillaLightShot")) && GetNetMode() == NM_Standalone)
 		{
 			GetWorldTimerManager().SetTimer(VillaLightShotTimerHandle, this, &AWeirdPackagePlayerController::RunVillaLightShotStep, 0.25f, true, 15.0f);
+		}
+		if (FCString::Strifind(FCommandLine::Get(), TEXT("-WPSoundRec=")) && GetNetMode() == NM_Standalone)
+		{
+			GetWorldTimerManager().SetTimer(SoundRecTimerHandle, this, &AWeirdPackagePlayerController::RunSoundRecStep, 0.02f, true, 15.0f);
 		}
 		// Standalone only: it spawns and cushions boxes itself.
 		if (FParse::Param(FCommandLine::Get(), TEXT("WPCushionShot")) && GetNetMode() == NM_Standalone)
@@ -763,6 +769,77 @@ void AWeirdPackagePlayerController::RunLookShotStep()
 	default:
 		FScreenshotRequest::RequestScreenshot(FString::Printf(TEXT("E:/unreal/.wp-claude/scratch/fpshots/look_%d_fp.png"), Look), false, false);
 		break;
+	}
+}
+
+void AWeirdPackagePlayerController::RunSoundRecStep()
+{
+	AWeirdPackageCharacter* Courier = Cast<AWeirdPackageCharacter>(GetPawn());
+	float Seconds = 16.0f;
+	FParse::Value(FCommandLine::Get(), TEXT("WPSoundRec="), Seconds);
+	const float Now = GetWorld()->GetTimeSeconds();
+	const FString Folder = FPaths::ConvertRelativePathToFull(FPaths::ProjectSavedDir() / TEXT("SoundRec"));
+	if (SoundRecStart < 0.0f)
+	{
+		const AVillaModule* Dead = nullptr;
+		for (TActorIterator<AVillaCorridorHazards> It(GetWorld()); It; ++It)
+		{
+			if (It->Generator && It->Entries.ContainsByPredicate([](const FVillaHazardEntry& Entry) { return Entry.Type == EVillaHazardType::Blackout; }))
+			{
+				const AVillaModule* Module = It->Generator->FindSpawnedModule(It->PlacementIndex);
+				// Half way in, or short of the first thing to fall into or slip on.
+				float Stop = Module ? Module->ModuleLength * 0.5f : 0.0f;
+				for (const FVillaHazardEntry& Entry : It->Entries)
+				{
+					Stop = Entry.Type != EVillaHazardType::Blackout ? FMath::Min(Stop, Entry.StartX - 100.0f) : Stop;
+				}
+				if (Module && Stop > SoundRecStop)
+				{
+					SoundRecStop = Stop;
+					Dead = Module;
+					SoundRecCorridor = *It;
+				}
+			}
+		}
+		if (!Courier || !Dead)
+		{
+			UE_LOG(LogTemp, Warning, TEXT("[SoundRec] no courier or no dark corridor"));
+			GetWorldTimerManager().ClearTimer(SoundRecTimerHandle);
+			ConsoleCommand(TEXT("quit"));
+			return;
+		}
+		const FTransform Transform = Dead->GetActorTransform();
+		SetControlRotation(FRotator(-6.0f, Transform.Rotator().Yaw, 0.0f));
+		Courier->TeleportTo(Transform.TransformPosition(Dead->EntryRelativeLocation + FVector(-450.0f, 0.0f, 40.0f))
+			+ FVector(0.0f, 0.0f, Courier->GetCapsuleComponent()->GetScaledCapsuleHalfHeight() + 5.0f), FRotator(0.0f, Transform.Rotator().Yaw, 0.0f));
+		ConsoleCommand(TEXT("t.MaxFPS 60"));
+		// The engine mutes a game whose window is not in front, and an offscreen one never is.
+		FApp::SetUnfocusedVolumeMultiplier(1.0f);
+		SoundRecStart = Now;
+		UE_LOG(LogTemp, Display, TEXT("[SoundRec] corridor %.0f cm, recording %.0f s"), Dead->ModuleLength, Seconds);
+		UAudioMixerBlueprintLibrary::StartRecordingOutput(this, Seconds);
+		return;
+	}
+	const float Elapsed = Now - SoundRecStart;
+	const AVillaCorridorHazards* Corridor = SoundRecCorridor.Get();
+	if (!Courier || !Corridor || Elapsed >= Seconds)
+	{
+		UAudioMixerBlueprintLibrary::StopRecordingOutput(this, EAudioRecordingExportType::WavFile, TEXT("dark_corridor"), Folder);
+		UE_LOG(LogTemp, Display, TEXT("[SoundRec] DONE after %.1f s"), Elapsed);
+		GetWorldTimerManager().ClearTimer(SoundRecTimerHandle);
+		FTimerHandle Quit;
+		GetWorldTimerManager().SetTimer(Quit, FTimerDelegate::CreateWeakLambda(this, [this]() { ConsoleCommand(TEXT("quit")); }), 3.0f, false);
+		return;
+	}
+	if (Elapsed > 2.5f && !Courier->bFlashlightOn)
+	{
+		Courier->ToggleFlashlight();
+	}
+	// Walks in, then stands still in the dark for the rest.
+	const float Into = Corridor->GetActorTransform().InverseTransformPosition(Courier->GetActorLocation()).X;
+	if (Elapsed > 1.0f && Into < SoundRecStop)
+	{
+		Courier->AddMovementInput(FRotator(0.0f, GetControlRotation().Yaw, 0.0f).Vector());
 	}
 }
 

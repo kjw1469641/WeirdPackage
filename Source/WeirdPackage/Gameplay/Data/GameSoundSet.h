@@ -1,0 +1,101 @@
+// Copyright Epic Games, Inc. All Rights Reserved.
+
+#pragma once
+
+#include "CoreMinimal.h"
+#include "Engine/DataAsset.h"
+#include "GameSoundSet.generated.h"
+
+class USoundBase;
+
+/** Log every sound the game asks for (tests run with -nosound): -LogCmds="LogWPSound Verbose". */
+DECLARE_LOG_CATEGORY_EXTERN(LogWPSound, Log, All);
+
+/** One kind of sound: a few takes of it, picked at random. How far it carries is set on the sound itself (attenuation). */
+USTRUCT(BlueprintType)
+struct WEIRDPACKAGE_API FGameSound
+{
+	GENERATED_BODY()
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Sound")
+	TArray<TObjectPtr<USoundBase>> Sounds;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Sound", meta = (ClampMin = "0.0"))
+	float Volume = 1.0f;
+
+	/** Pitch varies by up to this much either way, so repeats do not sound the same. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Sound", meta = (ClampMin = "0.0", ClampMax = "0.5"))
+	float PitchJitter = 0.06f;
+
+	/** A random take, never the same one twice in a row. Null when none is set. */
+	USoundBase* Pick() const;
+
+private:
+	mutable int32 LastPick = INDEX_NONE;
+};
+
+/** The game's shared sounds, `/Game/Audio/DA_GameSounds` (configure_game_sounds.py). Volumes can be changed there without a build. */
+UCLASS(BlueprintType)
+class WEIRDPACKAGE_API UGameSoundSet : public UDataAsset
+{
+	GENERATED_BODY()
+
+public:
+	/** Kept loaded by the game instance. Null in worlds without one. */
+	static const UGameSoundSet* Get(const UObject* WorldContext);
+
+	/** Plays on this machine only (nothing on a dedicated server). Replication is the caller's business. */
+	static void Play(const UObject* WorldContext, FGameSound UGameSoundSet::* Which, const FVector& Location,
+		float VolumeScale = 1.0f, float PitchScale = 1.0f);
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Courier")
+	FGameSound Footstep;
+
+	/** The player's own steps, at the ear all the time, are this much quieter than other people's. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Courier", meta = (ClampMin = "0.0"))
+	float OwnFootstepScale = 0.6f;
+
+	/** Walking steps against running ones. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Courier", meta = (ClampMin = "0.0"))
+	float WalkFootstepScale = 0.65f;
+
+	/** The couriers' short legs take about 7 steps a second, a drum roll. A step sooner than this (s) after the last one heard is skipped. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Courier", meta = (ClampMin = "0.0"))
+	float MinFootstepGap = 0.24f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Courier")
+	FGameSound Flashlight;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Box")
+	FGameSound BoxPick;
+
+	/** Put down gently, or onto a truck shelf. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Box")
+	FGameSound BoxSoft;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Box")
+	FGameSound BoxDrop;
+
+	/** Close to, or past, the blow that damages it. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Box")
+	FGameSound BoxHit;
+
+	/** Blackout corridor: a loop heard inside it, fading out over DarkAmbienceFade (cm) outside. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Dark Corridor")
+	FGameSound DarkAmbience;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Dark Corridor", meta = (ClampMin = "0.0"))
+	float DarkAmbienceFade = 400.0f;
+
+	/** Now and then, somewhere along the dark. Each player's own machine decides when, so not everyone hears it. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Dark Corridor")
+	FGameSound DarkDistant;
+
+	/** Seconds between them, for a player inside. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Dark Corridor")
+	FVector2D DarkDistantGap = FVector2D(12.0f, 28.0f);
+
+	/** How far away (cm) along the corridor they seem to be. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Dark Corridor")
+	FVector2D DarkDistantRange = FVector2D(900.0f, 1800.0f);
+};

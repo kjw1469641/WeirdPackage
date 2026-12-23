@@ -147,6 +147,13 @@ protected:
 	 * and logs "RESULT villa_light" frame and GPU times there, then quits.
 	 */
 	void RunVillaLightShotStep();
+
+	/** "-WPSoundRec=<seconds>": walks into the dark corridor and records what the player hears to Saved/SoundRec. */
+	void RunSoundRecStep();
+	FTimerHandle SoundRecTimerHandle;
+	TWeakObjectPtr<class AVillaCorridorHazards> SoundRecCorridor;
+	float SoundRecStart = -1.0f;
+	float SoundRecStop = 0.0f;
 	FTimerHandle VillaLightShotTimerHandle;
 	int32 VillaLightShotStep = 0;
 	struct FVillaLightSpot

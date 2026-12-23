@@ -4,6 +4,14 @@
 
 #include "Algo/RandomShuffle.h"
 #include "Engine/Engine.h"
+#include "UObject/ConstructorHelpers.h"
+#include "WeirdPackage/Gameplay/Data/GameSoundSet.h"
+
+UWeirdPackageGameInstance::UWeirdPackageGameInstance()
+{
+	static ConstructorHelpers::FObjectFinderOptional<UGameSoundSet> Sounds(TEXT("/Game/Audio/DA_GameSounds.DA_GameSounds"));
+	GameSounds = Sounds.Get();
+}
 
 void UWeirdPackageGameInstance::Init()
 {

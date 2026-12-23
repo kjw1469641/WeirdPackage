@@ -28,3 +28,12 @@ The licence lets the fonts be bundled with the game; its text must ship with the
 |---|---|---|---|---|
 | `Content/UI/Fonts/NotoSansKR_Regular`, `NotoSansKR_Bold`, `F_NotoSansKR` | Noto Sans KR (Regular, Bold) | Google / Adobe | https://fonts.google.com/specimen/Noto+Sans+KR | Unchanged; static TTFs from the Google Fonts API, imported as font faces (paper HUD body text) |
 | `Content/UI/Fonts/NanumPenScript_Regular`, `F_NanumPenScript` | Nanum Pen Script | Sandoll Communication / Naver | https://fonts.google.com/specimen/Nanum+Pen+Script | Unchanged (rating stamp on the paper HUD) |
+
+## CC0 sound recordings
+
+No attribution is required; listed here so their origin is known. Cut, layered and filtered by `SourceArt/sfx/make_real.py`; the box thump in them is synthesised.
+
+| Asset in project | Original work | Creator | Source | Changes |
+|---|---|---|---|---|
+| `Content/Audio/SW_GlassWarn`, `SW_GlassBreak` | glass break | Till Behrend | https://opengameart.org/content/glass-break | Cut, pitch and tone changed, thump added (break). **CC0 according to search results; the label on the page still has to be checked by eye** |
+| `Content/Audio/SW_SodaWarn`, `SW_SodaBoom` | Soda Free Sample Pack (007, 071, 087, 094, 095) | muted.io | https://muted.io/soda | Hiss lengthened; burst layered from five recordings |
