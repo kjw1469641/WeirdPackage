@@ -7,6 +7,8 @@
 #include "GameSoundSet.generated.h"
 
 class UAudioComponent;
+class UMaterialInterface;
+class UPrimitiveComponent;
 class USceneComponent;
 class USoundBase;
 
@@ -36,6 +38,24 @@ private:
 	mutable int32 LastPick = INDEX_NONE;
 };
 
+/** Footsteps on one kind of floor. A floor is told by its tag (floors made in code) or by its material (floors placed in a map). */
+USTRUCT(BlueprintType)
+struct WEIRDPACKAGE_API FFloorFootsteps
+{
+	GENERATED_BODY()
+
+	/** Tag on the component stepped on, or on its actor: FloorRoad, FloorSteel, FloorWood ... */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Floor")
+	FName Floor;
+
+	/** Floors without a tag: any of these as the component's first material. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Floor")
+	TArray<TSoftObjectPtr<UMaterialInterface>> Materials;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Floor")
+	FGameSound Sound;
+};
+
 /** The game's shared sounds, `/Game/Audio/DA_GameSounds` (configure_game_sounds.py). Volumes can be changed there without a build. */
 UCLASS(BlueprintType)
 class WEIRDPACKAGE_API UGameSoundSet : public UDataAsset
@@ -49,6 +69,10 @@ public:
 	/** Plays on this machine only (nothing on a dedicated server). Replication is the caller's business. */
 	static void Play(const UObject* WorldContext, FGameSound UGameSoundSet::* Which, const FVector& Location,
 		float VolumeScale = 1.0f, float PitchScale = 1.0f);
+	static void Play(const UObject* WorldContext, const FGameSound& Entry, const FVector& Location, float VolumeScale = 1.0f, float PitchScale = 1.0f);
+
+	/** The step for what is underfoot: by tag, then by material, else the carpet one (Footstep). */
+	const FGameSound& FootstepOn(const UPrimitiveComponent* Ground) const;
 
 	/**
 	 * A component for a sound that keeps going (engine, hum), at its entry's volume; the caller plays and stops it.
@@ -57,8 +81,12 @@ public:
 	static UAudioComponent* MakeLoop(AActor* Owner, FGameSound UGameSoundSet::* Which, USceneComponent* Parent,
 		const FVector& RelativeLocation = FVector::ZeroVector);
 
+	/** Carpet, and any floor not listed in FloorFootsteps. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Courier")
 	FGameSound Footstep;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Courier", meta = (TitleProperty = "Floor"))
+	TArray<FFloorFootsteps> FloorFootsteps;
 
 	/** The player's own steps, at the ear all the time, are this much quieter than other people's. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Courier", meta = (ClampMin = "0.0"))

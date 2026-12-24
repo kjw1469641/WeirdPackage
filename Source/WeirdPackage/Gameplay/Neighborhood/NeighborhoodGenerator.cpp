@@ -120,6 +120,10 @@ ANeighborhoodGenerator::ANeighborhoodGenerator()
 	HouseDoorMesh = MakeBlockout(TEXT("HouseDoorMesh"));
 	FenceMesh = MakeBlockout(TEXT("FenceMesh"));
 	PathMesh = MakeBlockout(TEXT("PathMesh"));
+	for (UInstancedStaticMeshComponent* Paved : {RoadMesh, AlleyMesh, PathMesh})
+	{
+		Paved->ComponentTags.Add(TEXT("FloorRoad"));  // footsteps (UGameSoundSet::FloorFootsteps); the rest of the ground is grass
+	}
 	YardMesh = MakeBlockout(TEXT("YardMesh"));
 	VillaWallMesh = MakeBlockout(TEXT("VillaWallMesh"));
 	AddressPlateMesh = MakeBlockout(TEXT("AddressPlateMesh"));

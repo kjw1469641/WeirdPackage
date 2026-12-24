@@ -5,6 +5,17 @@
 
 ---
 
+## 바닥별 발소리 (2026-12-23, Claude, 진우 요청으로 Claude가 빌드 1회, PIE 2인 녹음·음량 확인 완료, 진우 플레이 확인 전, 커밋 완료)
+- 진우가 고른 것: 창고 타일 1, 도로·골목·현관 앞길 3, 잔디 3, 트럭 짐칸·경사판 3, 무너진 바닥 판자 1. 빌라 복도는 카펫 그대로.
+- 발이 땅에 닿을 때만 발밑으로 선을 쏴서(`UpdateFootstepSounds`, `ECC_Pawn`) 바닥을 찾는다. 남의 캐릭터는 `CurrentFloor`가 늘 맞지는 않아서 쓰지 않았다. 착지 소리도 바닥을 따른다.
+- 바닥 구분은 `UGameSoundSet::FootstepOn`: ① 컴포넌트나 액터의 태그(`FloorRoad`, `FloorSteel`, `FloorWood`), ② 첫 번째 재질, ③ 둘 다 아니면 카펫(`Footstep`).
+  - 태그는 코드에서 붙인다: 동네 `RoadMesh`·`AlleyMesh`·`PathMesh`, 트럭 액터, 무너진 바닥 판자.
+  - 재질은 `DA_GameSounds`의 `FloorFootsteps`에 있다: 창고 `MI_WarehouseFloor`, 잔디 `WorldGridMaterial`(동네 맵의 땅). **동네 땅 재질을 바꾸면 `configure_game_sounds.py`의 `FLOORS`에도 넣어야 한다.** 안 넣으면 카펫 소리가 난다.
+  - 새 바닥은 빌드 없이 `FloorFootsteps`에 줄을 더하고, 맵의 바닥에 같은 이름의 태그를 달거나 재질을 넣으면 된다.
+- 만들기: `make_steps.py <발소리 wav> <방해 요소 wav> <폴더> <페이지.html> game` → `SourceArt/sfx/sounds`(이제 64개). 녹음은 `.wp-claude/sfx_samples/steps`(CC0), wav는 `.wp-claude/scratch/sfx/steps/w`.
+- 시험: `.wp-claude/scratch/sfx/pie/go_floors.ps1`(창고·음량), `go_floors2.ps1`(동네). 녹음용 `au.Debug.PlayAllPIEAudio`는 부를 때마다 켜졌다 꺼지니 한 번만 부른다.
+- 확인 안 한 것: 비 오는 날 젖은 소리는 없음, 상자나 가구 위는 카펫 소리. 일지 `Docs/DevLog/2026-12-23_floor-footsteps.md`.
+
 ## 효과음 2차: 방해 요소·트럭·비 (2026-12-23, Claude, 진우 요청으로 Claude가 빌드 2회, PIE 녹음·음량·2인 자동 테스트(창고) 완료, 진우 플레이 확인 전, 커밋 완료)
 - 진우가 고른 13개를 넣었다(`SourceArt/sfx/make_hazards.py`의 `CHOSEN`). 천둥과 시동 소리는 진우가 뺐다. `DA_GameSounds`의 `Thunder` 칸은 비워 둔 채 남아 있다(채우면 구름이 몰려올 때 난다).
 - 만들기: `make_hazards.py <wav 폴더> <폴더> <페이지.html> game` → `SourceArt/sfx/sounds`(이제 39개). 녹음 wav는 `.wp-claude/scratch/sfx/haz/w`, 원본은 `.wp-claude/sfx_samples/set2`. 가져오기는 `run_game_sounds_editor.py`. 다시 가져오면 안 바뀐 SW_ 에셋도 다시 저장되니 바뀌지 않은 것은 되돌린다.

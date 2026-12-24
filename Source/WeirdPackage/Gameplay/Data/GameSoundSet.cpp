@@ -3,9 +3,12 @@
 #include "GameSoundSet.h"
 
 #include "Components/AudioComponent.h"
+#include "Components/PrimitiveComponent.h"
 #include "Engine/Engine.h"
 #include "Engine/World.h"
+#include "GameFramework/Actor.h"
 #include "Kismet/GameplayStatics.h"
+#include "Materials/MaterialInterface.h"
 #include "Sound/SoundBase.h"
 #include "WeirdPackage/Core/WeirdPackageGameInstance.h"
 
@@ -35,13 +38,44 @@ const UGameSoundSet* UGameSoundSet::Get(const UObject* WorldContext)
 
 void UGameSoundSet::Play(const UObject* WorldContext, FGameSound UGameSoundSet::* Which, const FVector& Location, float VolumeScale, float PitchScale)
 {
-	const UGameSoundSet* Set = Get(WorldContext);
-	const UWorld* World = Set ? WorldContext->GetWorld() : nullptr;
+	if (const UGameSoundSet* Set = Get(WorldContext))
+	{
+		Play(WorldContext, Set->*Which, Location, VolumeScale, PitchScale);
+	}
+}
+
+const FGameSound& UGameSoundSet::FootstepOn(const UPrimitiveComponent* Ground) const
+{
+	if (Ground)
+	{
+		const AActor* Owner = Ground->GetOwner();
+		const UMaterialInterface* Material = Ground->GetMaterial(0);
+		const FSoftObjectPath MaterialPath(Material);
+		for (const FFloorFootsteps& Entry : FloorFootsteps)
+		{
+			if (!Entry.Floor.IsNone() && (Ground->ComponentHasTag(Entry.Floor) || (Owner && Owner->ActorHasTag(Entry.Floor))))
+			{
+				return Entry.Sound;
+			}
+		}
+		for (const FFloorFootsteps& Entry : FloorFootsteps)
+		{
+			if (Material && Entry.Materials.ContainsByPredicate([&MaterialPath](const TSoftObjectPtr<UMaterialInterface>& Listed) { return Listed.ToSoftObjectPath() == MaterialPath; }))
+			{
+				return Entry.Sound;
+			}
+		}
+	}
+	return Footstep;
+}
+
+void UGameSoundSet::Play(const UObject* WorldContext, const FGameSound& Entry, const FVector& Location, float VolumeScale, float PitchScale)
+{
+	const UWorld* World = WorldContext ? WorldContext->GetWorld() : nullptr;
 	if (!World || World->GetNetMode() == NM_DedicatedServer)
 	{
 		return;
 	}
-	const FGameSound& Entry = Set->*Which;
 	USoundBase* Sound = Entry.Pick();
 	const float Volume = Entry.Volume * VolumeScale;
 	UE_LOG(LogWPSound, Verbose, TEXT("%s volume %.2f at %s"), *GetNameSafe(Sound), Volume, *Location.ToCompactString());

@@ -2299,9 +2299,18 @@ void AWeirdPackageCharacter::UpdateFootstepSounds()
 		FallSpeed = FMath::Max(FallSpeed, -GetVelocity().Z);
 		return;
 	}
+	// Looked up only when a foot comes down. Traced here because other people's characters do not keep CurrentFloor up to date.
+	const auto StepSound = [this, Sounds, &Feet]() -> const FGameSound&
+	{
+		FCollisionQueryParams Params(SCENE_QUERY_STAT(FootstepFloor), false, this);
+		Params.AddIgnoredActor(GetHeldPackage());
+		FHitResult Hit;
+		GetWorld()->LineTraceSingleByChannel(Hit, GetActorLocation(), Feet - FVector(0.0f, 0.0f, 30.0f), ECC_Pawn, Params);
+		return Sounds->FootstepOn(Hit.GetComponent());
+	};
 	if (FallSpeed > 150.0f)
 	{
-		UGameSoundSet::Play(this, &UGameSoundSet::Footstep, Feet, OwnScale * FMath::GetMappedRangeValueClamped(FVector2f(150.0f, 700.0f), FVector2f(0.8f, 1.6f), FallSpeed), 0.85f);
+		UGameSoundSet::Play(this, StepSound(), Feet, OwnScale * FMath::GetMappedRangeValueClamped(FVector2f(150.0f, 700.0f), FVector2f(0.8f, 1.6f), FallSpeed), 0.85f);
 		LastFootstepTime = GetWorld()->GetTimeSeconds();
 	}
 	else if (bStepped && Movement->IsMovingOnGround() && GetVelocity().Size2D() > 40.0f
@@ -2309,7 +2318,7 @@ void AWeirdPackageCharacter::UpdateFootstepSounds()
 	{
 		LastFootstepTime = GetWorld()->GetTimeSeconds();
 		const float Run = FMath::GetRangePct(WalkSpeed, FMath::Max(SprintSpeed, WalkSpeed + 1.0f), static_cast<float>(GetVelocity().Size2D()));
-		UGameSoundSet::Play(this, &UGameSoundSet::Footstep, Feet, OwnScale * FMath::Lerp(Sounds->WalkFootstepScale, 1.0f, FMath::Clamp(Run, 0.0f, 1.0f)));
+		UGameSoundSet::Play(this, StepSound(), Feet, OwnScale * FMath::Lerp(Sounds->WalkFootstepScale, 1.0f, FMath::Clamp(Run, 0.0f, 1.0f)));
 	}
 	FallSpeed = 0.0f;
 }
