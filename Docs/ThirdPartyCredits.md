@@ -52,3 +52,13 @@ Cut and layered by `SourceArt/sfx/make_hazards.py` (all `Content/Audio/`, CC0 la
 | `SW_TruckEngine` | racing car engine sound loops (loop_0) | domasx2 | https://opengameart.org/content/racing-car-engine-sound-loops | Lowered, looped, knock added |
 | `SW_TruckDoor` | Car_door_SFX | looneybits | https://opengameart.org/content/cardoorsfx | Cut, thump added |
 | `SW_RainLoop` | Rain on Window Loop; Rain in the Gutter Loop; Dripping water loop; Rain (Ambient) | alxl; Ogrebane; Independent.nu; Ove Melaa | https://opengameart.org/content/rain-on-window-loop<br>https://opengameart.org/content/rain-gutter-loop<br>https://opengameart.org/content/dripping-water-loop<br>https://opengameart.org/content/rain-ambient-not-loopable-2-versions-available | Single drops cut out and scattered over a quiet bed. The first is offered under several licences; used under CC0 |
+
+Footsteps per floor, cut and layered by `SourceArt/sfx/make_steps.py` over a synthesised thump (all `Content/Audio/`, CC0 label confirmed on each page 2026-12-23):
+
+| Asset in project | Original work | Creator | Source | Changes |
+|---|---|---|---|---|
+| `SW_StepTile_1-5`, part of `SW_StepSteel_1-5` | 50 RPG sound effects (footstep00-08) | Kenney | https://opengameart.org/content/50-rpg-sound-effects | Cut, lowered |
+| `SW_StepRoad_1-5` | Footsteps Leather, Cloth, Armor (leather) | HaelDB | https://opengameart.org/content/footsteps-leather-cloth-armor | Cut, lowered. Offered under OGA-BY 3.0 or CC0; used under CC0 |
+| part of `SW_StepRoad_1-5`, `SW_StepGrass_1-5` | Fantozzi's Footsteps (Grass/Sand & Stone) | Fantozzi | https://opengameart.org/content/fantozzis-footsteps-grasssand-stone | Lowered, softened |
+| `SW_StepWood_1-5`, part of `SW_StepGrass_1-5` | Different steps on wood, stone, leaves, gravel and mud | TinyWorlds | https://opengameart.org/content/different-steps-on-wood-stone-leaves-gravel-and-mud | Cut, pitch changed |
+| part of `SW_StepSteel_1-5` | 100 CC0 metal and wood SFX (metal_sheet) | rubberduck | https://opengameart.org/content/100-cc0-metal-and-wood-sfx | Lowered |

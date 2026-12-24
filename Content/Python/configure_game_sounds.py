@@ -1,7 +1,7 @@
-"""Imports SourceArt/sfx/sounds/*.wav (make_sfx.py ... game <box>, make_real.py and make_hazards.py ... game) into /Game/Audio and wires them up (2026-12-23).
+"""Imports SourceArt/sfx/sounds/*.wav (make_sfx.py ... game <box>, make_real.py, make_hazards.py and make_steps.py ... game) into /Game/Audio and wires them up (2026-12-23).
 
 - SA_Near / SA_Box / SA_Loud / SA_Far: how far each sound carries. Set on the sound itself, so every way of playing it gets it.
-- DA_GameSounds (UGameSoundSet): footsteps, flashlight, boxes, dark corridor.
+- DA_GameSounds (UGameSoundSet): footsteps (per floor), flashlight, boxes, dark corridor, hazards, truck, rain.
 - DA_Package_FragileGlass / Carbonated: warning and outcome cues.
 Re-running re-imports over the same assets but keeps volumes already changed by hand in DA_GameSounds.
 Needs the editor (sound import uses Slate): run through run_game_sounds_editor.py. Ends with [GameSounds] SUCCESS.
@@ -30,6 +30,10 @@ ENTRIES = {"footstep": ("SW_Step_", 0.7, 0.07), "flashlight": ("SW_Flashlight", 
            "fence_loop": ("SW_FenceBuzz", 0.7, 0.0), "fence_shock": ("SW_FenceShock", 1.0, 0.04),
            "floor_creak": ("SW_FloorCreak", 1.0, 0.06), "floor_collapse": ("SW_FloorFall", 1.0, 0.04),
            "truck_engine": ("SW_TruckEngine", 0.4, 0.0), "truck_door": ("SW_TruckDoor", 0.8, 0.04), "cargo_door": ("SW_CargoDoor", 0.8, 0.03), "rain_loop": ("SW_RainLoop", 0.8, 0.0)}
+# floor tag: (name prefix, first volume, materials of floors placed in a map; the others are tagged in code)
+FLOORS = {"FloorTile": ("SW_StepTile_", 0.7, ("/Game/Warehouse/Materials/MI_WarehouseFloor",)), "FloorRoad": ("SW_StepRoad_", 0.7, ()),
+          "FloorGrass": ("SW_StepGrass_", 0.7, ("/Engine/EngineMaterials/WorldGridMaterial",)),  # the neighbourhood's ground plane
+          "FloorSteel": ("SW_StepSteel_", 0.7, ()), "FloorWood": ("SW_StepWood_", 0.7, ())}
 CUES = {"/Game/DA/DA_Package_FragileGlass": {"warning_feedback": ("SW_GlassWarn", 0.9, 1.0), "outcome_feedback": ("SW_GlassBreak", 1.0, 1.0)},
         "/Game/DA/DA_Package_Carbonated": {"warning_feedback": ("SW_SodaWarn", 0.7, 1.0), "critical_feedback": ("SW_SodaWarn", 1.0, 1.25),
                                            "outcome_feedback": ("SW_SodaBoom", 1.0, 1.0)}}
@@ -53,8 +57,8 @@ def create(name, cls, factory):
 
 def main():
     names = sorted(os.path.splitext(os.path.basename(p))[0] for p in glob.glob(os.path.join(SRC, "SW_*.wav")))
-    if len(names) != 39:
-        raise RuntimeError("expected 39 wav files, found {}".format(len(names)))
+    if len(names) != 64:
+        raise RuntimeError("expected 64 wav files, found {}".format(len(names)))
     tasks = []
     for name in names:
         task = unreal.AssetImportTask()
@@ -101,6 +105,26 @@ def main():
         log("{}: {} takes, volume {:.2f}".format(entry, count, check.get_editor_property("volume")))
         if count != sum(n.startswith(prefix) for n in names) or count == 0:
             raise RuntimeError("takes not stored: " + entry)
+    old = {str(f.get_editor_property("floor")): f.get_editor_property("sound") for f in sounds.get_editor_property("floor_footsteps")}
+    floors = []
+    for floor, (prefix, volume, materials) in FLOORS.items():
+        entry = unreal.FloorFootsteps()
+        value = unreal.GameSound()
+        value.set_editor_property("sounds", [load(n) for n in names if n.startswith(prefix)])
+        value.set_editor_property("volume", old[floor].get_editor_property("volume") if floor in old else volume)
+        value.set_editor_property("pitch_jitter", old[floor].get_editor_property("pitch_jitter") if floor in old else 0.05)
+        entry.set_editor_property("floor", floor)
+        entry.set_editor_property("materials", [eal.load_asset(m) for m in materials])
+        entry.set_editor_property("sound", value)
+        floors.append(entry)
+    sounds.set_editor_property("floor_footsteps", floors)
+    for entry in sounds.get_editor_property("floor_footsteps"):
+        name = str(entry.get_editor_property("floor"))
+        takes = entry.get_editor_property("sound").get_editor_property("sounds")
+        materials = [m.get_path_name() for m in entry.get_editor_property("materials") if m]
+        log("{}: {} takes, volume {:.2f}, materials {}".format(name, len(takes), entry.get_editor_property("sound").get_editor_property("volume"), materials))
+        if len(takes) != 5 or len(materials) != len(FLOORS[name][2]):
+            raise RuntimeError("floor not stored: " + name)
     dirty.append(sounds)
 
     for path, cues in CUES.items():

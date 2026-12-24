@@ -39,6 +39,7 @@ ADeliveryTruck::ADeliveryTruck(const FObjectInitializer& ObjectInitializer)
 {
 	bReplicates = true;
 	SetReplicateMovement(true);
+	Tags.Add(TEXT("FloorSteel"));  // footsteps in the cargo bay and on the ramp (UGameSoundSet::FloorFootsteps)
 
 	GetMesh()->SetAnimationMode(EAnimationMode::AnimationBlueprint);
 	GetMesh()->SetAnimInstanceClass(UDeliveryTruckAnimInstance::StaticClass());

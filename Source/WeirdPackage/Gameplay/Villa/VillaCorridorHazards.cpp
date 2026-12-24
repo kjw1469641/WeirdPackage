@@ -508,7 +508,8 @@ void AVillaCorridorHazards::BuildFloor(AVillaModule* Module)
 		case EVillaHazardType::CollapsedFloor:
 		{
 			const FLinearColor Color = PlankColor;
-			AddPiece(FVector(CenterX, Entry.PlankY, -3.0f), FVector(Entry.Length + 40.0f, Entry.PlankWidth, 6.0f), &Color, nullptr, true);
+			AddPiece(FVector(CenterX, Entry.PlankY, -3.0f), FVector(Entry.Length + 40.0f, Entry.PlankWidth, 6.0f), &Color, nullptr, true)
+				->ComponentTags.Add(TEXT("FloorWood"));  // footsteps
 			// Broken boards hang from both edges.
 			const FLinearColor Splinter = FLinearColor(0.25f, 0.2f, 0.15f);
 			AddPiece(FVector(Entry.StartX + 8.0f, ModuleWidth * 0.25f, -40.0f), FVector(10.0f, ModuleWidth * 0.3f, 60.0f), &Splinter, nullptr, false,
