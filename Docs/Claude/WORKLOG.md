@@ -5,8 +5,8 @@
 
 ---
 
-## 방해 요소 실제 같은 모습 (2026-12-26 시작, Claude, **마당 소품과 비구름 완료(커밋 완료), 대문·미로·감지 센서 완료(커밋 완료), 다음은 빌라 바닥, 진우 플레이 확인 전**)
-- 진우: "방해 요소들 실제같게 만들기." 묶음마다 시안 사진 → 진우가 고름 → 게임에 넣기. 순서: 마당 소품(완료) → 비구름과 비(완료) → 대문·생울타리 미로·감지 센서(완료, 전기 울타리는 뺌) → **빌라 바닥(다음, 구멍 아래 회색 배경도)** → 경비견.
+## 방해 요소 실제 같은 모습 (2026-12-26 시작, Claude, **마당 소품과 비구름 완료(커밋 완료), 대문·미로·감지 센서 완료(커밋 완료), 빌라 바닥 완료(커밋 완료), 다음은 경비견, 진우 플레이 확인 전**)
+- 진우: "방해 요소들 실제같게 만들기." 묶음마다 시안 사진 → 진우가 고름 → 게임에 넣기. 순서: 마당 소품(완료) → 비구름과 비(완료) → 대문·생울타리 미로·감지 센서(완료, 전기 울타리는 뺌) → 빌라 바닥(완료) → **경비견(다음)**.
 - 방식: Poly Haven(CC0) 자료와 블렌더로 만든 모형을 섞는다. 받은 자료 8개는 `E:/unreal/.wp-claude/downloads/polyhaven`(진우 허락). 아직 안 쓴 것: 젖은 바닥 표지판, 깨진 콘크리트, 철판, 칠 벗겨진 철, 낙엽.
 - **마당 소품**: 진우가 고른 것은 택배함 A 헌 나무, 잔디깎이 B 녹슨 것, 톱니 덫, 등불 든 정원 인형.
   - 원본 `SourceArt/hazard_props/build_yard_props.py`(시안 `--shot`, 내보내기 `--export`), 가져오기 `Content/Python/run_yard_props_editor.py`(에디터 실행). 에셋 `/Game/Neighborhood/HazardProps`(재질 하나 `M_HazardProp` + `MI_Hazard_*`). 가져오기 완료.
@@ -30,6 +30,13 @@
   - 감지 센서: 전등을 없애고 문 옆에 `Sensor` 하나(`SensorPlace`, 문 위는 현관등에 묻혀서 옮김). 움직임을 보면 빨간 불이 켜지고 가짜 문이 나온다(규칙 그대로).
   - 원본 `SourceArt/hazard_props/build_yard_gates.py`(시안 `--shots`, 내보내기 `--export`), 가져오기 `Content/Python/run_yard_gates_editor.py`, 에셋 `/Game/Neighborhood/YardGates`. 확인 도구 `.wp-claude/scratch/hazlook/shots.ps1 -Parts gates`.
   - 빌드 성공, 혼자 하는 PIE에서 확인: 손으로 열기(양쪽), 저절로 닫힘, 막힘, 택배 밀기·던지기, 흐를 때 감전(피해 15)과 택배로 밀 때 무사, 조용할 때 열기, 잠김, 쾅 닫힘, 센서와 가짜 문. **안 한 확인**: 2인 접속(참가자 화면), 손수레로 밀기, 잠긴 문 두드리기, 미로의 게임 속도(확인할 때 다른 게임이 그래픽카드를 쓰고 있어 재지 못함), 소리 크기.
+- **빌라 바닥**: 진우가 고른 것은 갈라진 바닥 B(더 자연스럽게, 더 또렷하게), 무너진 바닥 A 콘크리트와 어둠, 젖은 바닥 A 천장에서 샌 웅덩이. 진우가 게임 사진을 보고 올리라고 함(플레이 확인 전).
+  - `VillaCorridorHazards`가 막대와 색판 대신 `/Game/Villa/Floors` 모형을 쓴다(`BuildCrackedFloor`, `BuildHole`, `BuildWetFloor`, `AddPit`, `UpdateLeaks`). 구간 길이, 피해, 무너지는 시간은 그대로다. 갈라진 바닥은 충돌도 꺼진 모양이다(가운데 약 24cm).
+  - 단계별 모습: `CrackDepthByLevel`(꺼진 깊이), `CrackOpenByLevel`(찢어진 정도, 3단계 0), `WetShownByLevel`(젖은 자국의 진하기). 표지판은 1·2단계, 천장 얼룩은 모든 단계.
+  - 구멍 아래는 `SM_HolePit`이 어둡게 막아서 회색 배경이 안 보인다. 충돌이 없어 떨어지는 규칙은 그대로다.
+  - 원본 `SourceArt/hazard_props/build_villa_floors.py`, 가져오기 `Content/Python/run_villa_floors_editor.py`(재질 5개가 다 있으면 그대로 둔다. 다시 만들려면 에디터를 끄고 `Floors/M_*.uasset`을 지운다).
+  - 빌드 성공, 혼자 하는 PIE에서 확인: 갈라진 바닥 걷기와 무너짐, 1층 추락(사망)과 2층 추락(피해 40), 판자 건너기, 미끄러짐, 상자 놓기, 물방울과 물결. **안 한 확인**: 2인 접속(참가자 화면).
+  - 사진 도구 `shots.ps1 -Parts floors`(구멍이 꼭 나오게 하려면 `-Level 3 -Extra '-WPVillaSeed=904547905'`).
 - **경비견**: Fab 무료 [Realistic Labrador](https://www.fab.com/listings/8da333bc-5ebc-47c6-a6ab-aa711a8f36d3)(스탠다드 라이선스, 동작 19개, 약 7만 삼각형이라 줄여야 함). 진우가 fbx를 받아 `E:/unreal/.wp-claude/downloads/labrador`에 넣기로 했다. 페이지에 "AI로 생성됨: 예"라고 적혀 있어 출시할 때 스토어의 AI 사용 표시를 확인해야 한다.
 
 ## 한 판 전체 점검 (2026-12-24, Claude, 진우 요청으로 Claude가 빌드, 2인 자동 시험 통과, 진우 플레이 확인 전, 커밋 완료)

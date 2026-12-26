@@ -39,6 +39,16 @@ namespace
 	/** Margin kept between a landing point and the module's walls and ends. */
 	constexpr float VillaLandingMargin = 90.0f;
 	constexpr float VillaCreakShakeTime = 0.6f;
+
+	// Sizes the floor meshes were made in (build_villa_floors.py).
+	constexpr float FloorMeshWidth = 600.0f;
+	constexpr float CrackMeshLength = 340.0f;
+	constexpr float HoleMeshLength = 900.0f;
+	constexpr float BridgeMeshWidth = 34.0f;
+	constexpr float WetMeshLength = 300.0f;
+	constexpr float HoleEdgeStrip = 36.0f;
+	/** Where the ceiling drips onto the wet mesh; it always has a puddle there. */
+	const FVector2D WetMeshLeaks[] = {FVector2D(150.0f, -40.0f), FVector2D(176.0f, 8.0f)};
 }
 
 AVillaCorridorHazards::AVillaCorridorHazards()
@@ -53,6 +63,26 @@ AVillaCorridorHazards::AVillaCorridorHazards()
 	{
 		BlackoutDarknessMaterial = Darkness.Object;
 	}
+	static ConstructorHelpers::FObjectFinder<UStaticMesh> Crack(TEXT("/Game/Villa/Floors/SM_FloorCrack.SM_FloorCrack"));
+	static ConstructorHelpers::FObjectFinder<UStaticMesh> Edge(TEXT("/Game/Villa/Floors/SM_HoleEdge.SM_HoleEdge"));
+	static ConstructorHelpers::FObjectFinder<UStaticMesh> Ledge(TEXT("/Game/Villa/Floors/SM_HoleLedge.SM_HoleLedge"));
+	static ConstructorHelpers::FObjectFinder<UStaticMesh> Pit(TEXT("/Game/Villa/Floors/SM_HolePit.SM_HolePit"));
+	static ConstructorHelpers::FObjectFinder<UStaticMesh> Bridge(TEXT("/Game/Villa/Floors/SM_HoleBridge.SM_HoleBridge"));
+	static ConstructorHelpers::FObjectFinder<UStaticMesh> Wet(TEXT("/Game/Villa/Floors/SM_FloorWet.SM_FloorWet"));
+	static ConstructorHelpers::FObjectFinder<UStaticMesh> Stain(TEXT("/Game/Villa/Floors/SM_CeilingStain.SM_CeilingStain"));
+	static ConstructorHelpers::FObjectFinder<UStaticMesh> Sign(TEXT("/Game/Villa/Floors/SM_WetFloorSign.SM_WetFloorSign"));
+	static ConstructorHelpers::FObjectFinder<UMaterialInterface> Slab(TEXT("/Game/Villa/Floors/M_FloorCrackSlab.M_FloorCrackSlab"));
+	static ConstructorHelpers::FObjectFinder<UMaterialInterface> Drop(TEXT("/Game/Villa/Floors/MI_Floor_Drop.MI_Floor_Drop"));
+	FloorCrackMesh = Crack.Object;
+	HoleEdgeMesh = Edge.Object;
+	HoleLedgeMesh = Ledge.Object;
+	HolePitMesh = Pit.Object;
+	HoleBridgeMesh = Bridge.Object;
+	FloorWetMesh = Wet.Object;
+	CeilingStainMesh = Stain.Object;
+	WetFloorSignMesh = Sign.Object;
+	CrackSlabMaterial = Slab.Object;
+	DropMaterial = Drop.Object;
 }
 
 void AVillaCorridorHazards::Configure(AVillaLayoutGenerator* InGenerator, int32 InPlacementIndex, int32 InLevelIndex,
@@ -94,6 +124,7 @@ void AVillaCorridorHazards::Tick(float DeltaSeconds)
 	// Modules are local actors that may appear (or be rebuilt) after this hazard arrived.
 	ApplyToModule();
 	UpdateDarkSounds(DeltaSeconds);
+	UpdateLeaks(DeltaSeconds);
 
 	if (HasAuthority() && AppliedModule.IsValid())
 	{
@@ -112,7 +143,7 @@ void AVillaCorridorHazards::Tick(float DeltaSeconds)
 		{
 			const FVector Base = TrapSlabs[EntryIndex]->GetRelativeLocation();
 			const float Jitter = It->Value > 0.0f ? FMath::Sin(It->Value * 90.0f) * 1.2f : 0.0f;
-			TrapSlabs[EntryIndex]->SetRelativeLocation(FVector(Base.X, Base.Y, -FloorThickness * 0.5f + Jitter));
+			TrapSlabs[EntryIndex]->SetRelativeLocation(FVector(Base.X, Base.Y, Jitter));
 		}
 		if (It->Value <= 0.0f)
 		{
@@ -377,6 +408,7 @@ void AVillaCorridorHazards::ClearPieces()
 	}
 	Pieces.Reset();
 	TrapSlabs.Reset();
+	Leaks.Reset();
 }
 
 UStaticMeshComponent* AVillaCorridorHazards::AddPiece(const FVector& Center, const FVector& Size, const FLinearColor* Color,
@@ -415,19 +447,55 @@ UStaticMeshComponent* AVillaCorridorHazards::AddPiece(const FVector& Center, con
 	return Piece;
 }
 
+UStaticMeshComponent* AVillaCorridorHazards::AddMesh(UStaticMesh* Mesh, const FVector& Location, float Yaw, const FVector& Scale, bool bCollide)
+{
+	UStaticMeshComponent* Piece = NewObject<UStaticMeshComponent>(this);
+	Piece->SetupAttachment(HazardRoot);
+	Piece->SetStaticMesh(Mesh);
+	Piece->SetMobility(EComponentMobility::Movable);
+	Piece->SetRelativeLocationAndRotation(Location, FRotator(0.0f, Yaw, 0.0f));
+	Piece->SetRelativeScale3D(Scale);
+	if (bCollide)
+	{
+		Piece->SetCollisionProfileName(TEXT("BlockAll"));
+	}
+	else
+	{
+		Piece->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	}
+	Piece->RegisterComponent();
+	Pieces.Add(Piece);
+	return Piece;
+}
+
+TArray<UStaticMeshComponent*> AVillaCorridorHazards::AddAcross(UStaticMesh* Mesh, const FVector& Location, float Yaw, float LengthScale,
+	float HeightScale, bool bCollide)
+{
+	const int32 Copies = FMath::Max(1, FMath::RoundToInt(ModuleWidth / FloorMeshWidth));
+	const float CopyWidth = GetInnerWidth() / Copies;
+	TArray<UStaticMeshComponent*> Added;
+	for (int32 Copy = 0; Copy < Copies; ++Copy)
+	{
+		const float Y = Location.Y - GetInnerWidth() * 0.5f + CopyWidth * (Copy + 0.5f);
+		const float Mirror = Copy % 2 == 0 ? 1.0f : -1.0f;
+		Added.Add(AddMesh(Mesh, FVector(Location.X, Y, Location.Z), Yaw, FVector(LengthScale, Mirror * CopyWidth / FloorMeshWidth, HeightScale), bCollide));
+	}
+	return Added;
+}
+
 void AVillaCorridorHazards::BuildFloor(AVillaModule* Module)
 {
 	ClearPieces();
 	TrapSlabs.SetNum(Entries.Num());
 
 	// Holes and trap slabs replace the module's one-piece floor with solid runs between them.
-	struct FSpan { float Start; float End; };
+	struct FSpan { float Start; float End; bool bHole; };
 	TArray<FSpan> Cuts;
 	for (const FVillaHazardEntry& Entry : Entries)
 	{
 		if (Entry.Type == EVillaHazardType::FloorTrap || Entry.Type == EVillaHazardType::CollapsedFloor)
 		{
-			Cuts.Add({Entry.StartX, Entry.StartX + Entry.Length});
+			Cuts.Add({Entry.StartX, Entry.StartX + Entry.Length, Entry.HasOpenHole()});
 		}
 	}
 	UMaterialInterface* FloorMaterial = Module->FloorMesh ? Module->FloorMesh->GetMaterial(0) : nullptr;
@@ -436,105 +504,249 @@ void AVillaCorridorHazards::BuildFloor(AVillaModule* Module)
 		Module->FloorMesh->SetVisibility(false);
 		Module->FloorMesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 		Cuts.Sort([](const FSpan& A, const FSpan& B) { return A.Start < B.Start; });
+		// Where a run meets a hole its last bit is only felt: the broken edge's mesh shows the floor there.
+		auto AddRun = [this, FloorMaterial](float Start, float End, bool bHoleBefore, bool bHoleAfter)
+		{
+			auto AddBox = [this, FloorMaterial](float From, float To, bool bShown)
+			{
+				if (To > From + 1.0f)
+				{
+					AddPiece(FVector((From + To) * 0.5f, 0.0f, -FloorThickness * 0.5f), FVector(To - From, ModuleWidth, FloorThickness),
+						nullptr, FloorMaterial, true)->SetVisibility(bShown);
+				}
+			};
+			const float ShownStart = bHoleBefore ? FMath::Min(Start + HoleEdgeStrip, End) : Start;
+			const float ShownEnd = bHoleAfter ? FMath::Max(End - HoleEdgeStrip, ShownStart) : End;
+			AddBox(Start, ShownStart, false);
+			AddBox(ShownStart, ShownEnd, true);
+			AddBox(ShownEnd, End, false);
+		};
 		float Cursor = 0.0f;
+		bool bHoleBefore = false;
 		for (const FSpan& Cut : Cuts)
 		{
-			if (Cut.Start > Cursor + 1.0f)
-			{
-				AddPiece(FVector((Cursor + Cut.Start) * 0.5f, 0.0f, -FloorThickness * 0.5f),
-					FVector(Cut.Start - Cursor, ModuleWidth, FloorThickness), nullptr, FloorMaterial, true);
-			}
+			AddRun(Cursor, Cut.Start, bHoleBefore, Cut.bHole);
 			Cursor = FMath::Max(Cursor, Cut.End);
+			bHoleBefore = Cut.bHole;
 		}
-		if (ModuleLength > Cursor + 1.0f)
-		{
-			AddPiece(FVector((Cursor + ModuleLength) * 0.5f, 0.0f, -FloorThickness * 0.5f),
-				FVector(ModuleLength - Cursor, ModuleWidth, FloorThickness), nullptr, FloorMaterial, true);
-		}
-		// Blackout: a black box under each hole. The pale fog outside the villa showed through and lit the hole up,
-		// flashlight or not. No collision (things still fall through); it ends above the ceiling of the floor below.
-		if (!AVillaModule::UsesLegacyLighting()
-			&& Entries.ContainsByPredicate([](const FVillaHazardEntry& Entry) { return Entry.Type == EVillaHazardType::Blackout; }))
-		{
-			constexpr float PitBottom = -95.0f;
-			const FLinearColor Black = FLinearColor::Black;
-			const float SideHeight = -FloorThickness - PitBottom;
-			const float SideZ = PitBottom + SideHeight * 0.5f;
-			for (const FSpan& Cut : Cuts)
-			{
-				const float Length = Cut.End - Cut.Start;
-				const float Middle = (Cut.Start + Cut.End) * 0.5f;
-				AddPiece(FVector(Middle, 0.0f, PitBottom), FVector(Length, ModuleWidth, 2.0f), &Black, nullptr, false);
-				for (const float Side : {-1.0f, 1.0f})
-				{
-					AddPiece(FVector(Middle + Side * (Length * 0.5f + 1.0f), 0.0f, SideZ), FVector(2.0f, ModuleWidth, SideHeight), &Black, nullptr, false);
-					AddPiece(FVector(Middle, Side * (ModuleWidth * 0.5f - 1.0f), SideZ), FVector(Length, 2.0f, SideHeight), &Black, nullptr, false);
-				}
-			}
-		}
+		AddRun(Cursor, ModuleLength, bHoleBefore, false);
 	}
 
-	const float CrackVisibility = FMath::Clamp(CrackVisibilityByLevel.Get(HazardLevel), 0.0f, 1.0f);
 	for (int32 Index = 0; Index < Entries.Num(); ++Index)
 	{
 		const FVillaHazardEntry& Entry = Entries[Index];
-		const float CenterX = Entry.StartX + Entry.Length * 0.5f;
-		switch (Entry.Type)
+		if (Entry.HasOpenHole())
 		{
-		case EVillaHazardType::FloorTrap:
-		{
-			if (Entry.bCollapsed)
-			{
-				break;
-			}
-			UStaticMeshComponent* Slab = AddPiece(FVector(CenterX, 0.0f, -FloorThickness * 0.5f),
-				FVector(Entry.Length - 2.0f, ModuleWidth, FloorThickness), nullptr, FloorMaterial, true);
-			TrapSlabs[Index] = Slab;
-			// Cracks: dark hairlines across the slab, fewer and fainter at higher levels.
-			FRandomStream CrackStream(PlacementIndex * 131 + Index);
-			const int32 CrackCount = FMath::Max(1, FMath::RoundToInt(2.0f + 5.0f * CrackVisibility));
-			const FLinearColor Color = FMath::Lerp(FLinearColor(0.32f, 0.32f, 0.3f), CrackColor, CrackVisibility);
-			for (int32 Crack = 0; Crack < CrackCount; ++Crack)
-			{
-				const FVector CrackCenter(CenterX + CrackStream.FRandRange(-0.35f, 0.35f) * Entry.Length,
-					CrackStream.FRandRange(-0.4f, 0.4f) * ModuleWidth, 0.3f);
-				const float CrackLength = CrackStream.FRandRange(0.3f, 0.7f) * ModuleWidth * (0.5f + 0.5f * CrackVisibility);
-				UStaticMeshComponent* Line = AddPiece(CrackCenter, FVector(1.5f + 2.0f * CrackVisibility, CrackLength, 0.4f), &Color,
-					nullptr, false, FRotator(0.0f, CrackStream.FRandRange(-40.0f, 40.0f), 0.0f));
-				Line->AttachToComponent(Slab, FAttachmentTransformRules::KeepWorldTransform);
-			}
-			break;
+			BuildHole(Entry, FloorMaterial);
 		}
-		case EVillaHazardType::CollapsedFloor:
+		else if (Entry.Type == EVillaHazardType::FloorTrap)
 		{
-			const FLinearColor Color = PlankColor;
-			AddPiece(FVector(CenterX, Entry.PlankY, -3.0f), FVector(Entry.Length + 40.0f, Entry.PlankWidth, 6.0f), &Color, nullptr, true)
-				->ComponentTags.Add(TEXT("FloorWood"));  // footsteps
-			// Broken boards hang from both edges.
-			const FLinearColor Splinter = FLinearColor(0.25f, 0.2f, 0.15f);
-			AddPiece(FVector(Entry.StartX + 8.0f, ModuleWidth * 0.25f, -40.0f), FVector(10.0f, ModuleWidth * 0.3f, 60.0f), &Splinter, nullptr, false,
-				FRotator(-25.0f, 0.0f, 0.0f));
-			AddPiece(FVector(Entry.StartX + Entry.Length - 8.0f, -ModuleWidth * 0.2f, -40.0f), FVector(10.0f, ModuleWidth * 0.35f, 60.0f), &Splinter,
-				nullptr, false, FRotator(25.0f, 0.0f, 0.0f));
-			break;
+			BuildCrackedFloor(Module, Index);
 		}
-		case EVillaHazardType::SlipperyFloor:
+		else if (Entry.Type == EVillaHazardType::SlipperyFloor)
 		{
-			// The wet sheen is plainer at low levels; the yellow sign only stands there at levels 1 and 2.
-			const float Plainness = HazardLevel <= 1 ? 1.0f : (HazardLevel == 2 ? 0.6f : 0.3f);
-			const FLinearColor Color = FMath::Lerp(FLinearColor(0.3f, 0.3f, 0.3f), WetColor, Plainness);
-			AddPiece(FVector(CenterX, 0.0f, 0.4f), FVector(Entry.Length, ModuleWidth - 20.0f, 0.5f), &Color, nullptr, false);
-			if (HazardLevel < 3)
+			BuildWetFloor(Module, Entry);
+		}
+	}
+}
+
+void AVillaCorridorHazards::BuildCrackedFloor(const AVillaModule* Module, int32 EntryIndex)
+{
+	const FVillaHazardEntry& Entry = Entries[EntryIndex];
+	const float CenterX = Entry.StartX + Entry.Length * 0.5f;
+	const float Depth = FMath::Clamp(CrackDepthByLevel.Get(HazardLevel), 0.05f, 1.0f);
+	const float Open = FMath::Clamp(CrackOpenByLevel.Get(HazardLevel), 0.0f, 1.0f);
+	const float LengthScale = Entry.Length / CrackMeshLength;
+	if (!FloorCrackMesh)
+	{
+		return;
+	}
+
+	for (UStaticMeshComponent* Carpet : AddAcross(FloorCrackMesh, FVector(Entry.StartX, 0.0f, 0.0f), 0.0f, LengthScale, Depth, true))
+	{
+		if (UMaterialInstanceDynamic* Look = Carpet->CreateDynamicMaterialInstance(0))
+		{
+			Look->SetVectorParameterValue(TEXT("Color"), Module->InteriorFloorColor);
+			Look->SetScalarParameterValue(TEXT("Open"), Open);
+			Look->SetScalarParameterValue(TEXT("Depth"), Depth);
+		}
+		if (!TrapSlabs[EntryIndex])
+		{
+			TrapSlabs[EntryIndex] = Carpet;
+		}
+		else
+		{
+			Carpet->AttachToComponent(TrapSlabs[EntryIndex], FAttachmentTransformRules::KeepWorldTransform);
+		}
+	}
+	if (Open > 0.0f && CrackSlabMaterial)
+	{
+		for (UStaticMeshComponent* Slab : AddAcross(FloorCrackMesh, FVector(Entry.StartX, 0.0f, -3.5f), 0.0f, LengthScale, Depth, false))
+		{
+			if (UMaterialInstanceDynamic* Look = Slab->CreateDynamicMaterialInstance(0, CrackSlabMaterial))
 			{
-				const FLinearColor Sign = FLinearColor(0.95f, 0.78f, 0.05f);
-				const float SignY = ModuleWidth * 0.5f - 60.0f;
-				AddPiece(FVector(Entry.StartX - 30.0f, SignY, 35.0f), FVector(6.0f, 40.0f, 70.0f), &Sign, nullptr, false, FRotator(0.0f, 0.0f, 0.0f));
-				AddPiece(FVector(Entry.StartX - 40.0f, SignY, 35.0f), FVector(6.0f, 40.0f, 70.0f), &Sign, nullptr, false, FRotator(25.0f, 0.0f, 0.0f));
+				Look->SetScalarParameterValue(TEXT("Open"), Open);
 			}
-			break;
+			Slab->AttachToComponent(TrapSlabs[EntryIndex], FAttachmentTransformRules::KeepWorldTransform);
 		}
-		default:
-			break;
+		AddPit(Entry);
+	}
+	// The floor sinks away from the walls: carry them on below it. Under it all, something solid for whatever falls fast.
+	const FLinearColor WallColor = Module->InteriorWallColor;
+	for (const float Side : {-1.0f, 1.0f})
+	{
+		AddPiece(FVector(CenterX, Side * (GetInnerWidth() * 0.5f + 1.0f), -21.0f), FVector(Entry.Length, 2.0f, 42.0f), &WallColor, nullptr, false);
+	}
+	AddPiece(FVector(CenterX, 0.0f, -42.0f - FloorThickness * 0.5f), FVector(Entry.Length, ModuleWidth, FloorThickness), nullptr, nullptr, true)
+		->SetVisibility(false);
+}
+
+void AVillaCorridorHazards::AddPit(const FVillaHazardEntry& Entry)
+{
+	// Black below the floor. The pale fog outside the villa used to show through. It ends above the ceiling of the
+	// floor below, and things still fall through it.
+	if (HolePitMesh)
+	{
+		AddMesh(HolePitMesh, FVector(Entry.StartX, 0.0f, 0.0f), 0.0f,
+			FVector(Entry.Length / HoleMeshLength, (GetInnerWidth() + 6.0f) / FloorMeshWidth, 1.0f), false)->SetCastShadow(false);
+	}
+}
+
+void AVillaCorridorHazards::BuildHole(const FVillaHazardEntry& Entry, UMaterialInterface* FloorMaterial)
+{
+	const float EndX = Entry.StartX + Entry.Length;
+	const float LengthScale = Entry.Length / HoleMeshLength;
+	AddPit(Entry);
+	if (HoleEdgeMesh)
+	{
+		TArray<UStaticMeshComponent*> Edges = AddAcross(HoleEdgeMesh, FVector(Entry.StartX, 0.0f, 0.0f), 0.0f, 1.0f, 1.0f, false);
+		Edges.Append(AddAcross(HoleEdgeMesh, FVector(EndX, 0.0f, 0.0f), 180.0f, 1.0f, 1.0f, false));
+		for (UStaticMeshComponent* Edge : Edges)
+		{
+			const int32 CarpetSlot = Edge->GetMaterialIndex(TEXT("Carpet"));
+			if (FloorMaterial && CarpetSlot != INDEX_NONE)
+			{
+				Edge->SetMaterial(CarpetSlot, FloorMaterial);
+			}
+		}
+	}
+	if (HoleLedgeMesh)
+	{
+		const float WallY = GetInnerWidth() * 0.5f;
+		AddMesh(HoleLedgeMesh, FVector(Entry.StartX, WallY, 0.0f), 0.0f, FVector(LengthScale, 1.0f, 1.0f), false);
+		AddMesh(HoleLedgeMesh, FVector(EndX, -WallY, 0.0f), 180.0f, FVector(LengthScale, 1.0f, 1.0f), false);
+	}
+	if (Entry.Type == EVillaHazardType::CollapsedFloor)
+	{
+		UStaticMeshComponent* Bridge = AddPiece(FVector(Entry.StartX + Entry.Length * 0.5f, Entry.PlankY, -1.0f),
+			FVector(Entry.Length + 40.0f, Entry.PlankWidth, 6.0f), nullptr, nullptr, true);
+		Bridge->ComponentTags.Add(TEXT("FloorWood"));  // footsteps
+		if (HoleBridgeMesh)
+		{
+			Bridge->SetVisibility(false);
+			AddMesh(HoleBridgeMesh, FVector(Entry.StartX, Entry.PlankY, 0.0f), 0.0f, FVector(LengthScale, Entry.PlankWidth / BridgeMeshWidth, 1.0f), false);
+		}
+	}
+}
+
+void AVillaCorridorHazards::BuildWetFloor(const AVillaModule* Module, const FVillaHazardEntry& Entry)
+{
+	if (!FloorWetMesh)
+	{
+		return;
+	}
+	const float LengthScale = Entry.Length / WetMeshLength;
+	const float Shown = FMath::Clamp(WetShownByLevel.Get(HazardLevel), 0.0f, 1.0f);
+	const float CeilingZ = ModuleHeight - FloorThickness * 0.5f;
+	for (UStaticMeshComponent* Wet : AddAcross(FloorWetMesh, FVector(Entry.StartX, 0.0f, 0.35f), 0.0f, LengthScale, 1.0f, false))
+	{
+		Wet->SetCastShadow(false);
+		UMaterialInstanceDynamic* Puddle = Wet->CreateDynamicMaterialInstance(0);
+		if (!Puddle)
+		{
+			continue;
+		}
+		Puddle->SetVectorParameterValue(TEXT("Color"), Module->InteriorFloorColor);
+		Puddle->SetScalarParameterValue(TEXT("Shown"), Shown);
+		Puddle->SetScalarParameterValue(TEXT("PoolLevel"), FMath::Lerp(0.72f, 0.55f, Shown));
+
+		auto Above = [Wet](const FVector2D& Point) { return Wet->GetRelativeTransform().TransformPosition(FVector(Point.X, Point.Y, 0.0f)); };
+		if (CeilingStainMesh)
+		{
+			const FVector Leak = Above(WetMeshLeaks[0]);
+			UStaticMeshComponent* Stain = AddMesh(CeilingStainMesh, FVector(Leak.X, Leak.Y, CeilingZ - 0.4f), 0.0f, FVector::OneVector, false);
+			Stain->SetCastShadow(false);
+			if (UMaterialInstanceDynamic* Look = Stain->CreateDynamicMaterialInstance(0))
+			{
+				Look->SetVectorParameterValue(TEXT("Color"), Module->InteriorCeilingColor);
+			}
+		}
+		static UStaticMesh* Sphere = LoadObject<UStaticMesh>(nullptr, TEXT("/Engine/BasicShapes/Sphere.Sphere"));
+		if (GetNetMode() == NM_DedicatedServer || !Sphere)
+		{
+			continue;
+		}
+		for (int32 Index = 0; Index < UE_ARRAY_COUNT(WetMeshLeaks); ++Index)
+		{
+			FLeak& Leak = Leaks.AddDefaulted_GetRef();
+			Leak.MeshPoint = WetMeshLeaks[Index];
+			Leak.From = Above(Leak.MeshPoint);
+			Leak.From.Z = CeilingZ - 1.0f;
+			Leak.Puddle = Puddle;
+			Leak.RingParameter = Index == 0 ? TEXT("DripA") : TEXT("DripB");
+			Leak.Wait = FMath::FRandRange(0.2f, 1.5f);
+			UStaticMeshComponent* Drop = AddMesh(Sphere, Leak.From, 0.0f, FVector(0.013f, 0.013f, 0.024f), false);
+			Drop->SetMaterial(0, DropMaterial);
+			Drop->SetCastShadow(false);
+			Drop->SetVisibility(false);
+			Leak.Drop = Drop;
+		}
+	}
+	if (HazardLevel < 3 && WetFloorSignMesh)
+	{
+		AddMesh(WetFloorSignMesh, FVector(Entry.StartX - 35.0f, GetInnerWidth() * 0.5f - 65.0f, 0.2f), -80.0f, FVector::OneVector, false);
+	}
+}
+
+void AVillaCorridorHazards::UpdateLeaks(float DeltaSeconds)
+{
+	constexpr float Gravity = 980.0f;
+	for (FLeak& Leak : Leaks)
+	{
+		UStaticMeshComponent* Drop = Leak.Drop.Get();
+		UMaterialInstanceDynamic* Puddle = Leak.Puddle.Get();
+		if (!Drop || !Puddle)
+		{
+			continue;
+		}
+		Leak.RingAge += DeltaSeconds;
+		if (Leak.bFalling)
+		{
+			Leak.FallTime += DeltaSeconds;
+			const float Z = Leak.From.Z - 0.5f * Gravity * FMath::Square(Leak.FallTime);
+			if (Z <= 0.5f)
+			{
+				Leak.bFalling = false;
+				Leak.RingAge = 0.0f;
+				// The first spot drips steadily, the other now and then.
+				Leak.Wait = Leak.RingParameter == FName(TEXT("DripA")) ? FMath::FRandRange(0.4f, 1.1f) : FMath::FRandRange(1.2f, 3.5f);
+				Drop->SetVisibility(false);
+			}
+			else
+			{
+				Drop->SetRelativeLocation(FVector(Leak.From.X, Leak.From.Y, Z));
+			}
+		}
+		else if ((Leak.Wait -= DeltaSeconds) <= 0.0f)
+		{
+			Leak.bFalling = true;
+			Leak.FallTime = 0.0f;
+			Drop->SetRelativeLocation(Leak.From);
+			Drop->SetVisibility(true);
+		}
+		if (Leak.RingAge < 4.0f)
+		{
+			Puddle->SetVectorParameterValue(Leak.RingParameter, FLinearColor(Leak.MeshPoint.X, Leak.MeshPoint.Y, Leak.RingAge));
 		}
 	}
 }
