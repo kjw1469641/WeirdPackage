@@ -8,14 +8,13 @@
 
 class UMaterialInstanceDynamic;
 class USceneComponent;
-class USpotLightComponent;
 class UStaticMeshComponent;
 
 /**
- * Yard hazard: a motion light over the front door. While anyone in the yard moves, the light is on, the real door
- * panel is hidden (the generator stops drawing it) and a fake door shows on the front wall instead. Once everyone
- * in range has stood still for a while the light goes off and the real door shows again. The real dropoff zone
- * never moves.
+ * Yard hazard: a small motion sensor beside the front door, without a lamp (진우 2026-12-26). While anyone in the yard
+ * moves, its little red light glows, the real door panel is hidden (the generator stops drawing it) and a fake door
+ * shows on the front wall instead. Once everyone in range has stood still for a while the sensor goes dark and the
+ * real door shows again. The real dropoff zone never moves. (The class keeps its old name for the world band assets.)
  */
 UCLASS(Blueprintable)
 class WEIRDPACKAGE_API AMotionLightHazard : public AYardHazard
@@ -37,24 +36,21 @@ public:
 	TObjectPtr<UStaticMeshComponent> FakeStep;
 
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Yard Hazard|Motion Light")
-	TObjectPtr<UStaticMeshComponent> LampHousing;
+	TObjectPtr<UStaticMeshComponent> Sensor;
 
-	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Yard Hazard|Motion Light")
-	TObjectPtr<USpotLightComponent> Floodlight;
-
-	/** Players in the yard and within this distance of the lamp are watched. */
+	/** Players in the yard and within this distance of the sensor are watched. */
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Yard Hazard|Motion Light", meta = (ClampMin = "0.0"))
 	float DetectDistance = 800.0f;
 
-	/** A watched player moving faster than this (cm/s) turns the light on. */
+	/** A watched player moving faster than this (cm/s) sets the sensor off. */
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Yard Hazard|Motion Light", meta = (ClampMin = "0.0"))
 	float MoveSpeedThreshold = 20.0f;
 
-	/** Seconds of nobody moving before the light goes off. */
+	/** Seconds of nobody moving before the sensor goes dark. */
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Yard Hazard|Motion Light", meta = (ClampMin = "0.0"))
 	float OffDelay = 3.0f;
 
-	/** OffDelay per hazard level: the longer the light stays on, the longer the real door stays hidden. */
+	/** OffDelay per hazard level: the longer the sensor stays on, the longer the real door stays hidden. */
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Yard Hazard|Motion Light|Level")
 	FYardHazardLevelValue OffDelayByLevel = FYardHazardLevelValue(2.0f, 3.0f, 5.0f);
 
@@ -69,9 +65,14 @@ public:
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Yard Hazard|Motion Light", meta = (ClampMin = "0.0"))
 	float PorchHeight = 15.0f;
 
-	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Yard Hazard|Motion Light", meta = (ClampMin = "0.0"))
-	float FloodlightIntensity = 8000.0f;
+	/**
+	 * Sensor on the front wall: X from the middle of the door (away from the fake door), Y up from the ground. Right over
+	 * the door the porch light washes it out.
+	 */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Yard Hazard|Motion Light")
+	FVector2D SensorPlace = FVector2D(95.0f, 225.0f);
 
+	/** The sensor has seen somebody move. */
 	UPROPERTY(VisibleInstanceOnly, BlueprintReadOnly, ReplicatedUsing = OnRep_LightOn, Category = "Yard Hazard|Motion Light")
 	bool bLightOn = false;
 
@@ -83,7 +84,7 @@ protected:
 	UFUNCTION()
 	void OnRep_LightOn();
 
-	/** For a click or hum when the light switches. */
+	/** For a click when the sensor switches. */
 	UFUNCTION(BlueprintImplementableEvent, Category = "Yard Hazard|Motion Light", meta = (DisplayName = "On Light Switched"))
 	void BP_OnLightSwitched(bool bOn);
 
@@ -98,5 +99,5 @@ private:
 	int32 AppliedDoorHidden = -1;
 
 	UPROPERTY(Transient)
-	TObjectPtr<UMaterialInstanceDynamic> LampMaterial;
+	TObjectPtr<UMaterialInstanceDynamic> LedMaterial;
 };

@@ -3,43 +3,26 @@
 #pragma once
 
 #include "CoreMinimal.h"
-#include "YardHazard.h"
-#include "WeirdPackage/Gameplay/Interaction/Interactable.h"
+#include "YardGate.h"
 #include "FaultyGateHazard.generated.h"
 
-class USceneComponent;
-class UStaticMeshComponent;
-class UMaterialInstanceDynamic;
-
 /**
- * Yard hazard: a sliding automatic gate in the fence gap. It opens when a player comes near, but now and then it
- * locks for a few seconds instead (knocking opens it), and while open it may slam shut, shoving packages and
- * players out of the gateway. The server owns the state; every machine slides the panel locally.
+ * Yard hazard: a gate that looks like any other garden gate, but moves on its own. It opens when a player comes near,
+ * now and then it locks for a few seconds instead (knocking opens it), and while open it may slam shut, shoving
+ * packages and players out of the gateway.
  */
 UCLASS(Blueprintable)
-class WEIRDPACKAGE_API AFaultyGateHazard : public AYardHazard, public IInteractable
+class WEIRDPACKAGE_API AFaultyGateHazard : public AYardGate
 {
 	GENERATED_BODY()
 
 public:
-	AFaultyGateHazard();
 	virtual void Tick(float DeltaSeconds) override;
 	virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;
 
-	virtual bool CanInteract_Implementation(AWeirdPackageCharacter* InteractingCharacter) const override;
+	virtual bool CanInteract_Implementation(AWeirdPackageCharacter* InteractingCharacter) const override { return !IsGateOpen(); }
 	virtual FText GetInteractionPrompt_Implementation(AWeirdPackageCharacter* InteractingCharacter) const override;
 	virtual void Interact_Implementation(AWeirdPackageCharacter* InteractingCharacter) override;
-	virtual bool CanInteractWhileCarrying_Implementation(AWeirdPackageCharacter* InteractingCharacter) const override { return true; }
-
-	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Yard Hazard")
-	TObjectPtr<USceneComponent> HazardRoot;
-
-	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Yard Hazard|Faulty Gate")
-	TObjectPtr<UStaticMeshComponent> GatePanel;
-
-	/** Small lamp on the panel: green open, red locked, dim otherwise. */
-	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Yard Hazard|Faulty Gate")
-	TObjectPtr<UStaticMeshComponent> StatusLamp;
 
 	/** The gate opens while a player is within this distance of the gateway, on either side. */
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Yard Hazard|Faulty Gate", meta = (ClampMin = "0.0"))
@@ -75,11 +58,9 @@ public:
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Yard Hazard|Faulty Gate", meta = (ClampMin = "0.0"))
 	float ReopenDelay = 2.0f;
 
+	/** Degrees per second when it slams. */
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Yard Hazard|Faulty Gate", meta = (ClampMin = "1.0"))
-	float SlideSpeed = 180.0f;
-
-	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Yard Hazard|Faulty Gate", meta = (ClampMin = "1.0"))
-	float SlamSpeed = 900.0f;
+	float SlamSwingSpeed = 700.0f;
 
 	/** Velocity given to packages in the gateway when it slams (away from the gate, plus a little up). */
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Yard Hazard|Faulty Gate", meta = (ClampMin = "0.0"))
@@ -88,48 +69,36 @@ public:
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Yard Hazard|Faulty Gate", meta = (ClampMin = "0.0"))
 	float SlamPlayerSpeed = 500.0f;
 
-	/** Used when the gate has no generator to read the gap width from (placed by hand). */
-	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Yard Hazard|Faulty Gate", meta = (ClampMin = "50.0"))
-	float FallbackGateWidth = 220.0f;
-
-	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Yard Hazard|Faulty Gate", meta = (ClampMin = "50.0"))
-	float PanelHeight = 190.0f;
-
-	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Yard Hazard|Faulty Gate")
-	FLinearColor PanelColor = FLinearColor(0.18f, 0.2f, 0.22f);
-
-	UPROPERTY(VisibleInstanceOnly, BlueprintReadOnly, ReplicatedUsing = OnRep_GateState, Category = "Yard Hazard|Faulty Gate")
-	bool bOpen = false;
-
-	UPROPERTY(VisibleInstanceOnly, BlueprintReadOnly, ReplicatedUsing = OnRep_GateState, Category = "Yard Hazard|Faulty Gate")
+	UPROPERTY(VisibleInstanceOnly, BlueprintReadOnly, ReplicatedUsing = OnRep_Locked, Category = "Yard Hazard|Faulty Gate")
 	bool bLocked = false;
 
 protected:
-	virtual void BeginPlay() override;
 	virtual void ApplyHazardLevel(int32 Level) override;
+	virtual void OnGateMoved() override;
+	virtual bool CanPushOpen() const override { return !bLocked; }
+	/** It closes by its own rules (UpdateGateLogic). */
+	virtual void UpdateAutoClose(float DeltaSeconds) override {}
+	virtual float GetSwingSpeed() const override { return bSlamming ? SlamSwingSpeed : Super::GetSwingSpeed(); }
 
 	UFUNCTION()
-	void OnRep_GateState();
+	void OnRep_Locked();
 
 	UFUNCTION(NetMulticast, Reliable)
 	void MulticastSlam();
 
-	/** Opened, closed (normally or by a slam), locked or unlocked. */
-	UFUNCTION(BlueprintImplementableEvent, Category = "Yard Hazard|Faulty Gate", meta = (DisplayName = "On Gate State Changed"))
-	void BP_OnGateStateChanged(bool bIsOpen, bool bIsLocked);
+	UFUNCTION(BlueprintImplementableEvent, Category = "Yard Hazard|Faulty Gate", meta = (DisplayName = "On Gate Lock Changed"))
+	void BP_OnGateLockChanged(bool bIsLocked);
 
 	UFUNCTION(BlueprintImplementableEvent, Category = "Yard Hazard|Faulty Gate", meta = (DisplayName = "On Gate Slammed"))
 	void BP_OnGateSlammed();
 
 private:
 	void UpdateGateLogic(float DeltaSeconds);
-	void UpdatePanel(float DeltaSeconds);
-	void SetGateState(bool bNewOpen, bool bNewLocked);
+	void SetLocked(bool bNewLocked);
 	void Slam();
 	void ShoveGatewayOccupants();
-	bool IsAnyPlayerNear() const;
-	void UpdateLampColor();
-	float GetGateWidth() const;
+	/** Nearest player within OpenDistance of the gateway, or null. */
+	const APawn* FindNearPlayer() const;
 
 	// Server state machine.
 	float LockTimeLeft = 0.0f;
@@ -138,11 +107,6 @@ private:
 	float Cooldown = 0.0f;
 	bool bSkipLockRoll = false;
 
-	// Local panel animation.
-	float PanelOffset = 0.0f;
+	/** Local: the leaves are being thrown shut. */
 	bool bSlamming = false;
-	float GateWidth = 220.0f;
-
-	UPROPERTY(Transient)
-	TObjectPtr<UMaterialInstanceDynamic> LampMaterial;
 };

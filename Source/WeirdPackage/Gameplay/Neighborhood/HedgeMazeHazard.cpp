@@ -6,7 +6,6 @@
 #include "Components/SceneComponent.h"
 #include "Engine/CollisionProfile.h"
 #include "Engine/StaticMesh.h"
-#include "Materials/MaterialInstanceDynamic.h"
 #include "Net/UnrealNetwork.h"
 #include "NeighborhoodGenerator.h"
 #include "UObject/ConstructorHelpers.h"
@@ -16,6 +15,10 @@ namespace
 	/** Used for a maze placed by hand in a map (no generator yard): the generator's default lot. */
 	constexpr float FallbackYardHalfSize = 1140.0f;
 	constexpr float FallbackHouseFrontOffset = 300.0f;
+	/** Size of one hedge piece mesh (build_yard_gates.py hedge_segment): along Y, pivot in the middle on the ground. */
+	constexpr float HedgePieceLength = 100.0f;
+	constexpr float HedgePieceThickness = 50.0f;
+	constexpr float HedgePieceHeight = 220.0f;
 }
 
 AHedgeMazeHazard::AHedgeMazeHazard()
@@ -30,9 +33,26 @@ AHedgeMazeHazard::AHedgeMazeHazard()
 	Hedges->SetupAttachment(HazardRoot);
 	Hedges->SetCollisionProfileName(UCollisionProfile::BlockAll_ProfileName);
 	Hedges->SetCanEverAffectNavigation(false);
+	Hedges->SetVisibility(false);
+	Hedges->SetCastShadow(false);
 	if (CubeMesh.Succeeded())
 	{
 		Hedges->SetStaticMesh(CubeMesh.Object);
+	}
+
+	// Assets: Content/Python/configure_yard_gates_assets.py.
+	static ConstructorHelpers::FObjectFinder<UStaticMesh> Piece0(TEXT("/Game/Neighborhood/YardGates/SM_Hedge_0.SM_Hedge_0"));
+	static ConstructorHelpers::FObjectFinder<UStaticMesh> Piece1(TEXT("/Game/Neighborhood/YardGates/SM_Hedge_1.SM_Hedge_1"));
+	static ConstructorHelpers::FObjectFinder<UStaticMesh> Piece2(TEXT("/Game/Neighborhood/YardGates/SM_Hedge_2.SM_Hedge_2"));
+	int32 PieceIndex = 0;
+	for (UStaticMesh* PieceMesh : {Piece0.Object.Get(), Piece1.Object.Get(), Piece2.Object.Get()})
+	{
+		UInstancedStaticMeshComponent* Look = CreateDefaultSubobject<UInstancedStaticMeshComponent>(*FString::Printf(TEXT("HedgeLook%d"), PieceIndex++));
+		Look->SetupAttachment(HazardRoot);
+		Look->SetStaticMesh(PieceMesh);
+		Look->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+		Look->SetCanEverAffectNavigation(false);
+		HedgeLooks.Add(Look);
 	}
 }
 
@@ -57,12 +77,6 @@ void AHedgeMazeHazard::BeginPlay()
 	}
 	Super::BeginPlay();
 
-	if (UMaterialInterface* BaseMaterial = LoadObject<UMaterialInterface>(nullptr, TEXT("/Engine/BasicShapes/BasicShapeMaterial.BasicShapeMaterial")))
-	{
-		UMaterialInstanceDynamic* Material = UMaterialInstanceDynamic::Create(BaseMaterial, this);
-		Material->SetVectorParameterValue(TEXT("Color"), HedgeColor);
-		Hedges->SetMaterial(0, Material);
-	}
 	BuildMaze();
 }
 
@@ -78,6 +92,10 @@ void AHedgeMazeHazard::OnRep_MazeSeed()
 void AHedgeMazeHazard::BuildMaze()
 {
 	Hedges->ClearInstances();
+	for (UInstancedStaticMeshComponent* Look : HedgeLooks)
+	{
+		Look->ClearInstances();
+	}
 	const int32 RowCount = FMath::Max(Rows, 1);
 	const int32 ColumnCount = FMath::Max(Columns, 1);
 
@@ -101,9 +119,25 @@ void AHedgeMazeHazard::BuildMaze()
 	SolutionLength = CountSolutionCells(Links);
 
 	TArray<FTransform> Boxes;
-	auto AddHedge = [this, &Boxes](const FVector& Center, const FVector& Size)
+	TArray<TArray<FTransform>> Pieces;
+	Pieces.SetNum(HedgeLooks.Num());
+	// Looks only, so its own stream: the maze itself stays what the seed says.
+	FRandomStream LookRandom(MazeSeed ^ 0x4C454146);
+	auto AddHedge = [this, &Boxes, &Pieces, &LookRandom](const FVector& Center, const FVector& Size)
 	{
 		Boxes.Add(FTransform(FRotator::ZeroRotator, Center, Size / 100.0f));
+		// The same box in leaves: pieces laid end to end, stretched a little to fit, any variant, either way round.
+		const bool bAlongX = Size.X > Size.Y;
+		const float Length = bAlongX ? Size.X : Size.Y;
+		const int32 Count = FMath::Max(1, FMath::RoundToInt(Length / HedgePieceLength));
+		const FVector Scale(HedgeThickness / HedgePieceThickness, Length / Count / HedgePieceLength, HedgeHeight / HedgePieceHeight);
+		for (int32 Index = 0; Index < Count && !Pieces.IsEmpty(); ++Index)
+		{
+			const float Along = Length * ((Index + 0.5f) / Count - 0.5f);
+			const FVector Location(Center.X + (bAlongX ? Along : 0.0f), Center.Y + (bAlongX ? 0.0f : Along), 0.0f);
+			const float Yaw = (bAlongX ? 90.0f : 0.0f) + (LookRandom.RandRange(0, 1) ? 180.0f : 0.0f);
+			Pieces[LookRandom.RandRange(0, Pieces.Num() - 1)].Add(FTransform(FRotator(0.0f, Yaw, 0.0f), Location, Scale));
+		}
 	};
 	const float Z = HedgeHeight * 0.5f;
 
@@ -142,6 +176,10 @@ void AHedgeMazeHazard::BuildMaze()
 		}
 	}
 	Hedges->AddInstances(Boxes, false);
+	for (int32 Index = 0; Index < HedgeLooks.Num(); ++Index)
+	{
+		HedgeLooks[Index]->AddInstances(Pieces[Index], false);
+	}
 	bMazeBuilt = true;
 
 	if (HasAuthority())
