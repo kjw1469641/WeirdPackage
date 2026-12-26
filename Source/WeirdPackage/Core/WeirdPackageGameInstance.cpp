@@ -4,6 +4,10 @@
 
 #include "Algo/RandomShuffle.h"
 #include "Engine/Engine.h"
+#include "Engine/NetDriver.h"
+#include "Engine/World.h"
+#include "Kismet/GameplayStatics.h"
+#include "UObject/UObjectGlobals.h"
 #include "UObject/ConstructorHelpers.h"
 #include "WeirdPackage/Gameplay/Data/GameSoundSet.h"
 
@@ -21,6 +25,7 @@ void UWeirdPackageGameInstance::Init()
 		NetworkFailureHandle = GEngine->OnNetworkFailure().AddUObject(this, &UWeirdPackageGameInstance::HandleNetworkFailure);
 		TravelFailureHandle = GEngine->OnTravelFailure().AddUObject(this, &UWeirdPackageGameInstance::HandleTravelFailure);
 	}
+	MapLoadedHandle = FCoreUObjectDelegates::PostLoadMapWithWorld.AddUObject(this, &UWeirdPackageGameInstance::HandleMapLoaded);
 }
 
 void UWeirdPackageGameInstance::Shutdown()
@@ -30,6 +35,7 @@ void UWeirdPackageGameInstance::Shutdown()
 		GEngine->OnNetworkFailure().Remove(NetworkFailureHandle);
 		GEngine->OnTravelFailure().Remove(TravelFailureHandle);
 	}
+	FCoreUObjectDelegates::PostLoadMapWithWorld.Remove(MapLoadedHandle);
 	Super::Shutdown();
 }
 
@@ -42,12 +48,65 @@ FText UWeirdPackageGameInstance::ConsumeConnectionError()
 
 void UWeirdPackageGameInstance::HandleNetworkFailure(UWorld* World, UNetDriver* NetDriver, ENetworkFailure::Type FailureType, const FString& ErrorString)
 {
-	LastConnectionError = FText::Format(NSLOCTEXT("WeirdPackageConnection", "NetworkFailure", "접속이 끊겼습니다 ({0}). {1}"),
-		FText::FromString(ENetworkFailure::ToString(FailureType)), FText::FromString(ErrorString));
+	// The delegate is shared by every world in the process (PIE), and a host also hears about guests who dropped out.
+	if ((World && World->GetGameInstance() != this) || (NetDriver && NetDriver->IsServer()))
+	{
+		return;
+	}
+	// Never got in: no answer from that address (it times out like a lost host does, but on the pending driver).
+	const bool bWasJoining = NetDriver && NetDriver->NetDriverName == NAME_PendingNetDriver;
+	const bool bNoAnswer = bWasJoining && (FailureType == ENetworkFailure::ConnectionLost || FailureType == ENetworkFailure::ConnectionTimeout);
+	switch (bNoAnswer ? ENetworkFailure::PendingConnectionFailure : FailureType)
+	{
+	case ENetworkFailure::ConnectionLost:
+	case ENetworkFailure::ConnectionTimeout:
+	case ENetworkFailure::FailureReceived:
+		LastConnectionError = NSLOCTEXT("WeirdPackageConnection", "HostGone", "방장과 접속이 끊겼습니다. 방장이 나갔거나 인터넷이 끊겼습니다.");
+		break;
+	case ENetworkFailure::PendingConnectionFailure:
+		LastConnectionError = NSLOCTEXT("WeirdPackageConnection", "NoAnswer", "방에 들어가지 못했습니다. 주소가 맞는지, 방이 열려 있는지 확인해 주세요.");
+		break;
+	default:
+		LastConnectionError = FText::Format(NSLOCTEXT("WeirdPackageConnection", "NetworkFailure", "접속이 끊겼습니다 ({0}). {1}"),
+			FText::FromString(ENetworkFailure::ToString(FailureType)), FText::FromString(ErrorString));
+		break;
+	}
+	UE_LOG(LogTemp, Display, TEXT("[Connection] network failure %s: %s"), ENetworkFailure::ToString(FailureType), *ErrorString);
+}
+
+void UWeirdPackageGameInstance::HandleMapLoaded(UWorld* LoadedWorld)
+{
+	if (LastConnectionError.IsEmpty() || !LoadedWorld || LoadedWorld->GetGameInstance() != this)
+	{
+		return;
+	}
+	if (LoadedWorld->GetNetMode() != NM_Standalone)
+	{
+		// In a game again (joined or hosting): the old message is out of date.
+		ClearConnectionError();
+		return;
+	}
+	if (!UWorld::RemovePIEPrefix(LoadedWorld->GetOutermost()->GetName()).Equals(MainMenuMap, ESearchCase::IgnoreCase))
+	{
+		UE_LOG(LogTemp, Display, TEXT("[Connection] back to the main menu from %s"), *LoadedWorld->GetMapName());
+		UGameplayStatics::OpenLevel(LoadedWorld, FName(*MainMenuMap));
+	}
+}
+
+void UWeirdPackageGameInstance::StartNewRun()
+{
+	ResetRun();
+	ClearPendingDispatch();
+	ClearRoundDisplayAddresses();
+	ClearConnectionError();
 }
 
 void UWeirdPackageGameInstance::HandleTravelFailure(UWorld* World, ETravelFailure::Type FailureType, const FString& ErrorString)
 {
+	if (World && World->GetGameInstance() != this)
+	{
+		return;
+	}
 	LastConnectionError = FText::Format(NSLOCTEXT("WeirdPackageConnection", "TravelFailure", "방에 들어가지 못했습니다 ({0}). {1}"),
 		FText::FromString(ETravelFailure::ToString(FailureType)), FText::FromString(ErrorString));
 }

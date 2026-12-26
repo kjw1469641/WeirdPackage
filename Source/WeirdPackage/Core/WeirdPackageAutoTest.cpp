@@ -73,11 +73,18 @@ void UWeirdPackageAutoTestSubsystem::OnWorldBeginPlay(UWorld& InWorld)
 	Super::OnWorldBeginPlay(InWorld);
 
 	const ENetMode NetMode = InWorld.GetNetMode();
+	const FString MapName = InWorld.GetMapName();
+	if (MapName.Contains(TEXT("MainMenu")) && FParse::Param(FCommandLine::Get(), TEXT("WPFullLoop")))
+	{
+		bActive = true;
+		MapKind = EMapKind::Menu;
+		Log(TEXT("BEGIN main menu"));
+		return;
+	}
 	if (NetMode != NM_ListenServer && NetMode != NM_Client)
 	{
 		return;
 	}
-	const FString MapName = InWorld.GetMapName();
 	MapKind = MapName.Contains(TEXT("DeliveryTestMap")) ? EMapKind::Warehouse
 		: (MapName.Contains(TEXT("Neighborhood")) || MapName.Contains(TEXT("Villa")) ? EMapKind::Delivery : EMapKind::Unknown);
 	if (MapKind == EMapKind::Unknown)
@@ -109,7 +116,8 @@ void UWeirdPackageAutoTestSubsystem::Tick(float DeltaTime)
 	{
 		return;
 	}
-	if (FPlatformTime::Seconds() - GAutoTestProcessStart > AutoTestProcessTimeout)
+	static const bool bFullLoop = FParse::Param(FCommandLine::Get(), TEXT("WPFullLoop"));
+	if (FPlatformTime::Seconds() - GAutoTestProcessStart > (bFullLoop ? 600.0 : AutoTestProcessTimeout))
 	{
 		Log(TEXT("TIMEOUT process, exiting"));
 		bActive = false;
@@ -132,6 +140,11 @@ void UWeirdPackageAutoTestSubsystem::Tick(float DeltaTime)
 		{
 			Arms->VisibilityBasedAnimTickOption = EVisibilityBasedAnimTickOption::AlwaysTickPoseAndRefreshBones;
 		}
+	}
+	if (bFullLoop)
+	{
+		TickLoop(DeltaTime);
+		return;
 	}
 	// "-WPAnimShowcase": instead of the test, the client walks, runs and carries in the warehouse while the host films it.
 	static const bool bShowcase = FParse::Param(FCommandLine::Get(), TEXT("WPAnimShowcase"));
@@ -838,7 +851,7 @@ void UWeirdPackageAutoTestSubsystem::Log(const FString& Message) const
 {
 	UE_LOG(LogTemp, Display, TEXT("[WPAutoTest][%s][%s] st=%.2f %s"),
 		bServer ? TEXT("SRV") : TEXT("CLI"),
-		MapKind == EMapKind::Warehouse ? TEXT("WAREHOUSE") : TEXT("DELIVERY"),
+		MapKind == EMapKind::Warehouse ? TEXT("WAREHOUSE") : MapKind == EMapKind::Menu ? TEXT("MENU") : TEXT("DELIVERY"),
 		ServerTime(), *Message);
 }
 
@@ -2358,13 +2371,14 @@ void UWeirdPackageAutoTestSubsystem::TickClientDriving(float DeltaTime)
 			SampleTimer = 0.0f;
 			CoastSpeeds.Add(Movement->GetForwardSpeed());
 		}
-		if (StepTime > 3.0f)
+		// 1 s: with 3 s the truck reached the wall of the new warehouse and nobody jumped out of a moving truck (2026-12-24).
+		if (StepTime > 1.0f)
 		{
 			FString Speeds;
 			for (float Speed : CoastSpeeds) { Speeds += FString::Printf(TEXT(" %.0f"), Speed); }
 			const float Start = CoastSpeeds.Num() > 0 ? CoastSpeeds[0] : 0.0f;
 			const float End = Movement->GetForwardSpeed();
-			Log(FString::Printf(TEXT("RESULT coast start=%.0f end=%.0f decel_per_s=%.0f samples:%s"), Start, End, (Start - End) / 3.0f, *Speeds));
+			Log(FString::Printf(TEXT("RESULT coast start=%.0f end=%.0f decel_per_s=%.0f samples:%s"), Start, End, (Start - End) / StepTime, *Speeds));
 			SetStep(34);
 		}
 		break;

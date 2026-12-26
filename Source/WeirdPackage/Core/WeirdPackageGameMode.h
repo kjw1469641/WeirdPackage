@@ -84,6 +84,9 @@ public:
 	/** Saves the settled rating and sends every player back to the warehouse. Server-only. */
 	bool ReturnToWarehouse();
 
+	/** This level is the warehouse (WarehouseMap): getting hit there costs no health. */
+	bool IsWarehouse() const;
+
 	/** Records one player's one-way approval to return after the round. Server-only. */
 	void RegisterReturnToWarehouseVote(APlayerController* VotingPlayer);
 
@@ -135,6 +138,8 @@ protected:
 	void ScheduleRoundRestart();
 	void InitializeReturnToWarehouseVote();
 	void EvaluateReturnToWarehouseVote();
+	/** After a player left: the ones still here may all be down, or may all have voted already. */
+	void HandlePlayerLeft();
 	void HandleReturnVoteCountdownTick();
 	void GetReturnVoteCounts(int32& OutVoteCount, int32& OutTotalPlayerCount, int32& OutRequiredVoteCount) const;
 

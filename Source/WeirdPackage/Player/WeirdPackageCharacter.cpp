@@ -43,6 +43,7 @@
 #include "WeirdPackage/UI/InteractionPromptWidget.h"
 #include "WeirdPackage/Core/WeirdPackageGameUserSettings.h"
 #include "WeirdPackage/Core/KeyBindings.h"
+#include "WeirdPackage/Core/WeirdPackageGameMode.h"
 #include "WeirdPackage/Core/WeirdPackageGameState.h"
 
 AWeirdPackageCharacter::AWeirdPackageCharacter(const FObjectInitializer& ObjectInitializer)
@@ -660,6 +661,17 @@ float AWeirdPackageCharacter::TakeDamage(float DamageAmount, FDamageEvent const&
 	// WPGod cheat (and the engine's God): no damage at all.
 	if (!CanBeDamaged())
 	{
+		return 0.0f;
+	}
+	// In the warehouse a hit only shows (진우 2026-12-24): boxes thrown at each other used to put people down until the
+	// truck left, and with everybody down it never could.
+	const AWeirdPackageGameMode* DeliveryGameMode = GetWorld() ? GetWorld()->GetAuthGameMode<AWeirdPackageGameMode>() : nullptr;
+	if (DeliveryGameMode && DeliveryGameMode->IsWarehouse())
+	{
+		if (DamageAmount > 0.0f && HealthComponent && !HealthComponent->bIsDowned)
+		{
+			PlayCourierAction(ECourierAction::Hit);
+		}
 		return 0.0f;
 	}
 	const float Applied = HealthComponent ? HealthComponent->ApplyDamage(DamageAmount) : 0.0f;

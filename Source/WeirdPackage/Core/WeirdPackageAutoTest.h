@@ -28,13 +28,35 @@ public:
 	virtual TStatId GetStatId() const override;
 
 private:
-	enum class EMapKind : uint8 { Unknown, Warehouse, Delivery };
+	enum class EMapKind : uint8 { Unknown, Warehouse, Delivery, Menu };
 
 	void TickServerWarehouse(float DeltaTime);
 	void TickClientWarehouse(float DeltaTime);
 	void TickClientDriving(float DeltaTime);
 	void TickServerDelivery(float DeltaTime);
 	void TickClientDelivery(float DeltaTime);
+
+	/** "-WPFullLoop" (WeirdPackageAutoTestLoop.cpp): several rounds in a row instead of the single-round test:
+	 *  everything delivered by the client's own hands, nothing delivered (game over, new run), everybody down,
+	 *  and the last one standing leaves. */
+	void TickLoop(float DeltaTime);
+	void TickLoopServerWarehouse();
+	void TickLoopServerDelivery();
+	void TickLoopClient();
+	void TickLoopMenu();
+	bool TickLoopArrival();
+	void Check(const TCHAR* What, bool bPassed, const FString& Detail = FString()) const;
+	int32 LoopVisit = 0;
+	int32 LoopDelivery = 0;
+	bool bLoopArrivalDone = false;
+	FVector LoopWalkStart = FVector::ZeroVector;
+	float LoopWalkBest = 0.0f;
+	float LoopArrivalTime = 0.0f;
+	float LoopTimer = 0.0f;
+	float LoopHostDownTime = 0.0f;
+	bool bLoopVoted = false;
+	TWeakObjectPtr<ADeliveryPackage> LoopPackage;
+	TSet<TWeakObjectPtr<ADeliveryPackage>> LoopTried;
 
 	void Log(const FString& Message) const;
 	float ServerTime() const;
