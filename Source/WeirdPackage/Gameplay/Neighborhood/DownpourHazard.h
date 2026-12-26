@@ -6,7 +6,7 @@
 #include "YardHazard.h"
 #include "DownpourHazard.generated.h"
 
-class UInstancedStaticMeshComponent;
+class UDecalComponent;
 class UMaterialInstanceDynamic;
 class USceneComponent;
 class UStaticMeshComponent;
@@ -39,13 +39,24 @@ public:
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Yard Hazard")
 	TObjectPtr<USceneComponent> HazardRoot;
 
-	/** Flattened spheres making up the cloud. */
+	/** The box the cloud is drawn in: its material marches through a baked cloud volume (/Game/Neighborhood/RainCloud). */
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Yard Hazard|Downpour")
-	TObjectPtr<UInstancedStaticMeshComponent> CloudPuffs;
+	TObjectPtr<UStaticMeshComponent> Cloud;
 
-	/** Thin falling streaks shown while it rains. */
+	/** Falling drops shown while it rains; the material moves them. */
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Yard Hazard|Downpour")
-	TObjectPtr<UInstancedStaticMeshComponent> RainStreaks;
+	TObjectPtr<UStaticMeshComponent> RainStreaks;
+
+	/** Little crowns and rings where drops land. */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Yard Hazard|Downpour")
+	TObjectPtr<UStaticMeshComponent> RainSplashes;
+
+	/** Wet ground: one decal darkens it, the other makes it gloss and pool. */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Yard Hazard|Downpour")
+	TObjectPtr<UDecalComponent> WetGround;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Yard Hazard|Downpour")
+	TObjectPtr<UDecalComponent> WetShine;
 
 	/** Generator-placed hazards take it from the ByLevel value for the round's hazard level. */
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Yard Hazard|Downpour", meta = (ClampMin = "0.0"))
@@ -72,24 +83,16 @@ public:
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Yard Hazard|Downpour", meta = (ClampMin = "0.0"))
 	float AreaInset = 10.0f;
 
-	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Yard Hazard|Downpour", meta = (ClampMin = "0", ClampMax = "400"))
-	int32 RainStreakCount = 90;
+	/** Looks only: how long the ground takes to get wet in the rain, and to dry afterwards (seconds). */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Yard Hazard|Downpour", meta = (ClampMin = "0.1"))
+	float GroundWetTime = 2.5f;
 
-	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Yard Hazard|Downpour", meta = (ClampMin = "0.0"))
-	float RainFallSpeed = 1100.0f;
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Yard Hazard|Downpour", meta = (ClampMin = "0.1"))
+	float GroundDryTime = 7.0f;
 
 	/** Server: how often packages are checked for rain (seconds). */
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Yard Hazard|Downpour", meta = (ClampMin = "0.02"))
 	float ExposureCheckInterval = 0.1f;
-
-	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Yard Hazard|Downpour")
-	FLinearColor DryCloudColor = FLinearColor(0.55f, 0.57f, 0.6f);
-
-	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Yard Hazard|Downpour")
-	FLinearColor RainCloudColor = FLinearColor(0.08f, 0.09f, 0.11f);
-
-	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Yard Hazard|Downpour")
-	FLinearColor RainColor = FLinearColor(0.55f, 0.65f, 0.8f);
 
 	UPROPERTY(VisibleInstanceOnly, BlueprintReadOnly, ReplicatedUsing = OnRep_RainState, Category = "Yard Hazard|Downpour")
 	EDownpourState RainState = EDownpourState::Dry;
@@ -118,8 +121,9 @@ private:
 	void SoakExposedPackages(float DeltaSeconds);
 	bool HasOpenSkyAbove(const AActor* Package) const;
 	void BuildCloud();
-	void UpdateCloudColor();
-	void UpdateRainStreaks(float DeltaSeconds);
+	/** Local: cloud darkness, how many drops fall and how wet the ground is. */
+	void UpdateVisuals(float DeltaSeconds);
+	float GetCloudDarkness() const;
 	void UpdateRainSound();
 
 	/** Rain area in the hazard's local frame (the actor sits at the area centre on the ground). */
@@ -132,10 +136,20 @@ private:
 	float LocalStateTime = 0.0f;
 	bool bVisualsBuilt = false;
 
-	TArray<FVector> StreakLocations;
+	/** Local looks, 0..1. */
+	float RainShown = 0.0f;
+	float GroundWetness = 0.0f;
 
 	UPROPERTY(Transient)
 	TObjectPtr<UMaterialInstanceDynamic> CloudMaterial;
+
+	/** Streaks and splashes. */
+	UPROPERTY(Transient)
+	TArray<TObjectPtr<UMaterialInstanceDynamic>> RainMaterials;
+
+	/** Both wet ground decals. */
+	UPROPERTY(Transient)
+	TArray<TObjectPtr<UMaterialInstanceDynamic>> WetMaterials;
 
 	UPROPERTY(Transient)
 	TObjectPtr<class UAudioComponent> RainSound;
