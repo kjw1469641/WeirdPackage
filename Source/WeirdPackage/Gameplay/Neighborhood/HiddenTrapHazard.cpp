@@ -4,6 +4,7 @@
 
 #include "Components/BoxComponent.h"
 #include "Components/SceneComponent.h"
+#include "Components/SkeletalMeshComponent.h"
 #include "Components/StaticMeshComponent.h"
 #include "Engine/StaticMesh.h"
 #include "Engine/World.h"
@@ -11,15 +12,24 @@
 #include "GameFramework/PlayerController.h"
 #include "Materials/MaterialInstanceDynamic.h"
 #include "Net/UnrealNetwork.h"
+#include "UObject/ConstructorHelpers.h"
 #include "WeirdPackage/Player/PlayerHealthComponent.h"
 #include "WeirdPackage/Player/WeirdPackageCharacter.h"
 
 namespace
 {
-	/** Trap blockout in cm. */
-	constexpr float HiddenTrapPlateRadius = 26.0f;
-	constexpr float HiddenTrapPlateHeight = 3.0f;
-	const FVector HiddenTrapJawSize(44.0f, 4.0f, 14.0f);
+	/** Drawn larger than modelled: about as wide as the trigger circle, and wide enough for the couriers' big shoes. */
+	constexpr float HiddenTrapScale = 1.35f;
+	/** The jaws' hinge line above the ground, and how far a shut jaw swings up (90 would be upright). */
+	constexpr float HiddenTrapJawHeight = 3.6f * HiddenTrapScale;
+	constexpr float HiddenTrapShutAngle = 80.0f;
+	/** Around an ankle the jaws cannot close all the way. */
+	constexpr float HiddenTrapBiteAngle = 60.0f;
+	/** The shoe reaches further in front of the ankle than behind it. */
+	constexpr float HiddenTrapFootForward = 5.0f;
+	/** The bitten foot must be this close to the trap (a ragdolling victim's may be anywhere). */
+	constexpr float HiddenTrapFootReach = 60.0f;
+	const FName HiddenTrapFootBone(TEXT("foot_R"));
 	/** Room kept free in front of the door (delivery zone) and inside the fence. */
 	constexpr float HiddenTrapDoorClearance = 220.0f;
 	constexpr float HiddenTrapFenceClearance = 60.0f;
@@ -34,6 +44,12 @@ namespace
 AHiddenTrapHazard::AHiddenTrapHazard()
 {
 	PrimaryActorTick.bCanEverTick = true;
+	// Rusty leg-hold trap (진우 2026-12-26), SourceArt/hazard_props.
+	static ConstructorHelpers::FObjectFinder<UStaticMesh> BaseFinder(TEXT("/Game/Neighborhood/HazardProps/SM_LegTrap_Base.SM_LegTrap_Base"));
+	static ConstructorHelpers::FObjectFinder<UStaticMesh> JawFinder(TEXT("/Game/Neighborhood/HazardProps/SM_LegTrap_Jaw.SM_LegTrap_Jaw"));
+	BaseMesh = BaseFinder.Object;
+	JawMesh = JawFinder.Object;
+
 	HazardRoot = CreateDefaultSubobject<USceneComponent>(TEXT("HazardRoot"));
 	SetRootComponent(HazardRoot);
 }
@@ -135,6 +151,13 @@ void AHiddenTrapHazard::Tick(float DeltaSeconds)
 	if (HasAuthority())
 	{
 		CheckTriggers();
+	}
+	for (int32 TrapIndex = 0; TrapIndex < Traps.Num(); ++TrapIndex)
+	{
+		if (Traps[TrapIndex].State == 1)
+		{
+			PlaceTrapParts(TrapIndex);
+		}
 	}
 }
 
@@ -320,61 +343,80 @@ void AHiddenTrapHazard::RebuildVisuals()
 		Group->Reset();
 	}
 
-	UStaticMesh* Cylinder = LoadObject<UStaticMesh>(nullptr, TEXT("/Engine/BasicShapes/Cylinder.Cylinder"));
-	UStaticMesh* Cube = LoadObject<UStaticMesh>(nullptr, TEXT("/Engine/BasicShapes/Cube.Cube"));
-	UMaterialInterface* BaseMaterial = LoadObject<UMaterialInterface>(nullptr, TEXT("/Engine/BasicShapes/BasicShapeMaterial.BasicShapeMaterial"));
-	UMaterialInstanceDynamic* TrapMaterial = BaseMaterial ? UMaterialInstanceDynamic::Create(BaseMaterial, this) : nullptr;
-	if (TrapMaterial)
-	{
-		TrapMaterial->SetVectorParameterValue(TEXT("Color"), FMath::Lerp(SteelColor, GrassColor, Camouflage));
-	}
-
-	auto MakePart = [this, TrapMaterial](UStaticMesh* Mesh, const TCHAR* Prefix, int32 Index)
+	auto MakePart = [this](UStaticMesh* Mesh, const TCHAR* Prefix, int32 Index)
 	{
 		UStaticMeshComponent* Part = NewObject<UStaticMeshComponent>(this, *FString::Printf(TEXT("%s%d"), Prefix, Index));
 		Part->SetupAttachment(HazardRoot);
 		Part->SetStaticMesh(Mesh);
 		Part->SetMobility(EComponentMobility::Movable);
 		Part->SetCastShadow(false);
+		Part->SetRelativeScale3D(FVector(HiddenTrapScale));
 		// Pure visuals: the trap handle takes the interaction trace, and nobody trips over the trap.
 		Part->SetCollisionEnabled(ECollisionEnabled::NoCollision);
-		if (TrapMaterial)
+		for (int32 Slot = 0; Slot < Part->GetNumMaterials(); ++Slot)
 		{
-			Part->SetMaterial(0, TrapMaterial);
+			if (UMaterialInstanceDynamic* Stained = Part->CreateDynamicMaterialInstance(Slot))
+			{
+				Stained->SetVectorParameterValue(TEXT("CamouflageColor"), GrassColor);
+				Stained->SetScalarParameterValue(TEXT("Camouflage"), Camouflage);
+			}
 		}
 		Part->RegisterComponent();
 		return Part;
 	};
 	for (int32 Index = 0; Index < Traps.Num(); ++Index)
 	{
-		TrapBases.Add(MakePart(Cylinder, TEXT("TrapBase"), Index));
-		TrapJawsLeft.Add(MakePart(Cube, TEXT("TrapJawL"), Index));
-		TrapJawsRight.Add(MakePart(Cube, TEXT("TrapJawR"), Index));
+		TrapBases.Add(MakePart(BaseMesh, TEXT("TrapBase"), Index));
+		TrapJawsLeft.Add(MakePart(JawMesh, TEXT("TrapJawL"), Index));
+		TrapJawsRight.Add(MakePart(JawMesh, TEXT("TrapJawR"), Index));
 	}
 	UpdateVisuals();
 }
 
+void AHiddenTrapHazard::PlaceTrapParts(int32 Index)
+{
+	if (!Traps.IsValidIndex(Index) || !TrapBases.IsValidIndex(Index))
+	{
+		return;
+	}
+	const FHiddenTrap& Trap = Traps[Index];
+	FVector Base = Trap.YardLocation;
+	FQuat Turn = FQuat::Identity;
+	float Angle = Trap.State == 0 ? 0.0f : HiddenTrapShutAngle;
+
+	// Holding someone: the jaws sit around the victim's right ankle and follow it, so the bite is visible instead of
+	// hidden between the feet. Looks only; the trap's own place (triggers, handle, help distance) stays YardLocation.
+	const USkeletalMeshComponent* VictimMesh = Trap.State == 1 && IsValid(Trap.Victim) ? Trap.Victim->GetMesh() : nullptr;
+	if (VictimMesh && VictimMesh->GetBoneIndex(HiddenTrapFootBone) != INDEX_NONE)
+	{
+		const FVector Foot = GetActorTransform().InverseTransformPosition(VictimMesh->GetBoneLocation(HiddenTrapFootBone));
+		if (FVector::Dist2D(Foot, Base) <= HiddenTrapFootReach)
+		{
+			Turn = FQuat(FVector::UpVector, FMath::DegreesToRadians(Trap.Victim->GetActorRotation().Yaw - GetActorRotation().Yaw));
+			const FVector Middle = Foot + Turn.GetForwardVector() * HiddenTrapFootForward;
+			Base.X = Middle.X;
+			Base.Y = Middle.Y;
+			Angle = HiddenTrapBiteAngle;
+		}
+	}
+	Base.Z -= BuryDepth;
+	TrapBases[Index]->SetRelativeLocationAndRotation(Base, Turn);
+
+	// Armed: jaws lie open, flat on either side. Shut: they swing up on their hinge and meet over the plate.
+	// The jaw mesh lies toward +Y; the left one is the same mesh turned around.
+	for (const float Side : {-1.0f, 1.0f})
+	{
+		UStaticMeshComponent* Jaw = Side < 0.0f ? TrapJawsLeft[Index] : TrapJawsRight[Index];
+		Jaw->SetRelativeLocationAndRotation(Base + FVector(0.0f, 0.0f, HiddenTrapJawHeight),
+			Turn * FQuat(FVector::ForwardVector, Side * FMath::DegreesToRadians(Angle)) * FQuat(FVector::UpVector, Side < 0.0f ? PI : 0.0f));
+	}
+}
+
 void AHiddenTrapHazard::UpdateVisuals()
 {
-	for (int32 Index = 0; Index < Traps.Num() && Index < TrapBases.Num(); ++Index)
+	for (int32 Index = 0; Index < Traps.Num(); ++Index)
 	{
-		const FHiddenTrap& Trap = Traps[Index];
-		const FVector Base = Trap.YardLocation + FVector(0.0f, 0.0f, -BuryDepth);
-		TrapBases[Index]->SetRelativeLocation(Base + FVector(0.0f, 0.0f, HiddenTrapPlateHeight * 0.5f));
-		TrapBases[Index]->SetRelativeScale3D(FVector(HiddenTrapPlateRadius * 2.0f, HiddenTrapPlateRadius * 2.0f, HiddenTrapPlateHeight) / 100.0f);
-
-		// Armed: jaws lie open, flat on either side. Shut: they stand up and meet in the middle.
-		const bool bShut = Trap.State != 0;
-		for (const float Side : {-1.0f, 1.0f})
-		{
-			UStaticMeshComponent* Jaw = Side < 0.0f ? TrapJawsLeft[Index] : TrapJawsRight[Index];
-			const FVector Offset = bShut
-				? FVector(0.0f, Side * HiddenTrapJawSize.Y * 0.5f, HiddenTrapPlateHeight + HiddenTrapJawSize.Z * 0.5f)
-				: FVector(0.0f, Side * (HiddenTrapPlateRadius - 4.0f), HiddenTrapPlateHeight + HiddenTrapJawSize.Y * 0.5f);
-			Jaw->SetRelativeLocation(Base + Offset);
-			Jaw->SetRelativeRotation(bShut ? FRotator::ZeroRotator : FRotator(0.0f, 0.0f, 90.0f));
-			Jaw->SetRelativeScale3D(HiddenTrapJawSize / 100.0f);
-		}
+		PlaceTrapParts(Index);
 	}
 	for (AHiddenTrapHandle* Handle : Handles)
 	{

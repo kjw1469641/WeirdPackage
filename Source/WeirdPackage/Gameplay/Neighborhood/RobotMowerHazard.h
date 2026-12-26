@@ -76,9 +76,6 @@ public:
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Yard Hazard|Robot Mower", meta = (ClampMin = "0.0"))
 	float EdgeMargin = 70.0f;
 
-	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Yard Hazard|Robot Mower")
-	FLinearColor BodyColor = FLinearColor(0.85f, 0.38f, 0.05f);
-
 protected:
 	virtual void BeginPlay() override;
 	virtual void ApplyHazardLevel(int32 Level) override;
