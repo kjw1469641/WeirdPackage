@@ -16,6 +16,7 @@ class USceneComponent;
  * Only the seed replicates; every machine builds the same hedges (with collision) locally. Hedges are taller
  * than eye level but low enough to throw a package over. The generator leaves out the footpath for this yard
  * and never puts a garden ornament or guard dog in the same yard.
+ * The solid part is a row of invisible boxes (Hedges); what shows is an overgrown hedge of real leaves (HedgeLooks).
  */
 UCLASS(Blueprintable)
 class WEIRDPACKAGE_API AHedgeMazeHazard : public AYardHazard
@@ -31,6 +32,10 @@ public:
 
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Yard Hazard|Hedge Maze")
 	TObjectPtr<UInstancedStaticMeshComponent> Hedges;
+
+	/** Leafy pieces about a metre long, one component per variant. No collision. */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Yard Hazard|Hedge Maze")
+	TArray<TObjectPtr<UInstancedStaticMeshComponent>> HedgeLooks;
 
 	/** Cells from the porch to the fence (X) and along the fence (Y). Columns should be odd so one sits on the gate. */
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Yard Hazard|Hedge Maze", meta = (ClampMin = "1", ClampMax = "12"))
@@ -57,9 +62,6 @@ public:
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Yard Hazard|Hedge Maze", meta = (ClampMin = "0.0"))
 	float FenceThickness = 15.0f;
 
-	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Yard Hazard|Hedge Maze")
-	FLinearColor HedgeColor = FLinearColor(0.07f, 0.26f, 0.06f);
-
 	UPROPERTY(VisibleInstanceOnly, BlueprintReadOnly, ReplicatedUsing = OnRep_MazeSeed, Category = "Yard Hazard|Hedge Maze")
 	int32 MazeSeed = 0;
 
@@ -74,7 +76,7 @@ protected:
 	UFUNCTION()
 	void OnRep_MazeSeed();
 
-	/** Runs on every machine once the hedges exist; swap in real hedge meshes here later. */
+	/** Runs on every machine once the hedges exist. */
 	UFUNCTION(BlueprintImplementableEvent, Category = "Yard Hazard|Hedge Maze", meta = (DisplayName = "On Maze Built"))
 	void BP_OnMazeBuilt();
 

@@ -376,6 +376,10 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Neighborhood|Hazards|Debug")
 	TArray<EYardHazardType> DebugForcedHazards;
 
+	/** Share of houses without a gate hazard that get an ordinary, harmless gate, so a gate alone gives nothing away. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Neighborhood|Hazards", meta = (ClampMin = "0.0", ClampMax = "1.0"))
+	float OrdinaryGateChance = 0.4f;
+
 	/** Reserve one lot for the villa exterior and link it to the map's villa generator. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Neighborhood|Villa")
 	bool bPlaceVilla = true;
@@ -639,6 +643,10 @@ private:
 
 	UPROPERTY(Transient)
 	TArray<TObjectPtr<AYardHazard>> SpawnedHazards;
+
+	/** Ordinary gates. They come and go with the hazards but do not count as any. */
+	UPROPERTY(Transient)
+	TArray<TObjectPtr<AYardHazard>> SpawnedGates;
 
 	/** House numbers on the gate posts, built locally on every machine. */
 	UPROPERTY(Transient)

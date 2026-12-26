@@ -25,6 +25,7 @@
 #include "YardHazard.h"
 #include "ShiftingHouseNumberHazard.h"
 #include "MimicParcelBoxHazard.h"
+#include "YardGate.h"
 #include "FaultyGateHazard.h"
 #include "MotionLightHazard.h"
 #include "GardenOrnamentHazard.h"
@@ -1849,6 +1850,23 @@ void ANeighborhoodGenerator::SpawnYardHazards()
 			Hazard->FinishSpawning(SpawnTransform);
 			SpawnedHazards.Add(Hazard);
 		}
+
+		// Ordinary gates, from a stream of their own so they change nothing else about the layout.
+		FRandomStream GateRandom(static_cast<int32>(HashCombine(GetTypeHash(GenerationSeed), GetTypeHash(HouseIndex + 0x6A7E))));
+		if (!House.Hazards.Contains(EYardHazardType::FaultyGate) && !House.Hazards.Contains(EYardHazardType::ElectricFence)
+			&& GateRandom.FRand() < OrdinaryGateChance)
+		{
+			const FTransform GateTransform(YardFrame.GetRotation(), YardFrame.TransformPosition(FVector(FenceLine, 0.0f, 0.0f)));
+			if (AYardGate* Gate = World->SpawnActorDeferred<AYardGate>(AYardGate::StaticClass(), GateTransform, this, nullptr,
+				ESpawnActorCollisionHandlingMethod::AlwaysSpawn))
+			{
+				// The type is only a label here: an ordinary gate is no hazard and has none of its own.
+				Gate->ConfigureForYard(this, EYardHazardType::FaultyGate, HouseIndex, YardFrame, FenceLine, HouseFrontOffset,
+					House.HouseNumber, House.DeliveryAddressId, HazardLevel);
+				Gate->FinishSpawning(GateTransform);
+				SpawnedGates.Add(Gate);
+			}
+		}
 	}
 }
 
@@ -1863,8 +1881,16 @@ void ANeighborhoodGenerator::ClearYardHazards()
 				Hazard->Destroy();
 			}
 		}
+		for (AYardHazard* Gate : SpawnedGates)
+		{
+			if (IsValid(Gate))
+			{
+				Gate->Destroy();
+			}
+		}
 	}
 	SpawnedHazards.Reset();
+	SpawnedGates.Reset();
 }
 
 void ANeighborhoodGenerator::SpawnVillaPortals()

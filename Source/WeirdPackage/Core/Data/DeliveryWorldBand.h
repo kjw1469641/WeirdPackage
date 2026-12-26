@@ -13,9 +13,9 @@ enum class EYardHazardType : uint8
 	GuardDog,
 	/** Local downpour that harms paper and electronic packages. */
 	Downpour,
-	/** Automatic gate that opens loudly or locks at random. */
+	/** Gate that opens by itself, locks at random and slams shut. Looks like an ordinary gate. */
 	FaultyGate,
-	/** Motion light; the real front door or an object is visible only while it is off. */
+	/** Motion sensor; the real front door is visible only while it sees nobody move. */
 	MotionLight,
 	/** Garden ornaments that drag packages away or block the path while unobserved. */
 	GardenOrnament,
@@ -29,7 +29,7 @@ enum class EYardHazardType : uint8
 	HiddenTrap,
 	/** A robot lawn mower roams the front yard, hurting players and knocking packages away. */
 	RobotMower,
-	/** The front fence and gate carry current in pulses; touching them while live shocks the player. */
+	/** The gate carries current in pulses; touching it while live shocks the player. Looks like an ordinary gate. */
 	ElectricFence
 };
 

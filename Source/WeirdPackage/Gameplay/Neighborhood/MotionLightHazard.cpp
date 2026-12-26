@@ -3,7 +3,6 @@
 #include "MotionLightHazard.h"
 
 #include "Components/SceneComponent.h"
-#include "Components/SpotLightComponent.h"
 #include "Components/StaticMeshComponent.h"
 #include "Engine/StaticMesh.h"
 #include "Engine/World.h"
@@ -42,14 +41,13 @@ AMotionLightHazard::AMotionLightHazard()
 	};
 	FakeDoor = MakeCube(TEXT("FakeDoor"));
 	FakeStep = MakeCube(TEXT("FakeStep"));
-	LampHousing = MakeCube(TEXT("LampHousing"));
 
-	Floodlight = CreateDefaultSubobject<USpotLightComponent>(TEXT("Floodlight"));
-	Floodlight->SetupAttachment(HazardRoot);
-	Floodlight->SetAttenuationRadius(1600.0f);
-	Floodlight->SetOuterConeAngle(55.0f);
-	Floodlight->SetInnerConeAngle(30.0f);
-	Floodlight->SetCastShadows(false);
+	// Asset: Content/Python/configure_yard_gates_assets.py. Pivot on the wall, X out of it.
+	static ConstructorHelpers::FObjectFinder<UStaticMesh> SensorMesh(TEXT("/Game/Neighborhood/YardGates/SM_MotionSensor.SM_MotionSensor"));
+	Sensor = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("Sensor"));
+	Sensor->SetupAttachment(HazardRoot);
+	Sensor->SetStaticMesh(SensorMesh.Object);
+	Sensor->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 }
 
 void AMotionLightHazard::ApplyHazardLevel(int32 Level)
@@ -77,10 +75,12 @@ void AMotionLightHazard::BeginPlay()
 		FVector(RealDoorThickness, DoorSize.X, DoorSize.Y));
 	Place(FakeStep, FVector(FakeStepDepth * 0.5f, FakeY, PorchHeight * 0.5f),
 		FVector(FakeStepDepth, DoorSize.X + 40.0f, PorchHeight));
-	const FVector LampLocation(18.0f, 0.0f, PorchHeight + DoorSize.Y + 55.0f);
-	Place(LampHousing, LampLocation, FVector(24.0f, 30.0f, 16.0f));
-	Floodlight->SetRelativeLocationAndRotation(LampLocation + FVector(14.0f, 0.0f, -8.0f), FRotator(-45.0f, 0.0f, 0.0f));
-	Floodlight->SetIntensity(FloodlightIntensity);
+	Sensor->SetRelativeLocation(FVector(0.0f, -Side * SensorPlace.X, SensorPlace.Y));
+	const int32 LedSlot = Sensor->GetMaterialIndex(TEXT("SensorLed"));
+	if (LedSlot != INDEX_NONE)
+	{
+		LedMaterial = Sensor->CreateDynamicMaterialInstance(LedSlot);
+	}
 
 	// Match the house the generator built.
 	FLinearColor DoorColor(0.25f, 0.14f, 0.07f);
@@ -97,11 +97,9 @@ void AMotionLightHazard::BeginPlay()
 			UMaterialInstanceDynamic* Material = UMaterialInstanceDynamic::Create(BaseMaterial, this);
 			Material->SetVectorParameterValue(TEXT("Color"), Color);
 			Mesh->SetMaterial(0, Material);
-			return Material;
 		};
 		Paint(FakeDoor, DoorColor);
 		Paint(FakeStep, StepColor);
-		LampMaterial = Paint(LampHousing, FLinearColor(0.1f, 0.1f, 0.1f));
 	}
 	ApplyLightState();
 }
@@ -156,13 +154,13 @@ void AMotionLightHazard::Tick(float DeltaSeconds)
 
 bool AMotionLightHazard::IsAnyWatchedPlayerMoving() const
 {
-	const FVector LampLocation = GetActorLocation();
+	const FVector SensorLocation = GetActorLocation();
 	for (FConstPlayerControllerIterator It = GetWorld()->GetPlayerControllerIterator(); It; ++It)
 	{
 		const APlayerController* PlayerController = It->Get();
 		const APawn* Pawn = PlayerController ? PlayerController->GetPawn() : nullptr;
 		if (!Pawn || !IsInsideYard(Pawn->GetActorLocation())
-			|| FVector::Dist(Pawn->GetActorLocation(), LampLocation) > DetectDistance)
+			|| FVector::Dist(Pawn->GetActorLocation(), SensorLocation) > DetectDistance)
 		{
 			continue;
 		}
@@ -190,10 +188,9 @@ void AMotionLightHazard::ApplyLightState()
 	ApplyRealDoorState();
 	FakeDoor->SetVisibility(bLightOn);
 	FakeStep->SetVisibility(bLightOn);
-	Floodlight->SetVisibility(bLightOn);
-	if (LampMaterial)
+	if (LedMaterial)
 	{
-		LampMaterial->SetVectorParameterValue(TEXT("Color"), bLightOn ? FLinearColor(1.0f, 0.95f, 0.7f) : FLinearColor(0.1f, 0.1f, 0.1f));
+		LedMaterial->SetVectorParameterValue(TEXT("Glow"), bLightOn ? FLinearColor(1.5f, 0.0f, 0.0f) : FLinearColor::Black);
 	}
 }
 
