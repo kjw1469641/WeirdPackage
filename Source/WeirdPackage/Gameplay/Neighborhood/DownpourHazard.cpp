@@ -4,8 +4,9 @@
 
 #include "CollisionQueryParams.h"
 #include "Components/AudioComponent.h"
-#include "Components/InstancedStaticMeshComponent.h"
+#include "Components/DecalComponent.h"
 #include "Components/SceneComponent.h"
+#include "Components/StaticMeshComponent.h"
 #include "Engine/StaticMesh.h"
 #include "Engine/World.h"
 #include "EngineUtils.h"
@@ -18,11 +19,15 @@
 
 namespace
 {
-	/** Cloud puffs are roughly this far apart (cm). */
-	constexpr float CloudPuffSpacing = 260.0f;
-	constexpr float CloudPuffThickness = 90.0f;
-	constexpr float RainStreakLength = 70.0f;
-	constexpr float RainStreakWidth = 1.2f;
+	/** The baked cloud reaches this far past the rain area, and this far below and above the cloud height (cm). */
+	constexpr float CloudMargin = 60.0f;
+	constexpr float CloudBelow = 30.0f;
+	constexpr float CloudAbove = 220.0f;
+	/** Half thickness of the wet ground decals: the lawn at 0 up to the porch at 15 cm. */
+	constexpr float WetDepth = 20.0f;
+	/** The drops come and go with the rain sound (UpdateRainSound). */
+	constexpr float RainInTime = 0.6f;
+	constexpr float RainOutTime = 1.0f;
 	/** After the rain stops the cloud lightens over this many seconds. */
 	constexpr float ClearingFadeTime = 1.5f;
 }
@@ -35,28 +40,47 @@ ADownpourHazard::ADownpourHazard()
 	HazardRoot = CreateDefaultSubobject<USceneComponent>(TEXT("HazardRoot"));
 	SetRootComponent(HazardRoot);
 
-	static ConstructorHelpers::FObjectFinder<UStaticMesh> SphereMesh(TEXT("/Engine/BasicShapes/Sphere.Sphere"));
-	static ConstructorHelpers::FObjectFinder<UStaticMesh> CylinderMesh(TEXT("/Engine/BasicShapes/Cylinder.Cylinder"));
+	// Low ragged rain cloud (진우 chose A, 2026-12-26). Assets: Content/Python/configure_rain_cloud_assets.py.
+	static ConstructorHelpers::FObjectFinder<UStaticMesh> BoxMesh(TEXT("/Engine/BasicShapes/Cube.Cube"));
+	static ConstructorHelpers::FObjectFinder<UStaticMesh> StreakMesh(TEXT("/Game/Neighborhood/RainCloud/SM_RainStreaks.SM_RainStreaks"));
+	static ConstructorHelpers::FObjectFinder<UStaticMesh> SplashMesh(TEXT("/Game/Neighborhood/RainCloud/SM_RainSplashes.SM_RainSplashes"));
+	static ConstructorHelpers::FObjectFinder<UMaterialInterface> CloudLook(TEXT("/Game/Neighborhood/RainCloud/M_RainCloud.M_RainCloud"));
+	static ConstructorHelpers::FObjectFinder<UMaterialInterface> WetLook(TEXT("/Game/Neighborhood/RainCloud/M_RainWet.M_RainWet"));
+	static ConstructorHelpers::FObjectFinder<UMaterialInterface> ShineLook(TEXT("/Game/Neighborhood/RainCloud/M_RainShine.M_RainShine"));
 
-	CloudPuffs = CreateDefaultSubobject<UInstancedStaticMeshComponent>(TEXT("CloudPuffs"));
-	CloudPuffs->SetupAttachment(HazardRoot);
-	CloudPuffs->SetCollisionEnabled(ECollisionEnabled::NoCollision);
-	CloudPuffs->SetCanEverAffectNavigation(false);
-	if (SphereMesh.Succeeded())
+	// Pure looks: no collision (the open-sky trace must not hit them), no shadows, not seen by ray traced light.
+	auto MakeMesh = [this](const TCHAR* Name, UStaticMesh* Mesh)
 	{
-		CloudPuffs->SetStaticMesh(SphereMesh.Object);
-	}
-
-	RainStreaks = CreateDefaultSubobject<UInstancedStaticMeshComponent>(TEXT("RainStreaks"));
-	RainStreaks->SetupAttachment(HazardRoot);
-	RainStreaks->SetCollisionEnabled(ECollisionEnabled::NoCollision);
-	RainStreaks->SetCanEverAffectNavigation(false);
-	RainStreaks->SetCastShadow(false);
+		UStaticMeshComponent* Part = CreateDefaultSubobject<UStaticMeshComponent>(Name);
+		Part->SetupAttachment(HazardRoot);
+		Part->SetStaticMesh(Mesh);
+		Part->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+		Part->SetCanEverAffectNavigation(false);
+		Part->SetCastShadow(false);
+		Part->bAffectDistanceFieldLighting = false;
+		Part->bVisibleInRayTracing = false;
+		return Part;
+	};
+	Cloud = MakeMesh(TEXT("Cloud"), BoxMesh.Object);
+	Cloud->SetMaterial(0, CloudLook.Object);
+	RainStreaks = MakeMesh(TEXT("RainStreaks"), StreakMesh.Object);
 	RainStreaks->SetVisibility(false);
-	if (CylinderMesh.Succeeded())
+	RainStreaks->SetBoundsScale(1.2f);
+	RainSplashes = MakeMesh(TEXT("RainSplashes"), SplashMesh.Object);
+	RainSplashes->SetVisibility(false);
+	RainSplashes->SetBoundsScale(1.2f);
+
+	auto MakeDecal = [this](const TCHAR* Name, UMaterialInterface* Look)
 	{
-		RainStreaks->SetStaticMesh(CylinderMesh.Object);
-	}
+		UDecalComponent* Decal = CreateDefaultSubobject<UDecalComponent>(Name);
+		Decal->SetupAttachment(HazardRoot);
+		Decal->SetRelativeRotation(FRotator(-90.0f, 0.0f, 0.0f));
+		Decal->SetDecalMaterial(Look);
+		Decal->SetVisibility(false);
+		return Decal;
+	};
+	WetGround = MakeDecal(TEXT("WetGround"), WetLook.Object);
+	WetShine = MakeDecal(TEXT("WetShine"), ShineLook.Object);
 }
 
 void ADownpourHazard::ApplyHazardLevel(int32 Level)
@@ -177,11 +201,7 @@ void ADownpourHazard::Tick(float DeltaSeconds)
 
 	if (bVisualsBuilt)
 	{
-		UpdateCloudColor();
-		if (IsRaining())
-		{
-			UpdateRainStreaks(DeltaSeconds);
-		}
+		UpdateVisuals(DeltaSeconds);
 	}
 }
 
@@ -206,11 +226,6 @@ float ADownpourHazard::GetStateDuration(EDownpourState State) const
 void ADownpourHazard::OnRep_RainState()
 {
 	LocalStateTime = 0.0f;
-	if (bVisualsBuilt)
-	{
-		RainStreaks->SetVisibility(IsRaining());
-		UpdateCloudColor();
-	}
 	BP_OnRainStateChanged(RainState);
 }
 
@@ -266,97 +281,71 @@ void ADownpourHazard::BuildCloud()
 	}
 	bVisualsBuilt = true;
 
-	FRandomStream Random(HouseIndex * 7919 + 17);
-
-	// Cloud: a grid of overlapping flattened spheres a bit larger than the rain area.
-	const int32 CountX = FMath::Max(2, FMath::CeilToInt(AreaHalfSize.X * 2.0f / CloudPuffSpacing));
-	const int32 CountY = FMath::Max(2, FMath::CeilToInt(AreaHalfSize.Y * 2.0f / CloudPuffSpacing));
-	const float StepX = AreaHalfSize.X * 2.0f / CountX;
-	const float StepY = AreaHalfSize.Y * 2.0f / CountY;
-	for (int32 IndexX = 0; IndexX < CountX; ++IndexX)
+	Cloud->SetRelativeLocation(FVector(0.0f, 0.0f, CloudHeight + (CloudAbove - CloudBelow) * 0.5f));
+	Cloud->SetRelativeScale3D(FVector((AreaHalfSize.X + CloudMargin) * 2.0f, (AreaHalfSize.Y + CloudMargin) * 2.0f, CloudAbove + CloudBelow) / 100.0f);
+	CloudMaterial = Cloud->CreateDynamicMaterialInstance(0);
+	if (CloudMaterial)
 	{
-		for (int32 IndexY = 0; IndexY < CountY; ++IndexY)
+		// Every other house gets the mirrored cloud.
+		CloudMaterial->SetVectorParameterValue(TEXT("Flip"), FLinearColor(0.0f, HouseIndex % 2 != 0 ? 1.0f : 0.0f, 0.0f));
+	}
+
+	for (UStaticMeshComponent* Part : {RainStreaks.Get(), RainSplashes.Get()})
+	{
+		if (UMaterialInstanceDynamic* Material = Part->CreateDynamicMaterialInstance(0))
 		{
-			const FVector Location(
-				-AreaHalfSize.X + StepX * (IndexX + 0.5f) + Random.FRandRange(-0.2f, 0.2f) * StepX,
-				-AreaHalfSize.Y + StepY * (IndexY + 0.5f) + Random.FRandRange(-0.2f, 0.2f) * StepY,
-				CloudHeight + CloudPuffThickness * 0.5f + Random.FRandRange(0.0f, 40.0f));
-			const float Size = FMath::Max(StepX, StepY) * Random.FRandRange(1.5f, 1.9f);
-			CloudPuffs->AddInstance(FTransform(FRotator(0.0f, Random.FRandRange(0.0f, 360.0f), 0.0f), Location,
-				FVector(Size, Size * 0.85f, CloudPuffThickness * Random.FRandRange(0.9f, 1.3f)) / 100.0f));
+			Material->SetVectorParameterValue(TEXT("AreaHalf"), FLinearColor(AreaHalfSize.X, AreaHalfSize.Y, 0.0f));
+			Material->SetScalarParameterValue(TEXT("Height"), CloudHeight);
+			RainMaterials.Add(Material);
+		}
+	}
+	for (UDecalComponent* Decal : {WetGround.Get(), WetShine.Get()})
+	{
+		// Pitched down, the decal's own Z lies along the yard's X.
+		Decal->DecalSize = FVector(WetDepth, AreaHalfSize.Y, AreaHalfSize.X);
+		if (UMaterialInstanceDynamic* Material = Decal->CreateDynamicMaterialInstance())
+		{
+			WetMaterials.Add(Material);
 		}
 	}
 
-	StreakLocations.Reset(RainStreakCount);
-	TArray<FTransform> StreakTransforms;
-	for (int32 Index = 0; Index < RainStreakCount; ++Index)
-	{
-		const FVector Location(
-			FMath::FRandRange(-AreaHalfSize.X, AreaHalfSize.X),
-			FMath::FRandRange(-AreaHalfSize.Y, AreaHalfSize.Y),
-			FMath::FRandRange(0.0f, CloudHeight));
-		StreakLocations.Add(Location);
-		StreakTransforms.Add(FTransform(FRotator::ZeroRotator, Location,
-			FVector(RainStreakWidth, RainStreakWidth, RainStreakLength) / 100.0f));
-	}
-	RainStreaks->AddInstances(StreakTransforms, false);
-
-	if (UMaterialInterface* BaseMaterial = LoadObject<UMaterialInterface>(nullptr, TEXT("/Engine/BasicShapes/BasicShapeMaterial.BasicShapeMaterial")))
-	{
-		CloudMaterial = UMaterialInstanceDynamic::Create(BaseMaterial, this);
-		CloudPuffs->SetMaterial(0, CloudMaterial);
-		UMaterialInstanceDynamic* RainMaterial = UMaterialInstanceDynamic::Create(BaseMaterial, this);
-		RainMaterial->SetVectorParameterValue(TEXT("Color"), RainColor);
-		RainStreaks->SetMaterial(0, RainMaterial);
-	}
-	RainStreaks->SetVisibility(IsRaining());
-	UpdateCloudColor();
+	// Joining while it rains shows the rain and the wet ground at once.
+	RainShown = GroundWetness = IsRaining() ? 1.0f : 0.0f;
+	UpdateVisuals(0.0f);
 }
 
-void ADownpourHazard::UpdateCloudColor()
+float ADownpourHazard::GetCloudDarkness() const
 {
-	if (!CloudMaterial)
-	{
-		return;
-	}
-	float Darkness = 0.0f;
 	switch (RainState)
 	{
-	case EDownpourState::Gathering:
-		Darkness = GatheringDuration > 0.0f ? FMath::Clamp(LocalStateTime / GatheringDuration, 0.0f, 1.0f) : 1.0f;
-		break;
-	case EDownpourState::Raining:
-		Darkness = 1.0f;
-		break;
-	default:
-		Darkness = 1.0f - FMath::Clamp(LocalStateTime / ClearingFadeTime, 0.0f, 1.0f);
-		break;
+	case EDownpourState::Gathering: return GatheringDuration > 0.0f ? FMath::Clamp(LocalStateTime / GatheringDuration, 0.0f, 1.0f) : 1.0f;
+	case EDownpourState::Raining: return 1.0f;
+	default: return 1.0f - FMath::Clamp(LocalStateTime / ClearingFadeTime, 0.0f, 1.0f);
 	}
-	CloudMaterial->SetVectorParameterValue(TEXT("Color"), FMath::Lerp(DryCloudColor, RainCloudColor, Darkness));
 }
 
-void ADownpourHazard::UpdateRainStreaks(float DeltaSeconds)
+void ADownpourHazard::UpdateVisuals(float DeltaSeconds)
 {
-	if (StreakLocations.IsEmpty())
+	const bool bRaining = IsRaining();
+	RainShown = FMath::Clamp(RainShown + (bRaining ? DeltaSeconds / RainInTime : -DeltaSeconds / RainOutTime), 0.0f, 1.0f);
+	GroundWetness = FMath::Clamp(GroundWetness + (bRaining ? DeltaSeconds / FMath::Max(GroundWetTime, 0.1f) : -DeltaSeconds / FMath::Max(GroundDryTime, 0.1f)), 0.0f, 1.0f);
+
+	if (CloudMaterial)
 	{
-		return;
+		CloudMaterial->SetScalarParameterValue(TEXT("Rain"), GetCloudDarkness());
 	}
-	TArray<FTransform> StreakTransforms;
-	StreakTransforms.Reserve(StreakLocations.Num());
-	const FVector Scale = FVector(RainStreakWidth, RainStreakWidth, RainStreakLength) / 100.0f;
-	for (FVector& Location : StreakLocations)
+	for (UMaterialInstanceDynamic* Material : RainMaterials)
 	{
-		Location.Z -= RainFallSpeed * DeltaSeconds;
-		if (Location.Z < RainStreakLength * 0.5f)
-		{
-			Location = FVector(
-				FMath::FRandRange(-AreaHalfSize.X, AreaHalfSize.X),
-				FMath::FRandRange(-AreaHalfSize.Y, AreaHalfSize.Y),
-				CloudHeight - FMath::FRandRange(0.0f, 80.0f));
-		}
-		StreakTransforms.Add(FTransform(FRotator::ZeroRotator, Location, Scale));
+		Material->SetScalarParameterValue(TEXT("Rain"), RainShown);
 	}
-	RainStreaks->BatchUpdateInstancesTransforms(0, StreakTransforms, false, true, false);
+	for (UMaterialInstanceDynamic* Material : WetMaterials)
+	{
+		Material->SetScalarParameterValue(TEXT("Wet"), GroundWetness);
+	}
+	RainStreaks->SetVisibility(RainShown > 0.0f);
+	RainSplashes->SetVisibility(RainShown > 0.0f);
+	WetGround->SetVisibility(GroundWetness > 0.0f);
+	WetShine->SetVisibility(GroundWetness > 0.0f);
 }
 
 void ADownpourHazard::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const
