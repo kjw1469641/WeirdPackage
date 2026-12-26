@@ -9,6 +9,7 @@
 #include "Engine/World.h"
 #include "EngineUtils.h"
 #include "GameFramework/PlayerController.h"
+#include "NeighborhoodGenerator.h"
 #include "UObject/ConstructorHelpers.h"
 #include "WeirdPackage/Gameplay/Data/GameSoundSet.h"
 #include "WeirdPackage/Gameplay/DeliveryPackage.h"
@@ -146,7 +147,9 @@ void ARobotMowerHazard::Drive(float DeltaSeconds)
 	}
 
 	// Front lawn only: between the house wall and the front fence, inside the side fences.
-	const float MinX = HouseFrontOffset + EdgeMargin;
+	// A guard dog's kennel stands against the house wall.
+	const bool bKennel = Generator && Generator->Houses.IsValidIndex(HouseIndex) && Generator->Houses[HouseIndex].Hazards.Contains(EYardHazardType::GuardDog);
+	const float MinX = HouseFrontOffset + EdgeMargin + (bKennel ? 140.0f : 0.0f);
 	const float MaxX = FMath::Max(MinX + 1.0f, YardHalfSize - EdgeMargin);
 	const float MaxY = FMath::Max(1.0f, YardHalfSize - EdgeMargin);
 	const FVector2D Direction(FMath::Cos(FMath::DegreesToRadians(HeadingDegrees)), FMath::Sin(FMath::DegreesToRadians(HeadingDegrees)));
