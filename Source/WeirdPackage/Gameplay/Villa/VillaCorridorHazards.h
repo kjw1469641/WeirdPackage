@@ -13,9 +13,11 @@ class AVillaLayoutGenerator;
 class AVillaModule;
 class AWeirdPackageCharacter;
 class UBoxComponent;
+class UMaterialInstanceDynamic;
 class UMaterialInterface;
 class UPostProcessComponent;
 class USceneComponent;
+class UStaticMesh;
 class UStaticMeshComponent;
 
 /** One hazard in a corridor. Stretches run along the module's X axis (entry at 0). */
@@ -166,9 +168,17 @@ public:
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Villa Hazard|Floor Trap|Level")
 	FYardHazardLevelValue CollapseDelayByLevel = FYardHazardLevelValue(1.2f, 0.8f, 0.5f);
 
-	/** Floor trap: how plain the cracks are, 1 = obvious, 0 = invisible. */
+	/** Floor trap: how far the broken slab leans in under the carpet (1 = 30 cm at the crack) and how worn the carpet is there. */
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Villa Hazard|Floor Trap|Level")
-	FYardHazardLevelValue CrackVisibilityByLevel = FYardHazardLevelValue(1.0f, 0.6f, 0.3f);
+	FYardHazardLevelValue CrackDepthByLevel = FYardHazardLevelValue(1.0f, 0.82f, 0.62f);
+
+	/** Floor trap: how wide the carpet has torn over the crack, 1 = about 15 cm, 0 = not torn. */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Villa Hazard|Floor Trap|Level")
+	FYardHazardLevelValue CrackOpenByLevel = FYardHazardLevelValue(1.0f, 0.55f, 0.0f);
+
+	/** Slippery: how plain the wet carpet and its puddles are, 1 = obvious. The stain on the ceiling is there at every level. */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Villa Hazard|Slippery Floor|Level")
+	FYardHazardLevelValue WetShownByLevel = FYardHazardLevelValue(1.0f, 0.65f, 0.35f);
 
 	/** Damage for falling one floor through a hole. */
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Villa Hazard|Fall|Level")
@@ -178,14 +188,45 @@ public:
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Villa Hazard|Fall")
 	FVector2D PackageFallSpeedRange = FVector2D(200.0f, 900.0f);
 
+	// Looks (진우 picked them 2026-12-27; SourceArt/hazard_props/build_villa_floors.py, configure_villa_floor_assets.py).
+	// Every mesh is made for a 600 cm wide corridor and starts at X = 0.
+
+	/** Carpet over a broken slab, 340 cm long. Players walk on its own triangles. */
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Villa Hazard|Look")
-	FLinearColor CrackColor = FLinearColor(0.02f, 0.02f, 0.02f);
+	TObjectPtr<UStaticMesh> FloorCrackMesh;
+
+	/** Seen through the torn carpet: the same mesh a little lower. */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Villa Hazard|Look")
+	TObjectPtr<UMaterialInterface> CrackSlabMaterial;
+
+	/** Broken end of the floor at a hole (hole toward +X), with its own last 36 cm of floor. */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Villa Hazard|Look")
+	TObjectPtr<UStaticMesh> HoleEdgeMesh;
+
+	/** Strip of floor left on the wall along a hole, 900 cm long, wall at Y = 0. */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Villa Hazard|Look")
+	TObjectPtr<UStaticMesh> HoleLedgeMesh;
+
+	/** Sides and bottom of a hole, sinking into black, 900 cm long. Nothing collides with it. */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Villa Hazard|Look")
+	TObjectPtr<UStaticMesh> HolePitMesh;
+
+	/** Three lapped boards, 900 x 34 cm. */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Villa Hazard|Look")
+	TObjectPtr<UStaticMesh> HoleBridgeMesh;
+
+	/** Soaked carpet with puddles, 300 cm long plus 24 cm of ragged edge at both ends. */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Villa Hazard|Look")
+	TObjectPtr<UStaticMesh> FloorWetMesh;
 
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Villa Hazard|Look")
-	FLinearColor WetColor = FLinearColor(0.18f, 0.26f, 0.34f);
+	TObjectPtr<UStaticMesh> CeilingStainMesh;
 
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Villa Hazard|Look")
-	FLinearColor PlankColor = FLinearColor(0.42f, 0.28f, 0.14f);
+	TObjectPtr<UStaticMesh> WetFloorSignMesh;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Villa Hazard|Look")
+	TObjectPtr<UMaterialInterface> DropMaterial;
 
 	bool HasOpenHoleAt(float LocalX) const;
 
@@ -230,6 +271,16 @@ private:
 	void ClearPieces();
 	UStaticMeshComponent* AddPiece(const FVector& Center, const FVector& Size, const FLinearColor* Color, UMaterialInterface* Material,
 		bool bCollide, const FRotator& Rotation = FRotator::ZeroRotator);
+	UStaticMeshComponent* AddMesh(UStaticMesh* Mesh, const FVector& Location, float Yaw, const FVector& Scale, bool bCollide);
+	/** One copy of a 600 cm wide mesh per 600 cm of corridor, every other one mirrored so that their sides meet. */
+	TArray<UStaticMeshComponent*> AddAcross(UStaticMesh* Mesh, const FVector& Location, float Yaw, float LengthScale, float HeightScale, bool bCollide);
+	void BuildCrackedFloor(const AVillaModule* Module, int32 EntryIndex);
+	void BuildHole(const FVillaHazardEntry& Entry, UMaterialInterface* FloorMaterial);
+	void AddPit(const FVillaHazardEntry& Entry);
+	void BuildWetFloor(const AVillaModule* Module, const FVillaHazardEntry& Entry);
+	void UpdateLeaks(float DeltaSeconds);
+	/** Between the walls' inner faces. */
+	float GetInnerWidth() const { return ModuleWidth - FloorThickness * 2.0f; }
 	void ApplyStunMovement();
 
 	void UpdateFloorTraps(float DeltaSeconds);
@@ -253,7 +304,7 @@ private:
 	UPROPERTY(Transient)
 	TArray<TObjectPtr<UStaticMeshComponent>> Pieces;
 
-	/** Per FloorTrap entry: the cracked slab and its cracks (hidden once it collapses). */
+	/** Per FloorTrap entry: the cracked floor (anything else that trembles with it is attached). */
 	UPROPERTY(Transient)
 	TArray<TObjectPtr<UStaticMeshComponent>> TrapSlabs;
 
@@ -301,4 +352,21 @@ private:
 
 	// Local look.
 	TMap<int32, float> ShakeTimeLeft;
+
+	/** Water dripping from a ceiling stain into the puddle below it. */
+	struct FLeak
+	{
+		TWeakObjectPtr<UStaticMeshComponent> Drop;
+		TWeakObjectPtr<UMaterialInstanceDynamic> Puddle;
+		FName RingParameter;
+		/** Where it lands, in the puddle mesh's own cm. */
+		FVector2D MeshPoint = FVector2D::ZeroVector;
+		FVector From = FVector::ZeroVector;
+		float FallTime = 0.0f;
+		float Wait = 1.0f;
+		/** Seconds since the last drop landed. */
+		float RingAge = 9.0f;
+		bool bFalling = false;
+	};
+	TArray<FLeak> Leaks;
 };
