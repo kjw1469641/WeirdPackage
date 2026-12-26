@@ -5,8 +5,8 @@
 
 ---
 
-## 방해 요소 실제 같은 모습 (2026-12-26 시작, Claude, **마당 소품과 비구름 완료(커밋 완료), 대문·미로·감지 센서 완료(커밋 완료), 빌라 바닥 완료(커밋 완료), 다음은 경비견, 진우 플레이 확인 전**)
-- 진우: "방해 요소들 실제같게 만들기." 묶음마다 시안 사진 → 진우가 고름 → 게임에 넣기. 순서: 마당 소품(완료) → 비구름과 비(완료) → 대문·생울타리 미로·감지 센서(완료, 전기 울타리는 뺌) → 빌라 바닥(완료) → **경비견(다음)**.
+## 방해 요소 실제 같은 모습 (2026-12-26 시작, Claude, **마당 소품과 비구름 완료(커밋 완료), 대문·미로·감지 센서 완료(커밋 완료), 빌라 바닥 완료(커밋 완료), 경비견 완료(커밋 완료), 진우 플레이 확인 전**)
+- 진우: "방해 요소들 실제같게 만들기." 묶음마다 시안 사진 → 진우가 고름 → 게임에 넣기. 순서: 마당 소품(완료) → 비구름과 비(완료) → 대문·생울타리 미로·감지 센서(완료, 전기 울타리는 뺌) → 빌라 바닥(완료) → 경비견(완료). 다섯 묶음이 모두 끝났다.
 - 방식: Poly Haven(CC0) 자료와 블렌더로 만든 모형을 섞는다. 받은 자료 8개는 `E:/unreal/.wp-claude/downloads/polyhaven`(진우 허락). 아직 안 쓴 것: 젖은 바닥 표지판, 깨진 콘크리트, 철판, 칠 벗겨진 철, 낙엽.
 - **마당 소품**: 진우가 고른 것은 택배함 A 헌 나무, 잔디깎이 B 녹슨 것, 톱니 덫, 등불 든 정원 인형.
   - 원본 `SourceArt/hazard_props/build_yard_props.py`(시안 `--shot`, 내보내기 `--export`), 가져오기 `Content/Python/run_yard_props_editor.py`(에디터 실행). 에셋 `/Game/Neighborhood/HazardProps`(재질 하나 `M_HazardProp` + `MI_Hazard_*`). 가져오기 완료.
@@ -37,7 +37,15 @@
   - 원본 `SourceArt/hazard_props/build_villa_floors.py`, 가져오기 `Content/Python/run_villa_floors_editor.py`(재질 5개가 다 있으면 그대로 둔다. 다시 만들려면 에디터를 끄고 `Floors/M_*.uasset`을 지운다).
   - 빌드 성공, 혼자 하는 PIE에서 확인: 갈라진 바닥 걷기와 무너짐, 1층 추락(사망)과 2층 추락(피해 40), 판자 건너기, 미끄러짐, 상자 놓기, 물방울과 물결. **안 한 확인**: 2인 접속(참가자 화면).
   - 사진 도구 `shots.ps1 -Parts floors`(구멍이 꼭 나오게 하려면 `-Level 3 -Extra '-WPVillaSeed=904547905'`).
-- **경비견**: Fab 무료 [Realistic Labrador](https://www.fab.com/listings/8da333bc-5ebc-47c6-a6ab-aa711a8f36d3)(스탠다드 라이선스, 동작 19개, 약 7만 삼각형이라 줄여야 함). 진우가 fbx를 받아 `E:/unreal/.wp-claude/downloads/labrador`에 넣기로 했다. 페이지에 "AI로 생성됨: 예"라고 적혀 있어 출시할 때 스토어의 AI 사용 표시를 확인해야 한다.
+- **경비견**: Fab 무료 [Realistic Labrador](https://www.fab.com/listings/8da333bc-5ebc-47c6-a6ab-aa711a8f36d3)(스탠다드 라이선스, 진우가 받음). **원본 파일(.blend, 원본 그림)은 커밋하지 않는다**(재배포 금지, `.uasset`은 됨). 페이지에 "AI로 생성됨: 예"라고 적혀 있어 출시할 때 스토어의 AI 사용 표시를 확인해야 한다.
+  - 진우가 고른 것: 털과 목줄 "집마다 다르게"(A 노란 개·빨간 목줄, B 검은 개·쇠사슬, C 진흙투성이·밧줄), 평소 "서서 돌아다님", 개집 놓기.
+  - `GuardDog`: 뿌리가 공 모양 충돌 `Body`이고 그 아래 `Dog`(0.75배)와 `Collar`(`Dog` 자세를 따라감). 상태는 서버의 `Mood`(서기, 냄새 맡기, 털기, 쫓기, 돌아가기), 털은 `Coat`(생성 시드와 집 번호로 정함). 둘 다 복제된다. 이제 땅 위에서만 움직이고(`StayOnGround`) 벽에 막히면 미끄러지거나 돌아간다(`Step`). 쫓는 속도·피해·물기 간격은 그대로, 돌아가는 속도 150 → 200.
+  - 개집 `AGuardDogKennel`은 개가 서버에서 놓고 함께 지운다(`KennelPlace`: 집 벽에서 75, 현관 옆 390). 로봇 잔디깎이는 개가 있는 집에서 벽 쪽 140cm를 비켜 간다.
+  - 동작은 `GuardDogAnimInstance`(C++만, 애님 블루프린트 없음): 보이는 속도(`ShownSpeed`)로 걷기·냄새·총총·달리기를 섞고, 짖기·물기·털기를 그 위에 튼다. 참가자 화면은 `UpdateLook`이 위치를 부드럽게 따라간다.
+  - `BP_GuardDog`에 있던 공은 가져오기 스크립트가 지웠다.
+  - 원본 `SourceArt/hazard_props/build_guard_dog.py`, 가져오기 `Content/Python/run_guard_dog_editor.py`(재질 `M_*` 3개가 있으면 그대로 둔다), 에셋 `/Game/Neighborhood/GuardDog`. 털 색은 `MI_Dog_*` 값으로 빌드 없이 바꾼다.
+  - 빌드 성공. 혼자 하는 PIE: 돌아다니기, 바로 쫓기, 물기(1단계 피해 15, 약 2초마다), 개집 돌아가기, 집으로 돌아가기, 잔디깎이. 2인 접속(`-nullrhi`): 털·목줄 같음, 위치 차이 약 17cm, 짖기·물기 동작 전달. **안 한 확인**: 2·3단계, 짖는 소리와 입 모양 맞춤, 게임 속도.
+  - 확인 도구 `.wp-claude/scratch/hazlook/`: `shots.ps1 -Parts dogs -Extra '-UseFixedTimeStep -FPS=24'`(먼저 `$env:WP_DOG='film'`), 2인은 `dognet.ps1`.
 
 ## 한 판 전체 점검 (2026-12-24, Claude, 진우 요청으로 Claude가 빌드, 2인 자동 시험 통과, 진우 플레이 확인 전, 커밋 완료)
 - 새 시험 `-WPAutoTest -WPFullLoop`(`Core/WeirdPackageAutoTestLoop.cpp`, 실행 `Scripts/run_looptest.ps1`, `-Round 11`이면 뒤쪽 라운드부터. 그때 `round_number` FAIL은 시험이 1라운드 기준이라 정상). 약 4~5분, 결과는 `PASS`/`FAIL`.
