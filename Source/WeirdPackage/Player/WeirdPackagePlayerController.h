@@ -273,6 +273,8 @@ protected:
 	void CreateDeliveryJournalWidget();
 	void CreateRoundEndConfirmationWidget();
 
+	friend class UWeirdPackageAutoTestSubsystem;
+
 	UFUNCTION(Server, Reliable)
 	void ServerConfirmRoundEnd(ADeliveryRoundEndZone* EndZone);
 

@@ -247,6 +247,12 @@ bool AWeirdPackageGameMode::BeginDispatchFromTruck(ADeliveryTruck* Truck)
 	return true;
 }
 
+bool AWeirdPackageGameMode::IsWarehouse() const
+{
+	return GetWorld() && !WarehouseMap.IsNull()
+		&& UWorld::RemovePIEPrefix(GetWorld()->GetOutermost()->GetName()) == WarehouseMap.ToSoftObjectPath().GetLongPackageName();
+}
+
 bool AWeirdPackageGameMode::ReturnToWarehouse()
 {
 	AWeirdPackageGameState* DeliveryGameState = GetGameState<AWeirdPackageGameState>();
@@ -396,6 +402,19 @@ void AWeirdPackageGameMode::PostLogin(APlayerController* NewPlayer)
 void AWeirdPackageGameMode::Logout(AController* Exiting)
 {
 	Super::Logout(Exiting);
+	// Next tick: right now the leaving player is still in PlayerArray and would be counted as a voter.
+	if (GetWorld() && !GetWorld()->bIsTearingDown)
+	{
+		GetWorldTimerManager().SetTimerForNextTick(this, &AWeirdPackageGameMode::HandlePlayerLeft);
+	}
+}
+
+void AWeirdPackageGameMode::HandlePlayerLeft()
+{
+	if (AWeirdPackageGameState* DeliveryGameState = GetGameState<AWeirdPackageGameState>())
+	{
+		DeliveryGameState->CheckAllPlayersDowned();
+	}
 	EvaluateReturnToWarehouseVote();
 }
 

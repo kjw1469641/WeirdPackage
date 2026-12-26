@@ -37,6 +37,11 @@ public:
 
 	/** The last connection or travel failure as a message for the player, then cleared. Empty when there was none. */
 	FText ConsumeConnectionError();
+	void ClearConnectionError() { LastConnectionError = FText::GetEmpty(); }
+
+	/** Where a player ends up after losing the host or failing to join (the engine alone would open GameDefaultMap, a warehouse of their own). */
+	UPROPERTY(EditDefaultsOnly, Category = "Connection")
+	FString MainMenuMap = TEXT("/Game/Maps/L_MainMenu");
 
 	void StorePendingDispatch(const TArray<FDispatchPackageSnapshot>& PackageSnapshots);
 	bool HasPendingDispatch() const { return PendingDispatchPackages.Num() > 0; }
@@ -73,6 +78,9 @@ public:
 
 	/** A failed run starts over: round 1, starting team rating (the GameState default), new world seed. */
 	void ResetRun();
+
+	/** "Host a game" in the main menu: always a new run, whatever was left behind by the last one in this session. */
+	void StartNewRun();
 
 	/**
 	 * A random number for the current run (server). ResetRun forgets it, so a run started over gets a new one. The
@@ -140,6 +148,9 @@ private:
 
 	FText LastConnectionError;
 	FDelegateHandle NetworkFailureHandle;
+	/** Back to the main menu, with the reason, once the engine has loaded its default map after a lost connection. */
+	void HandleMapLoaded(UWorld* LoadedWorld);
+	FDelegateHandle MapLoadedHandle;
 	FDelegateHandle TravelFailureHandle;
 
 	UPROPERTY(Transient)

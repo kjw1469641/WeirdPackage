@@ -28,6 +28,8 @@ class WEIRDPACKAGE_API UMainMenuWidget : public UUserWidget
 
 public:
 	void HostGame();
+	/** What the join slip says now (the reason, after a lost connection). For the autotest. */
+	FText GetJoinStatusText() const;
 	void ShowJoinPanel();
 	void JoinGame(const FString& Address);
 	/** Opens the shared settings panel (USettingsPanelWidget) over the menu. */

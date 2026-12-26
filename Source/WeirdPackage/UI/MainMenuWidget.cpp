@@ -393,6 +393,12 @@ static FString NameOption()
 
 void UMainMenuWidget::HostGame()
 {
+	// A new game every time (진우 2026-12-24): leaving to the menu used to keep the round, the money and the rating,
+	// which also let the host walk out of a game over.
+	if (UWeirdPackageGameInstance* GameInstance = GetGameInstance<UWeirdPackageGameInstance>())
+	{
+		GameInstance->StartNewRun();
+	}
 	const FString Options = TEXT("listen") + NameOption();
 	UE_LOG(LogTemp, Display, TEXT("[MainMenu] host %s?%s"), *HostMap, *Options);
 	UGameplayStatics::OpenLevel(this, FName(*HostMap), true, Options);
@@ -436,10 +442,19 @@ void UMainMenuWidget::JoinGame(const FString& Address)
 	JoinStatus->SetText(FText::Format(LOCTEXT("Joining", "{0}에 접속하는 중..."), FText::FromString(Trimmed)));
 	JoinStatus->SetColorAndOpacity(FSlateColor(MenuLook::FadedInk));
 	UE_LOG(LogTemp, Display, TEXT("[MainMenu] join %s"), *Trimmed);
+	if (UWeirdPackageGameInstance* GameInstance = GetGameInstance<UWeirdPackageGameInstance>())
+	{
+		GameInstance->ClearConnectionError();
+	}
 	if (APlayerController* Controller = GetOwningPlayer())
 	{
 		Controller->ClientTravel(Trimmed + NameOption(), TRAVEL_Absolute);
 	}
+}
+
+FText UMainMenuWidget::GetJoinStatusText() const
+{
+	return JoinStatus && JoinSlip && JoinSlip->IsVisible() ? JoinStatus->GetText() : FText::GetEmpty();
 }
 
 void UMainMenuWidget::HandleHostClicked()

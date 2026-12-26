@@ -342,7 +342,15 @@ void AWeirdPackageGameState::RegisterDeliveredPackage(ADeliveryPackage* Package)
 
 void AWeirdPackageGameState::NotifyPlayerDowned(AWeirdPackageCharacter* DownedCharacter)
 {
-	if (!HasAuthority() || !IsValid(DownedCharacter) || bDeliveryFailed || bDeliverySucceeded || !IsDeliveryPhaseActive() || !GetWorld())
+	if (IsValid(DownedCharacter))
+	{
+		CheckAllPlayersDowned();
+	}
+}
+
+void AWeirdPackageGameState::CheckAllPlayersDowned()
+{
+	if (!HasAuthority() || bDeliveryFailed || bDeliverySucceeded || !IsDeliveryPhaseActive() || !GetWorld() || GetWorld()->bIsTearingDown)
 	{
 		return;
 	}

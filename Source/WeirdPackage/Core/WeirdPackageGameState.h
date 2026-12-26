@@ -239,6 +239,9 @@ public:
 	/** Called by a player when they enter the downed state. Fails the round if every player is down. */
 	void NotifyPlayerDowned(AWeirdPackageCharacter* DownedCharacter);
 
+	/** Fails the round if nobody is left standing. Also called when a player leaves: the last one standing may be the one who left. */
+	void CheckAllPlayersDowned();
+
 	/** Removes a required package from progress when it leaves every correct delivery zone. */
 	void UnregisterDeliveredPackage(ADeliveryPackage* Package);
 
