@@ -9,7 +9,6 @@
 #include "Engine/StaticMesh.h"
 #include "Engine/World.h"
 #include "GameFramework/PlayerController.h"
-#include "Materials/MaterialInstanceDynamic.h"
 #include "Net/UnrealNetwork.h"
 #include "UObject/ConstructorHelpers.h"
 #include "WeirdPackage/Core/WeirdPackageGameInstance.h"
@@ -19,9 +18,8 @@
 
 namespace
 {
-	/** Box blockout size in cm: depth (X), width (Y), height (Z). */
+	/** Box size in cm: depth (X), width (Y), height (Z). */
 	const FVector MimicBoxSize(70.0f, 90.0f, 80.0f);
-	constexpr float LidThickness = 6.0f;
 	constexpr float ChompDuration = 0.45f;
 	constexpr float ChompOpenPitch = 35.0f;
 	constexpr float RattlePitch = 5.0f;
@@ -34,47 +32,39 @@ AMimicParcelBoxHazard::AMimicParcelBoxHazard()
 	HazardRoot = CreateDefaultSubobject<USceneComponent>(TEXT("HazardRoot"));
 	SetRootComponent(HazardRoot);
 
-	static ConstructorHelpers::FObjectFinder<UStaticMesh> CubeMesh(TEXT("/Engine/BasicShapes/Cube.Cube"));
-	auto MakeCube = [this](const TCHAR* Name, USceneComponent* Parent, const FVector& Location, const FVector& Size)
-	{
-		UStaticMeshComponent* Mesh = CreateDefaultSubobject<UStaticMeshComponent>(Name);
-		Mesh->SetupAttachment(Parent);
-		Mesh->SetRelativeLocation(Location);
-		Mesh->SetRelativeScale3D(Size / 100.0f);
-		return Mesh;
-	};
+	// Wooden parcel box (진우 2026-12-26), SourceArt/hazard_props: the body stands on the ground, the lid turns on its hinge.
+	static ConstructorHelpers::FObjectFinder<UStaticMesh> BodyMesh(TEXT("/Game/Neighborhood/HazardProps/SM_ParcelBox_Body.SM_ParcelBox_Body"));
+	static ConstructorHelpers::FObjectFinder<UStaticMesh> LidMesh(TEXT("/Game/Neighborhood/HazardProps/SM_ParcelBox_Lid.SM_ParcelBox_Lid"));
 
-	BoxBody = MakeCube(TEXT("BoxBody"), HazardRoot, FVector(0.0f, 0.0f, MimicBoxSize.Z * 0.5f), MimicBoxSize);
+	BoxBody = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("BoxBody"));
+	BoxBody->SetupAttachment(HazardRoot);
 	BoxBody->SetCollisionProfileName(TEXT("BlockAll"));
+	if (BodyMesh.Succeeded())
+	{
+		BoxBody->SetStaticMesh(BodyMesh.Object);
+	}
 
 	LidHinge = CreateDefaultSubobject<USceneComponent>(TEXT("LidHinge"));
 	LidHinge->SetupAttachment(HazardRoot);
 	LidHinge->SetRelativeLocation(FVector(-MimicBoxSize.X * 0.5f, 0.0f, MimicBoxSize.Z));
 
-	Lid = MakeCube(TEXT("Lid"), LidHinge, FVector(MimicBoxSize.X * 0.5f + 2.0f, 0.0f, LidThickness * 0.5f),
-		FVector(MimicBoxSize.X + 4.0f, MimicBoxSize.Y + 4.0f, LidThickness));
+	Lid = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("Lid"));
+	Lid->SetupAttachment(LidHinge);
 	Lid->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	if (LidMesh.Succeeded())
+	{
+		Lid->SetStaticMesh(LidMesh.Object);
+	}
 
-	NumberPlate = MakeCube(TEXT("NumberPlate"), HazardRoot, FVector(MimicBoxSize.X * 0.5f + 0.75f, 0.0f, MimicBoxSize.Z * 0.62f),
-		FVector(1.5f, 34.0f, 18.0f));
-	NumberPlate->SetCollisionEnabled(ECollisionEnabled::NoCollision);
-
+	// The blue plate is part of the body mesh; only the number is written here.
 	NumberText = CreateDefaultSubobject<UTextRenderComponent>(TEXT("NumberText"));
 	NumberText->SetupAttachment(HazardRoot);
-	NumberText->SetRelativeLocation(FVector(MimicBoxSize.X * 0.5f + 1.8f, 0.0f, MimicBoxSize.Z * 0.62f));
+	NumberText->SetRelativeLocation(FVector(MimicBoxSize.X * 0.5f + 2.3f, 0.0f, 50.0f));
 	NumberText->SetHorizontalAlignment(EHorizTextAligment::EHTA_Center);
 	NumberText->SetVerticalAlignment(EVerticalTextAligment::EVRTA_TextCenter);
 	NumberText->SetWorldSize(14.0f);
 	NumberText->SetTextRenderColor(FColor(245, 245, 245));
 	NumberText->SetCollisionEnabled(ECollisionEnabled::NoCollision);
-
-	if (CubeMesh.Succeeded())
-	{
-		for (UStaticMeshComponent* Mesh : {BoxBody.Get(), Lid.Get(), NumberPlate.Get()})
-		{
-			Mesh->SetStaticMesh(CubeMesh.Object);
-		}
-	}
 
 	SwallowZone = CreateDefaultSubobject<UBoxComponent>(TEXT("SwallowZone"));
 	SwallowZone->SetupAttachment(HazardRoot);
@@ -109,26 +99,7 @@ void AMimicParcelBoxHazard::BeginPlay()
 		ForceNetUpdate();
 	}
 
-	ApplyColors();
 	NumberText->SetText(HouseNumber > 0 ? UWeirdPackageGameInstance::MakeUnitPlateText(HouseNumber) : FText::GetEmpty());
-}
-
-void AMimicParcelBoxHazard::ApplyColors()
-{
-	UMaterialInterface* BaseMaterial = LoadObject<UMaterialInterface>(nullptr, TEXT("/Engine/BasicShapes/BasicShapeMaterial.BasicShapeMaterial"));
-	if (!BaseMaterial)
-	{
-		return;
-	}
-	auto Paint = [this, BaseMaterial](UStaticMeshComponent* Mesh, const FLinearColor& Color)
-	{
-		UMaterialInstanceDynamic* Material = UMaterialInstanceDynamic::Create(BaseMaterial, this);
-		Material->SetVectorParameterValue(TEXT("Color"), Color);
-		Mesh->SetMaterial(0, Material);
-	};
-	Paint(BoxBody, BoxColor);
-	Paint(Lid, BoxColor * 0.85f);
-	Paint(NumberPlate, PlateColor);
 }
 
 void AMimicParcelBoxHazard::Tick(float DeltaSeconds)

@@ -7,6 +7,7 @@
 #include "WeirdPackage/Gameplay/Interaction/Interactable.h"
 #include "HiddenTrapHazard.generated.h"
 
+class UStaticMesh;
 class AHiddenTrapHazard;
 class AWeirdPackageCharacter;
 class UBoxComponent;
@@ -78,7 +79,7 @@ public:
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Yard Hazard|Hidden Trap|Level")
 	FYardHazardLevelValue BuryDepthByLevel = FYardHazardLevelValue(0.0f, 2.0f, 3.5f);
 
-	/** Trap colour per level, from shiny steel to grass-stained (lerp 0..1 toward GrassColor). */
+	/** How grass-stained the trap is per level, from bare rusty steel (0) to grass green (1, GrassColor). */
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Yard Hazard|Hidden Trap|Level")
 	FYardHazardLevelValue CamouflageByLevel = FYardHazardLevelValue(0.0f, 0.6f, 0.9f);
 
@@ -103,7 +104,11 @@ public:
 	float PathTrapShare = 0.6f;
 
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Yard Hazard|Hidden Trap")
-	FLinearColor SteelColor = FLinearColor(0.55f, 0.56f, 0.58f);
+	TObjectPtr<UStaticMesh> BaseMesh;
+
+	/** One jaw lying open toward +Y, its pivot on the hinge line. */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Yard Hazard|Hidden Trap")
+	TObjectPtr<UStaticMesh> JawMesh;
 
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Yard Hazard|Hidden Trap")
 	FLinearColor GrassColor = FLinearColor(0.09f, 0.16f, 0.05f);
@@ -145,6 +150,8 @@ private:
 	int32 FindTrapFor(const AWeirdPackageCharacter* Character) const;
 	void RebuildVisuals();
 	void UpdateVisuals();
+	/** Puts one trap's base and jaws where its state wants them. Every tick while it holds someone. */
+	void PlaceTrapParts(int32 Index);
 	/** Every machine: holds trapped players in place and lets released ones walk again. */
 	void ApplyVictimMovement();
 

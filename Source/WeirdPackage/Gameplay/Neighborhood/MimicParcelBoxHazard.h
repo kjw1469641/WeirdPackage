@@ -49,10 +49,6 @@ public:
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Yard Hazard|Mimic Box")
 	TObjectPtr<UStaticMeshComponent> Lid;
 
-	/** Blue house number plate on the front, so the box looks like it belongs to the house. */
-	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Yard Hazard|Mimic Box")
-	TObjectPtr<UStaticMeshComponent> NumberPlate;
-
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Yard Hazard|Mimic Box")
 	TObjectPtr<UTextRenderComponent> NumberText;
 
@@ -91,12 +87,6 @@ public:
 	/** Launch velocity (box-local: X forward, Z up) of a spat-out package. */
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Yard Hazard|Mimic Box")
 	FVector SpitVelocity = FVector(250.0f, 0.0f, 200.0f);
-
-	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Yard Hazard|Mimic Box")
-	FLinearColor BoxColor = FLinearColor(0.55f, 0.36f, 0.16f);
-
-	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Yard Hazard|Mimic Box")
-	FLinearColor PlateColor = FLinearColor(0.01f, 0.08f, 0.32f);
 
 	UPROPERTY(VisibleInstanceOnly, BlueprintReadOnly, ReplicatedUsing = OnRep_PlayerNearby, Category = "Yard Hazard|Mimic Box")
 	bool bPlayerNearby = false;
@@ -173,7 +163,6 @@ private:
 	void UpdateSwallowedPackages(float DeltaSeconds);
 	void UpdateLid(float DeltaSeconds);
 	void SpitOutPackages();
-	void ApplyColors();
 	void SetManifestInParcelBox(ADeliveryPackage* Package, bool bInBox) const;
 
 	/** Chance this generated box is a mimic (FakeChanceByLevel). */

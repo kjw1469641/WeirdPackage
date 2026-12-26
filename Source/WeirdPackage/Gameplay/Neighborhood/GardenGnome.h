@@ -30,12 +30,6 @@ public:
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Garden Gnome")
 	TObjectPtr<UStaticMeshComponent> Body;
 
-	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Garden Gnome")
-	TObjectPtr<UStaticMeshComponent> Head;
-
-	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Garden Gnome")
-	TObjectPtr<UStaticMeshComponent> Hat;
-
 	/** Server: the hazard that drives this gnome. */
 	UPROPERTY(Transient)
 	TObjectPtr<AGardenOrnamentHazard> OwnerHazard;
@@ -63,7 +57,6 @@ public:
 	void MulticastKicked(AActor* Kicker);
 
 protected:
-	virtual void BeginPlay() override;
 	virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;
 
 	UPROPERTY(ReplicatedUsing = OnRep_Moving)

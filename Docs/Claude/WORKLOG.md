@@ -5,6 +5,18 @@
 
 ---
 
+## 방해 요소 실제 같은 모습 (2026-12-26 시작, Claude, **마당 소품 완료, 다음 묶음 대기, 커밋 안 함**)
+- 진우: "방해 요소들 실제같게 만들기." 묶음마다 시안 사진 → 진우가 고름 → 게임에 넣기. 순서: **마당 소품(지금)** → 비구름과 비 / 대문·전기 울타리·미로·동작 감지등 / 빌라 바닥(구멍 아래 회색 배경도) → 경비견.
+- 방식: Poly Haven(CC0) 자료와 블렌더로 만든 모형을 섞는다. 받은 자료 8개는 `E:/unreal/.wp-claude/downloads/polyhaven`(진우 허락). 아직 안 쓴 것: 젖은 바닥 표지판, 깨진 콘크리트, 철판, 칠 벗겨진 철, 낙엽.
+- **마당 소품**: 진우가 고른 것은 택배함 A 헌 나무, 잔디깎이 B 녹슨 것, 톱니 덫, 등불 든 정원 인형.
+  - 원본 `SourceArt/hazard_props/build_yard_props.py`(시안 `--shot`, 내보내기 `--export`), 가져오기 `Content/Python/run_yard_props_editor.py`(에디터 실행). 에셋 `/Game/Neighborhood/HazardProps`(재질 하나 `M_HazardProp` + `MI_Hazard_*`). 가져오기 완료.
+  - 코드: `MimicParcelBoxHazard`, `RobotMowerHazard`, `HiddenTrapHazard`, `GardenGnome`이 기본 도형 대신 이 모형을 쓴다. 크기, 충돌, 규칙은 그대로다. 덫은 레벨별 풀물(`Camouflage`)이 재질 값으로 들어간다. 이제 안 쓰는 색 값과 인형의 `Head`/`Hat`, 택배함 `NumberPlate`는 지웠다.
+  - 덫은 1.35배로 그린다(`HiddenTrapScale`, 밟는 범위 지름 70cm와 비슷). 사람을 문 동안에는 오른쪽 발목(`foot_R`)을 따라간다(`PlaceTrapParts`). 모양만이고 판정, 손잡이, 돕는 거리는 `YardLocation` 그대로다.
+  - 빌드 성공, 혼자 하는 PIE에서 확인: 뚜껑 덜컥(5도), 택배 삼키기(35도), 인형 차기와 일어서기, 덫 물림(피해 10), 잔디깎이 이동. **안 한 확인**: 2인 접속(참가자 화면), 덫에서 풀려나는 모습, 잔디깎이에 치이기. 규칙 코드는 바꾸지 않았다.
+  - 알려진 점: 덫은 난이도에 따라 2~3.5cm 묻혀서, 돌길 위에서는 사슬이 점선처럼 조금만 보인다.
+  - 사진 도구: `E:/unreal/.wp-claude/scratch/hazlook/shots.ps1 -Out <이름> -Parts props`.
+- **경비견**: Fab 무료 [Realistic Labrador](https://www.fab.com/listings/8da333bc-5ebc-47c6-a6ab-aa711a8f36d3)(스탠다드 라이선스, 동작 19개, 약 7만 삼각형이라 줄여야 함). 진우가 fbx를 받아 `E:/unreal/.wp-claude/downloads/labrador`에 넣기로 했다. 페이지에 "AI로 생성됨: 예"라고 적혀 있어 출시할 때 스토어의 AI 사용 표시를 확인해야 한다.
+
 ## 한 판 전체 점검 (2026-12-24, Claude, 진우 요청으로 Claude가 빌드, 2인 자동 시험 통과, 진우 플레이 확인 전, 커밋 완료)
 - 새 시험 `-WPAutoTest -WPFullLoop`(`Core/WeirdPackageAutoTestLoop.cpp`, 실행 `Scripts/run_looptest.ps1`, `-Round 11`이면 뒤쪽 라운드부터. 그때 `round_number` FAIL은 시험이 1라운드 기준이라 정상). 약 4~5분, 결과는 `PASS`/`FAIL`.
   - 1판: 참가자가 선반에서 상자를 꺼내 문 앞에 내려놓음(순간이동은 서버, 들기·놓기·종료·투표는 진짜 RPC). 2판: 미배달로 게임 오버, 참가자 혼자 투표(카운트다운). 3판: 한 명 쓰러짐(계속) → 모두 쓰러짐(실패). 4판: 방장이 쓰러진 채 참가자가 나감. 그 뒤 참가자 다시 참가 → 방장이 메뉴로 → 방 다시 만들기.

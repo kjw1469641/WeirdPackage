@@ -5,7 +5,6 @@
 #include "Components/StaticMeshComponent.h"
 #include "Engine/StaticMesh.h"
 #include "GardenOrnamentHazard.h"
-#include "Materials/MaterialInstanceDynamic.h"
 #include "Net/UnrealNetwork.h"
 #include "UObject/ConstructorHelpers.h"
 
@@ -16,58 +15,16 @@ AGardenGnome::AGardenGnome()
 	SetReplicateMovement(true);
 	SetNetCullDistanceSquared(FMath::Square(AYardHazard::HazardNetCullDistance));
 
-	static ConstructorHelpers::FObjectFinder<UStaticMesh> CylinderMesh(TEXT("/Engine/BasicShapes/Cylinder.Cylinder"));
-	static ConstructorHelpers::FObjectFinder<UStaticMesh> SphereMesh(TEXT("/Engine/BasicShapes/Sphere.Sphere"));
-	static ConstructorHelpers::FObjectFinder<UStaticMesh> ConeMesh(TEXT("/Engine/BasicShapes/Cone.Cone"));
-
-	// Body 36 cm wide and 40 cm tall, head 26 cm, hat 34 cm: about 90 cm overall. The actor origin is the body
-	// centre (the engine cylinder is centred), so the hazard keeps it AGardenOrnamentHazard::GnomeOriginHeight up.
+	// A 90 cm garden gnome with a lantern (진우 2026-12-26; model: Poly Haven, CC0). The mesh pivot is
+	// AGardenOrnamentHazard::GnomeOriginHeight above its feet, where the hazard keeps the actor.
+	static ConstructorHelpers::FObjectFinder<UStaticMesh> GnomeMesh(TEXT("/Game/Neighborhood/HazardProps/SM_GardenGnome.SM_GardenGnome"));
 	Body = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("Body"));
 	SetRootComponent(Body);
 	Body->SetCollisionProfileName(TEXT("BlockAll"));
 	Body->SetCanEverAffectNavigation(false);
-	if (CylinderMesh.Succeeded())
+	if (GnomeMesh.Succeeded())
 	{
-		Body->SetStaticMesh(CylinderMesh.Object);
-	}
-	Body->SetRelativeScale3D(FVector(0.36f, 0.36f, 0.4f));
-
-	// Children of the scaled body: locations are in cylinder-mesh units (height 100, centred), scales relative.
-	Head = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("Head"));
-	Head->SetupAttachment(Body);
-	Head->SetCollisionProfileName(TEXT("BlockAll"));
-	Head->SetRelativeLocation(FVector(0.0f, 0.0f, 50.0f + 13.0f / 0.4f));
-	Head->SetRelativeScale3D(FVector(0.26f / 0.36f, 0.26f / 0.36f, 0.26f / 0.4f));
-	if (SphereMesh.Succeeded())
-	{
-		Head->SetStaticMesh(SphereMesh.Object);
-	}
-
-	Hat = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("Hat"));
-	Hat->SetupAttachment(Body);
-	Hat->SetCollisionEnabled(ECollisionEnabled::NoCollision);
-	Hat->SetRelativeLocation(FVector(0.0f, 0.0f, 50.0f + (22.0f + 17.0f) / 0.4f));
-	Hat->SetRelativeScale3D(FVector(0.3f / 0.36f, 0.3f / 0.36f, 0.34f / 0.4f));
-	if (ConeMesh.Succeeded())
-	{
-		Hat->SetStaticMesh(ConeMesh.Object);
-	}
-}
-
-void AGardenGnome::BeginPlay()
-{
-	Super::BeginPlay();
-	if (UMaterialInterface* BaseMaterial = LoadObject<UMaterialInterface>(nullptr, TEXT("/Engine/BasicShapes/BasicShapeMaterial.BasicShapeMaterial")))
-	{
-		auto Paint = [this, BaseMaterial](UStaticMeshComponent* Mesh, const FLinearColor& Color)
-		{
-			UMaterialInstanceDynamic* Material = UMaterialInstanceDynamic::Create(BaseMaterial, this);
-			Material->SetVectorParameterValue(TEXT("Color"), Color);
-			Mesh->SetMaterial(0, Material);
-		};
-		Paint(Body, FLinearColor(0.05f, 0.18f, 0.45f));
-		Paint(Head, FLinearColor(0.85f, 0.62f, 0.48f));
-		Paint(Hat, FLinearColor(0.75f, 0.05f, 0.04f));
+		Body->SetStaticMesh(GnomeMesh.Object);
 	}
 }
 

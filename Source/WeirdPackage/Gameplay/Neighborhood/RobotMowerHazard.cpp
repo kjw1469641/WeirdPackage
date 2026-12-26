@@ -9,18 +9,11 @@
 #include "Engine/World.h"
 #include "EngineUtils.h"
 #include "GameFramework/PlayerController.h"
-#include "Materials/MaterialInstanceDynamic.h"
 #include "UObject/ConstructorHelpers.h"
 #include "WeirdPackage/Gameplay/Data/GameSoundSet.h"
 #include "WeirdPackage/Gameplay/DeliveryPackage.h"
 #include "WeirdPackage/Player/PlayerHealthComponent.h"
 #include "WeirdPackage/Player/WeirdPackageCharacter.h"
-
-namespace
-{
-	/** Mower blockout in cm: length (X), width (Y), height (Z). */
-	const FVector RobotMowerSize(90.0f, 65.0f, 28.0f);
-}
 
 ARobotMowerHazard::ARobotMowerHazard()
 {
@@ -31,13 +24,13 @@ ARobotMowerHazard::ARobotMowerHazard()
 	HazardRoot = CreateDefaultSubobject<USceneComponent>(TEXT("HazardRoot"));
 	SetRootComponent(HazardRoot);
 
-	static ConstructorHelpers::FObjectFinder<UStaticMesh> CubeMesh(TEXT("/Engine/BasicShapes/Cube.Cube"));
-	static ConstructorHelpers::FObjectFinder<UStaticMesh> CylinderMesh(TEXT("/Engine/BasicShapes/Cylinder.Cylinder"));
+	// Rusty mower (진우 2026-12-26), SourceArt/hazard_props: 0 = the ground under it, X = forward.
+	static ConstructorHelpers::FObjectFinder<UStaticMesh> BodyMesh(TEXT("/Game/Neighborhood/HazardProps/SM_RobotMower_Body.SM_RobotMower_Body"));
+	static ConstructorHelpers::FObjectFinder<UStaticMesh> BladeMesh(TEXT("/Game/Neighborhood/HazardProps/SM_RobotMower_Blade.SM_RobotMower_Blade"));
+	static ConstructorHelpers::FObjectFinder<UStaticMesh> LampMesh(TEXT("/Game/Neighborhood/HazardProps/SM_RobotMower_Lamp.SM_RobotMower_Lamp"));
 
 	Body = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("Body"));
 	Body->SetupAttachment(HazardRoot);
-	Body->SetRelativeLocation(FVector(0.0f, 0.0f, RobotMowerSize.Z * 0.5f + 6.0f));
-	Body->SetRelativeScale3D(RobotMowerSize / 100.0f);
 	// Players are hit by the distance check, not blocked: a blocking body would just shove them around.
 	Body->SetCollisionEnabled(ECollisionEnabled::QueryOnly);
 	Body->SetCollisionResponseToAllChannels(ECR_Ignore);
@@ -45,25 +38,20 @@ ARobotMowerHazard::ARobotMowerHazard()
 
 	Blade = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("Blade"));
 	Blade->SetupAttachment(HazardRoot);
-	Blade->SetRelativeLocation(FVector(RobotMowerSize.X * 0.25f, 0.0f, 3.0f));
-	Blade->SetRelativeScale3D(FVector(0.55f, 0.55f, 0.02f));
+	Blade->SetRelativeLocation(FVector(22.5f, 0.0f, 3.0f));
 	Blade->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 
 	WarningLight = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("WarningLight"));
 	WarningLight->SetupAttachment(HazardRoot);
-	WarningLight->SetRelativeLocation(FVector(-RobotMowerSize.X * 0.25f, 0.0f, RobotMowerSize.Z + 12.0f));
-	WarningLight->SetRelativeScale3D(FVector(0.1f, 0.1f, 0.08f));
+	WarningLight->SetRelativeLocation(FVector(-22.5f, 0.0f, 29.2f));
 	WarningLight->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 	WarningLight->SetCastShadow(false);
 
-	if (CubeMesh.Succeeded())
+	if (BodyMesh.Succeeded() && BladeMesh.Succeeded() && LampMesh.Succeeded())
 	{
-		Body->SetStaticMesh(CubeMesh.Object);
-	}
-	if (CylinderMesh.Succeeded())
-	{
-		Blade->SetStaticMesh(CylinderMesh.Object);
-		WarningLight->SetStaticMesh(CylinderMesh.Object);
+		Body->SetStaticMesh(BodyMesh.Object);
+		Blade->SetStaticMesh(BladeMesh.Object);
+		WarningLight->SetStaticMesh(LampMesh.Object);
 	}
 }
 
@@ -86,18 +74,6 @@ void ARobotMowerHazard::BeginPlay()
 	}
 	Super::BeginPlay();
 
-	if (UMaterialInterface* BaseMaterial = LoadObject<UMaterialInterface>(nullptr, TEXT("/Engine/BasicShapes/BasicShapeMaterial.BasicShapeMaterial")))
-	{
-		auto Paint = [this, BaseMaterial](UStaticMeshComponent* Mesh, const FLinearColor& Color)
-		{
-			UMaterialInstanceDynamic* Material = UMaterialInstanceDynamic::Create(BaseMaterial, this);
-			Material->SetVectorParameterValue(TEXT("Color"), Color);
-			Mesh->SetMaterial(0, Material);
-		};
-		Paint(Body, BodyColor);
-		Paint(Blade, FLinearColor(0.7f, 0.7f, 0.72f));
-		Paint(WarningLight, FLinearColor(1.0f, 0.1f, 0.02f));
-	}
 	if (UAudioComponent* Motor = UGameSoundSet::MakeLoop(this, &UGameSoundSet::MowerLoop, HazardRoot, FVector(0.0f, 0.0f, 20.0f)))
 	{
 		Motor->Play();
