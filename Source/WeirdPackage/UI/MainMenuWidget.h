@@ -10,15 +10,14 @@ class UBorder;
 class UButton;
 class UCanvasPanel;
 class UEditableTextBox;
-class UFont;
 class UTextBlock;
 class UVerticalBox;
 class UWidget;
 
 /**
- * Main menu in the "clipboard work order" look (진우 picked A, 2026-11-26), built in code: a clipboard on the left
- * with the title and four rows (방 만들기 / 참가하기 / 설정 / 나가기); the hovered row turns red with a handwritten
- * check. Joining opens a paper slip with the host address; settings opens a "coming soon" slip.
+ * Main menu, built in code (진우 picked B "큰 제목만" on 2026-12-27; it was a clipboard before): the warehouse behind, a
+ * smooth darkness on the left, the big title and four rows (방 만들기 / 참가하기 / 설정 / 나가기); the row in use lies on a
+ * paper strip. Joining opens a paper slip with the host address, settings opens the shared settings screen.
  * Hosting opens the warehouse as a listen server (the warehouse is the lobby); joining travels to ADDRESS[:port].
  */
 UCLASS()
@@ -40,12 +39,6 @@ public:
 	UPROPERTY(EditDefaultsOnly, Category = "Main Menu")
 	FString HostMap = TEXT("/Game/Maps/DeliveryTestMap");
 
-	UPROPERTY(EditDefaultsOnly, Category = "Main Menu")
-	TSoftObjectPtr<UFont> BodyFont = TSoftObjectPtr<UFont>(FSoftObjectPath(TEXT("/Game/UI/Fonts/F_NotoSansKR.F_NotoSansKR")));
-
-	UPROPERTY(EditDefaultsOnly, Category = "Main Menu")
-	TSoftObjectPtr<UFont> PenFont = TSoftObjectPtr<UFont>(FSoftObjectPath(TEXT("/Game/UI/Fonts/F_NanumPenScript.F_NanumPenScript")));
-
 protected:
 	virtual TSharedRef<SWidget> RebuildWidget() override;
 	virtual void NativeConstruct() override;
@@ -60,24 +53,22 @@ private:
 	UFUNCTION() void HandleAddressCommitted(const FText& Text, ETextCommit::Type CommitMethod);
 
 	void BuildTree();
-	UWidget* BuildClipboard();
+	UWidget* BuildRows();
 	UWidget* BuildJoinSlip();
-	UButton* MakeRow(const FText& Label);
-	UButton* MakePlainButton(UWidget* Content);
-	UTextBlock* MakeText(const FText& Text, int32 Size, const FLinearColor& Color, bool bBold = false, bool bPen = false);
 	void ShowSlip(UWidget* SlipToShow);
 	FText GetLocalAddressText() const;
 
-	UPROPERTY(Transient) TObjectPtr<UFont> LoadedBodyFont;
-	UPROPERTY(Transient) TObjectPtr<UFont> LoadedPenFont;
 	UPROPERTY(Transient) TArray<TObjectPtr<UButton>> RowButtons;
 	UPROPERTY(Transient) TArray<TObjectPtr<UTextBlock>> RowTexts;
-	UPROPERTY(Transient) TArray<TObjectPtr<UTextBlock>> RowChecks;
+	UPROPERTY(Transient) TArray<TObjectPtr<UWidget>> RowStrips;
 	UPROPERTY(Transient) TObjectPtr<UWidget> JoinSlip;
 	UPROPERTY(Transient) TObjectPtr<class USettingsPanelWidget> SettingsPanel;
 	UPROPERTY(Transient) TObjectPtr<UEditableTextBox> AddressBox;
 	UPROPERTY(Transient) TObjectPtr<UTextBlock> JoinStatus;
 
-	/** Row that stays checked (the open slip), or INDEX_NONE. */
+	/** Row that stays marked (the open slip), or INDEX_NONE. */
 	int32 SelectedRow = INDEX_NONE;
+	int32 LastHoveredRow = 0;
+	/** Text scale the tree was built with. */
+	float BuiltTextScale = 1.0f;
 };

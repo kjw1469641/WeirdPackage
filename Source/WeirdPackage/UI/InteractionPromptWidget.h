@@ -22,10 +22,6 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "Interaction")
 	void SetPromptText(const FText& NewPromptText);
 
-	/** Font of the code-built tape. */
-	UPROPERTY(EditDefaultsOnly, Category = "Interaction")
-	TSoftObjectPtr<UFont> TapeFont = TSoftObjectPtr<UFont>(FSoftObjectPath(TEXT("/Game/UI/Fonts/F_NotoSansKR.F_NotoSansKR")));
-
 protected:
 	virtual TSharedRef<SWidget> RebuildWidget() override;
 
@@ -35,4 +31,5 @@ protected:
 
 private:
 	FText PendingPromptText;
+	bool bCodeBuilt = false;
 };

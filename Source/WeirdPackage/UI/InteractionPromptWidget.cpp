@@ -5,7 +5,7 @@
 #include "Blueprint/WidgetTree.h"
 #include "Components/Border.h"
 #include "Components/TextBlock.h"
-#include "Engine/Font.h"
+#include "WeirdPackage/UI/PaperWidgetStyle.h"
 
 void UInteractionPromptWidget::SetPromptText(const FText& NewPromptText)
 {
@@ -13,6 +13,10 @@ void UInteractionPromptWidget::SetPromptText(const FText& NewPromptText)
 	if (TXT_PromptText)
 	{
 		TXT_PromptText->SetText(NewPromptText);
+		if (bCodeBuilt)
+		{
+			TXT_PromptText->SetFont(PaperStyle::ScaledFont(29, true));
+		}
 	}
 }
 
@@ -28,17 +32,8 @@ TSharedRef<SWidget> UInteractionPromptWidget::RebuildWidget()
 		WidgetTree->RootWidget = Tape;
 
 		TXT_PromptText = WidgetTree->ConstructWidget<UTextBlock>(UTextBlock::StaticClass(), TEXT("TXT_PromptText"));
-		FSlateFontInfo Font = TXT_PromptText->GetFont();
-		if (UFont* LoadedFont = TapeFont.LoadSynchronous())
-		{
-			Font = FSlateFontInfo(LoadedFont, 22, TEXT("Bold"));
-		}
-		else
-		{
-			Font.Size = 22;
-			Font.TypefaceFontName = TEXT("Bold");
-		}
-		TXT_PromptText->SetFont(Font);
+		bCodeBuilt = true;
+		TXT_PromptText->SetFont(PaperStyle::ScaledFont(29, true));
 		TXT_PromptText->SetColorAndOpacity(FSlateColor(FLinearColor::FromSRGBColor(FColor(43, 38, 32))));
 		TXT_PromptText->SetText(PendingPromptText);
 		Tape->SetContent(TXT_PromptText);

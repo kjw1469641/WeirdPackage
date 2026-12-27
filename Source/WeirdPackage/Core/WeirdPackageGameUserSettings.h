@@ -44,6 +44,9 @@ public:
 
 	UPROPERTY(Config) bool bInvertMouseY = false;
 
+	/** 글씨 크기 of every UI screen: 0 보통, 1 크게, 2 아주 크게 (PaperStyle::TextSizeScales). */
+	UPROPERTY(Config) int32 TextSize = 0;
+
 	/** Shown to the other players; empty = the computer name. */
 	UPROPERTY(Config) FString PlayerName;
 

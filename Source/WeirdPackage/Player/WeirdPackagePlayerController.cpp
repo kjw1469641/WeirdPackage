@@ -332,9 +332,26 @@ void AWeirdPackagePlayerController::OpenSettingsPanel()
 	SettingsPanelWidget = CreateWidget<USettingsPanelWidget>(this, USettingsPanelWidget::StaticClass());
 	if (SettingsPanelWidget)
 	{
-		SettingsPanelWidget->OnClosed = [this]() { SettingsPanelWidget = nullptr; };
+		// The settings have their own title in the same place, so the pause menu steps back while they are open.
+		if (PauseMenuWidget)
+		{
+			PauseMenuWidget->SetVisibility(ESlateVisibility::Hidden);
+		}
+		SettingsPanelWidget->OnClosed = [this]()
+		{
+			SettingsPanelWidget = nullptr;
+			if (PauseMenuWidget)
+			{
+				PauseMenuWidget->SetVisibility(ESlateVisibility::Visible);
+			}
+		};
 		SettingsPanelWidget->AddToViewport(60);
 	}
+}
+
+bool AWeirdPackagePlayerController::IsFullScreenMenuOpen() const
+{
+	return PauseMenuWidget || SettingsPanelWidget || ShopCatalogWidget || (DeliveryJournalWidget && DeliveryJournalWidget->IsJournalOpen());
 }
 
 void AWeirdPackagePlayerController::RestoreGameplayInput()
@@ -2075,11 +2092,18 @@ void AWeirdPackagePlayerController::RunPauseShotStep()
 	case 4:
 		if (SettingsPanelWidget)
 		{
-			SettingsPanelWidget->ScrollToKeys();
+			SettingsPanelWidget->ShowCategory(4);
 		}
 		break;
 	case 5: Shot(TEXT("pause_settings_keys")); break;
 	case 6:
+		if (SettingsPanelWidget)
+		{
+			SettingsPanelWidget->ShowCategory(5);
+		}
+		break;
+	case 7: Shot(TEXT("pause_settings_text")); break;
+	case 8:
 		// The engine saves the settings when it quits: put the test keys back so they never reach the ini.
 		if (FParse::Param(FCommandLine::Get(), TEXT("WPKeyTest")))
 		{

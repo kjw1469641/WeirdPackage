@@ -11,11 +11,19 @@
 #include "Components/HorizontalBoxSlot.h"
 #include "Components/SizeBox.h"
 #include "Components/TextBlock.h"
+#include "Components/Overlay.h"
+#include "Components/OverlaySlot.h"
 #include "Engine/Font.h"
+#include "Styling/SlateTypes.h"
+#include "Widgets/SWidget.h"
 
 /**
  * Pieces of the paper UI (HUD, menu, journal) for widgets built in code: colours, paper, outlined boxes, shadows,
  * rules and texts in the project fonts. Sizes are in 1080p UI units.
+ *
+ * Look since 2026-12-27 (진우 picked B "큰 제목만"): menus have no board, only a big cream title and rows on a dark
+ * fade; the row in use lies on a paper strip. Lists and forms lie on one paper sheet. The pictures (paper, soft shadow,
+ * fade, stamp ring) are in /Game/UI/Paper. Text made with ScaledText / ScaledFont follows the 글씨 크기 setting.
  */
 namespace PaperStyle
 {
@@ -134,4 +142,59 @@ namespace PaperStyle
 		}
 		return Button;
 	}
+
+	// ---- B look (2026-12-27); the functions are in PaperWidgetStyle.cpp ----
+
+	inline const FLinearColor Cream = FLinearColor::FromSRGBColor(FColor(243, 236, 216));
+	inline const FLinearColor SoftInk = FLinearColor::FromSRGBColor(FColor(92, 83, 70));
+	inline const FLinearColor DeepRed = FLinearColor::FromSRGBColor(FColor(185, 47, 38));
+	inline const FLinearColor BarBlue = FLinearColor::FromSRGBColor(FColor(56, 97, 140));
+	inline const FLinearColor SheetRule = FLinearColor::FromSRGBColor(FColor(211, 196, 157));
+
+	/** 글씨 크기 choices: 0 보통, 1 크게, 2 아주 크게. */
+	inline constexpr float TextSizeScales[] = {1.0f, 1.2f, 1.4f};
+	/** Scale of the saved 글씨 크기 setting ("-WPTextSize=N" overrides it for pictures). */
+	float TextScale();
+	/** Smallest text on any of these screens, in 1080p pixels before the text scale (진우: "작은 글씨 키우기"). */
+	inline constexpr int32 SmallestText = 24;
+	inline int32 FontSize(int32 Size) { return FMath::RoundToInt32(FMath::Max(Size, SmallestText) * TextScale()); }
+	/** Project font this many 1080p pixels high (Slate itself counts in points: 1 pt = 1.33 px). No text scale. */
+	FSlateFontInfo RawFont(int32 Size, bool bBold = false, bool bPen = false);
+	/** Project font in the player's text size. */
+	inline FSlateFontInfo ScaledFont(int32 Size, bool bBold = false, bool bPen = false) { return RawFont(FontSize(Size), bBold, bPen); }
+
+	const FSlateBrush* PaperBrush();
+	const FSlateBrush* ShadowBrush();
+	/** Darkness from the left edge, gone at about two thirds of the width. */
+	const FSlateBrush* FadeBrush();
+	/** Even darkness behind settings, journal and shop. */
+	const FSlateBrush* NightBrush();
+	const FSlateBrush* StampRingBrush();
+	/** Room the soft shadow takes round a sheet: subtract it when placing a sheet at an exact spot. */
+	inline FMargin ShadowPadding() { return FMargin(14.0f, 10.0f, 26.0f, 34.0f); }
+
+	// UMG pieces
+	UTextBlock* ScaledText(UWidgetTree* Tree, const FText& Value, int32 Size, const FLinearColor& Color, bool bBold = false, bool bPen = false);
+	UBorder* BrushBox(UWidgetTree* Tree, const FSlateBrush* Brush, const FMargin& Inner = FMargin(0.0f));
+	/** Content on paper with a soft shadow. */
+	UWidget* Sheet(UWidgetTree* Tree, UWidget* Content, const FMargin& Inner);
+	/** Red ink ring with handwriting in it (the text block is made by the caller, so it can change). */
+	UWidget* Stamp(UWidgetTree* Tree, UTextBlock* Writing, float Size, float Angle);
+	/** One menu row: cream text, or red text on a paper strip once marked (MarkRow). */
+	UButton* MenuRow(UWidgetTree* Tree, const FText& Label, int32 Size, TObjectPtr<UTextBlock>& OutText, TObjectPtr<UWidget>& OutStrip);
+	void MarkRow(UButton* Button, UTextBlock* RowText, UWidget* Strip, bool bMarked, bool bHovered);
+
+	// Slate pieces
+	const FButtonStyle& BareButton();
+	/** Outlined paper button that reddens under the mouse. */
+	const FButtonStyle& InkButton();
+	const FSliderStyle& InkSlider();
+	FEditableTextBoxStyle InkTextBox(int32 Size);
+	TSharedRef<SWidget> SlateSheet(TSharedRef<SWidget> Content, const FMargin& Inner);
+	/** Same row as MenuRow. IsMarked gets whether the mouse is on the row. */
+	TSharedRef<SWidget> SlateMenuRow(const FText& Label, int32 Size, TFunction<bool(bool)> IsMarked, TFunction<void()> OnClick, const FText& Note = FText::GetEmpty());
+	/** 0 red (the main action), 1 paper, 2 outline only (on the dark). */
+	TSharedRef<SWidget> SlateFaceButton(const FText& Label, int32 Face, TFunction<void()> OnClick);
+	/** Full-screen page: dark background, big title and rows on the left, Page on a paper sheet on the right, Footer under it. */
+	TSharedRef<SWidget> SlateScreen(const FText& Title, TAttribute<FText> Sub, TSharedRef<SWidget> Rows, TSharedRef<SWidget> Page, TSharedRef<SWidget> Footer, float SheetHeight);
 }

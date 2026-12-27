@@ -24,6 +24,7 @@ void UWeirdPackageGameUserSettings::SetToDefaults()
 	MasterVolume = 1.0f;
 	MouseSensitivity = 1.0f;
 	bInvertMouseY = false;
+	TextSize = 0;
 	KeyOverrides.Reset();
 }
 

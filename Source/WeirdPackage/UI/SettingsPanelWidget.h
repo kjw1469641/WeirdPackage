@@ -9,13 +9,12 @@
 #include "InputCoreTypes.h"
 #include "SettingsPanelWidget.generated.h"
 
-class UFont;
-
 /**
- * Settings window in the paper look, used by the main menu and the pause menu (진우 2026-11-26: "싹 다 만들어줘").
- * Screen: window mode, resolution, quality, frame limit, vsync, brightness, field of view. Sound: master volume.
- * Controls: mouse sensitivity, invert Y, rebindable keys (click a key, press the new one; a key in use swaps). Game: name. Edits stay here until 적용 (apply + save);
- * 기본값 resets the edits, 닫기 drops them. Built directly in Slate (selectors and sliders need many callbacks).
+ * Settings screen used by the main menu and the pause menu. Six categories on the left (진우 2026-12-27: "설정 창은 더
+ * 세분화해서 깔끔하게"), one short page each on the paper sheet: 화면 (window mode, resolution, frame limit, vsync), 그래픽
+ * (quality, brightness, field of view), 소리 (master volume), 마우스 (sensitivity, invert Y), 키 (click a key, press the new
+ * one; a key in use swaps), 글씨 · 이름 (text size of every screen with a sample, player name). Edits stay here until
+ * 적용 (apply + save); 기본값 resets the edits, 닫기 drops them. Built directly in Slate (many callbacks).
  */
 UCLASS()
 class WEIRDPACKAGE_API USettingsPanelWidget : public UUserWidget
@@ -28,14 +27,12 @@ public:
 
 	void ClosePanel();
 
-	/** Scrolls down to the key list (the auto test's picture). */
-	void ScrollToKeys();
-
-	UPROPERTY(EditDefaultsOnly, Category = "Settings")
-	TSoftObjectPtr<UFont> BodyFont = TSoftObjectPtr<UFont>(FSoftObjectPath(TEXT("/Game/UI/Fonts/F_NotoSansKR.F_NotoSansKR")));
+	/** 0 화면, 1 그래픽, 2 소리, 3 마우스, 4 키, 5 글씨 · 이름. */
+	void ShowCategory(int32 Index);
 
 protected:
 	virtual TSharedRef<SWidget> RebuildWidget() override;
+	virtual void NativeTick(const FGeometry& MyGeometry, float InDeltaTime) override;
 	/** While a key row waits for a key: the next key or mouse button press becomes that row's key (Esc cancels). */
 	virtual FReply NativeOnPreviewKeyDown(const FGeometry& InGeometry, const FKeyEvent& InKeyEvent) override;
 	virtual FReply NativeOnPreviewMouseButtonDown(const FGeometry& InGeometry, const FPointerEvent& InMouseEvent) override;
@@ -54,6 +51,8 @@ private:
 		float MasterVolume = 1.0f;
 		float MouseSensitivity = 1.0f;
 		bool bInvertY = false;
+		/** 0 보통, 1 크게, 2 아주 크게. */
+		int32 TextSize = 0;
 		FString PlayerName;
 		/** Every rebindable key (WPKeyBindings::All), by binding id. */
 		TMap<FName, FKey> Keys;
@@ -62,9 +61,13 @@ private:
 	void LoadPending();
 	void ApplyPending();
 	void ResetToDefaults();
-	FSlateFontInfo MakeFont(int32 Size, bool bBold = false) const;
 
-	TSharedRef<SWidget> MakeHeading(const FText& Text) const;
+	TSharedRef<SWidget> BuildPanel();
+	TSharedRef<SWidget> BuildPage();
+	TSharedRef<SWidget> MakeKeyPage();
+	TSharedRef<SWidget> MakeTextSizePage();
+	/** Label on the left, control on the right, a thin rule under them. */
+	TSharedRef<SWidget> MakeRow(const FText& Label, TSharedRef<SWidget> Control) const;
 	TSharedRef<SWidget> MakeSelectorRow(const FText& Label, TFunction<FText()> ValueText, TFunction<void(int32)> Step);
 	TSharedRef<SWidget> MakeSliderRow(const FText& Label, float Min, float Max, float* Value, TFunction<FText()> ValueText);
 	TSharedRef<SWidget> MakeTextRow(const FText& Label, FString* Value);
@@ -75,25 +78,21 @@ private:
 
 	/** The key row waiting for a key press, or none. */
 	FName CapturingKeyId;
-	TSharedRef<SWidget> MakeTextButton(const FText& Label, const FSlateBrush* Face, const FLinearColor& TextColor, TFunction<void()> OnClick);
-
-	UPROPERTY(Transient)
-	TObjectPtr<UFont> LoadedBodyFont;
 
 	FPending Pending;
 	TArray<FIntPoint> Resolutions;
 	FText StatusText;
 
-	FSlateBrush DimBrush;
-	FSlateBrush PaperBrush;
-	FSlateBrush ShadowBrush;
+	int32 Category = 0;
+	bool bRebuildPending = false;
+
 	FSlateBrush RuleBrush;
 	FSlateBrush RedBrush;
-	FSlateBrush InkBrush;
 	FSlateBrush ClearBrush;
-	FButtonStyle PlainButton;
+	FSlateBrush SampleBrush;
 	FButtonStyle StepButton;
+	FEditableTextBoxStyle NameBox;
 
-	TSharedPtr<SWidget> PanelRoot;
-	TSharedPtr<class SScrollBox> ScrollBox;
+	TSharedPtr<class SBox> PanelBox;
+	TSharedPtr<class SBox> PageBox;
 };

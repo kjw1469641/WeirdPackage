@@ -5,6 +5,17 @@
 
 ---
 
+## HUD·메뉴 다듬기 (2026-12-27, Claude, 진우 요청으로 Claude가 빌드 2회, 화면 촬영·2인 자동 플레이 통과, 진우 플레이 확인 전, 커밋 완료)
+- 진우가 고른 것: 색과 재질은 B, 배송표는 A 모양, 체력·도구는 C 모양, 메뉴는 "B 큰 제목만". "이대로 넣고 추후 세부적인건 차차 고치는걸로 하자". 일지 `Docs/DevLog/2026-12-27_ui-look.md`.
+- 공용 조각은 `UI/PaperWidgetStyle.h/.cpp`. 새 화면은 `ScaledText`/`ScaledFont`(크기는 1080p **픽셀**, 최소 24, 설정의 글씨 크기를 따름), `Sheet`, `MenuRow`, `SlateScreen`을 쓴다. 옛 `Text()`는 포인트 단위이고 창고 TV와 간판만 쓴다(글씨 크기 설정을 따르면 안 됨).
+- 새 설정 `TextSize`(0 보통, 1 크게 1.2배, 2 아주 크게 1.4배). 화면들은 크기가 바뀌면 스스로 다시 만든다. 사진용 `-WPTextSize=N`.
+- 설정 창은 여섯 갈래(`ShowCategory(0~5)`). HUD는 `IsFullScreenMenuOpen()`이면 숨는다. 상자 테두리는 투명도를 따르지 않으니 `Visibility`나 브러시로 끈다.
+- 그림: `SourceArt/ui_paper/build_ui_textures.py` → `Content/Python/run_ui_paper_textures_editor.py`(약 6분) → `/Game/UI/Paper`. C++가 경로로 불러오므로 **패키징할 때 쿠킹 목록에 `/Game/UI`를 넣어야 한다**(글꼴도 같음).
+- 상호작용 테이프는 글씨 길이에 맞춰 늘어난다(`SetDrawAtDesiredSize`). 사진에는 안 찍혔다.
+- **안 한 확인**: 마우스로 직접 누르기(설정 적용, 키 바꾸기), 도구 사용 알림, 기절 표시, 노란 안내 테이프.
+- 남은 작은 것: 아주 큰 글씨에서 영수증이 배송표 모서리를 조금 가린다. 기울어진 도감 종이의 가는 줄이 끊겨 보인다. `ReplaceKeyLabels`는 두 키를 서로 맞바꾸면 안내 글의 키가 틀리게 나올 수 있다(예전부터, 도구 종이는 해당 없음).
+- 사진 도구: `E:/unreal/.wp-claude/scratch/ui_shots.ps1 -Out <폴더> -Runs 'menu,pause,journal,loop' -Extra '-WPTextSize=2'`(전부 약 5분).
+
 ## 방해 요소 실제 같은 모습 (2026-12-26 시작, Claude, **마당 소품과 비구름 완료(커밋 완료), 대문·미로·감지 센서 완료(커밋 완료), 빌라 바닥 완료(커밋 완료), 경비견 완료(커밋 완료), 진우 플레이 확인 전**)
 - 진우: "방해 요소들 실제같게 만들기." 묶음마다 시안 사진 → 진우가 고름 → 게임에 넣기. 순서: 마당 소품(완료) → 비구름과 비(완료) → 대문·생울타리 미로·감지 센서(완료, 전기 울타리는 뺌) → 빌라 바닥(완료) → 경비견(완료). 다섯 묶음이 모두 끝났다.
 - 방식: Poly Haven(CC0) 자료와 블렌더로 만든 모형을 섞는다. 받은 자료 8개는 `E:/unreal/.wp-claude/downloads/polyhaven`(진우 허락). 아직 안 쓴 것: 젖은 바닥 표지판, 깨진 콘크리트, 철판, 칠 벗겨진 철, 낙엽.

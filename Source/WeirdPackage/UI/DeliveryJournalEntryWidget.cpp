@@ -11,7 +11,7 @@
 #include "WeirdPackage/UI/PaperWidgetStyle.h"
 
 // 구분, 받는 분, 주소, 외부 표기, 상태.
-const float UDeliveryJournalEntryWidget::ColumnFill[5] = {0.09f, 0.15f, 0.21f, 0.35f, 0.20f};
+const float UDeliveryJournalEntryWidget::ColumnFill[5] = {0.11f, 0.17f, 0.24f, 0.25f, 0.23f};
 
 void UDeliveryJournalEntryWidget::SetManifestEntry(const FDeliveryManifestEntry& Entry)
 {
@@ -28,16 +28,16 @@ TSharedRef<SWidget> UDeliveryJournalEntryWidget::RebuildWidget()
 		UVerticalBox* Root = WidgetTree->ConstructWidget<UVerticalBox>(UVerticalBox::StaticClass(), TEXT("Row"));
 		WidgetTree->RootWidget = Root;
 		UHorizontalBox* Columns = WidgetTree->ConstructWidget<UHorizontalBox>(UHorizontalBox::StaticClass());
-		TXT_OrderType = Text(WidgetTree, FText::GetEmpty(), 24, Red, true);
-		TXT_Recipient = Text(WidgetTree, FText::GetEmpty(), 24, Ink);
-		TXT_Address = Text(WidgetTree, FText::GetEmpty(), 24, Ink);
-		TXT_ExteriorLabel = Text(WidgetTree, FText::GetEmpty(), 22, Ink);
+		TXT_OrderType = ScaledText(WidgetTree, FText::GetEmpty(), 31, DeepRed, true);
+		TXT_Recipient = ScaledText(WidgetTree, FText::GetEmpty(), 31, Ink);
+		TXT_Address = ScaledText(WidgetTree, FText::GetEmpty(), 31, Ink, true);
+		TXT_ExteriorLabel = ScaledText(WidgetTree, FText::GetEmpty(), 28, Ink);
 		TXT_ExteriorLabel->SetAutoWrapText(true);
-		TXT_Status = Text(WidgetTree, FText::GetEmpty(), 20, Grey, true);
+		TXT_Status = ScaledText(WidgetTree, FText::GetEmpty(), 26, Grey, true);
 		BDR_StatusStamp = Outlined(WidgetTree, FLinearColor(0, 0, 0, 0), 8.0f, Grey, 3.0f);
 		BDR_StatusStamp->SetPadding(FMargin(12.0f, 2.0f));
 		BDR_StatusStamp->SetContent(TXT_Status);
-		BDR_StatusStamp->SetRenderTransformAngle(-6.0f);
+		BDR_StatusStamp->SetRenderTransformAngle(-3.0f);
 		UWidget* Cells[5] = {TXT_OrderType, TXT_Recipient, TXT_Address, TXT_ExteriorLabel, BDR_StatusStamp};
 		for (int32 Index = 0; Index < 5; ++Index)
 		{
@@ -55,7 +55,7 @@ TSharedRef<SWidget> UDeliveryJournalEntryWidget::RebuildWidget()
 		{
 			ColumnsSlot->SetPadding(FMargin(0.0f, 13.0f));
 		}
-		Root->AddChildToVerticalBox(HLine(WidgetTree, Rule, 2.0f));
+		Root->AddChildToVerticalBox(HLine(WidgetTree, SheetRule, 2.0f));
 	}
 	TSharedRef<SWidget> Built = Super::RebuildWidget();
 	ApplyEntry();
@@ -124,7 +124,7 @@ void UDeliveryJournalEntryWidget::ApplyEntry()
 	{
 		// Ledger row: type and status in their own cells, finished rows faded.
 		TXT_OrderType->SetText(OrderType);
-		TXT_OrderType->SetColorAndOpacity(FSlateColor(Entry.bRequired ? PaperStyle::Red : PaperStyle::Blue));
+		TXT_OrderType->SetColorAndOpacity(FSlateColor(Entry.bRequired ? PaperStyle::DeepRed : PaperStyle::Blue));
 		if (TXT_Status)
 		{
 			TXT_Status->SetText(Status);

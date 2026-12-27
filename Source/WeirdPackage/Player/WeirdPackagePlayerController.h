@@ -73,6 +73,9 @@ public:
 
 	void CloseShopCatalog();
 
+	/** Pause menu, settings, shop catalog or journal (they cover the whole screen, so the HUD hides). */
+	bool IsFullScreenMenuOpen() const;
+
 protected:
 	UFUNCTION(Server, Reliable)
 	void ServerOrderShopItem(AShopCatalogTerminal* Terminal, UShopItemDefinition* Item, int32 ColorIndex);

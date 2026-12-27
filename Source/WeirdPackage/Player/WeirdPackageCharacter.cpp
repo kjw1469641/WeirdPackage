@@ -81,6 +81,8 @@ AWeirdPackageCharacter::AWeirdPackageCharacter(const FObjectInitializer& ObjectI
 	InteractionPromptWidget->SetupAttachment(GetRootComponent());
 	InteractionPromptWidget->SetWidgetSpace(EWidgetSpace::Screen);
 	InteractionPromptWidget->SetDrawSize(FVector2D(150.0f, 42.0f));
+	// The tape is as long as its text, also with a bigger text size in the settings.
+	InteractionPromptWidget->SetDrawAtDesiredSize(true);
 	InteractionPromptWidget->SetVisibility(false);
 	Flashlight = CreateDefaultSubobject<USpotLightComponent>(TEXT("Flashlight"));
 	Flashlight->SetupAttachment(GetRootComponent());

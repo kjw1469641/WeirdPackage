@@ -36,4 +36,14 @@ protected:
 
 	UFUNCTION()
 	void HandleCancelClicked();
+
+private:
+	void BuildTree(class UOverlay* Root);
+	void BindButtons();
+
+	/** Root of the code-built slip; null when a widget blueprint is used. */
+	UPROPERTY(Transient)
+	TObjectPtr<class UOverlay> CodeRoot;
+	/** Text scale the slip was built with. */
+	float BuiltTextScale = 1.0f;
 };

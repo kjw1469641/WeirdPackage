@@ -22,6 +22,8 @@
 #include "WeirdPackage/Player/CourierStatsComponent.h"
 #include "WeirdPackage/Core/KeyBindings.h"
 #include "WeirdPackage/Player/WeirdPackageCharacter.h"
+#include "WeirdPackage/Player/WeirdPackagePlayerController.h"
+#include "WeirdPackage/UI/PaperWidgetStyle.h"
 #include "WeirdPackage/UI/ViewModels/DeliveryHUDViewModel.h"
 
 #define LOCTEXT_NAMESPACE "DeliveryPaperHUD"
@@ -37,10 +39,8 @@ namespace PaperHUD
 	const FLinearColor StampRed = FLinearColor::FromSRGBColor(FColor(200, 53, 44));
 	const FLinearColor StickerRed = FLinearColor::FromSRGBColor(FColor(226, 64, 47));
 	const FLinearColor Black = FLinearColor::FromSRGBColor(FColor(17, 17, 17));
-	const FLinearColor Shadow = FLinearColor(0.0f, 0.0f, 0.0f, 0.28f);
 	const FLinearColor Clear = FLinearColor(0.0f, 0.0f, 0.0f, 0.0f);
-	constexpr int32 HealthBlockCount = 5;
-	constexpr int32 StaminaBlockCount = 10;
+	const FLinearColor SoftNotice = FLinearColor::FromSRGBColor(FColor(92, 83, 70));
 }
 
 void UDeliveryPaperHUDWidget::SetViewModel(UDeliveryHUDViewModel* InViewModel)
@@ -52,8 +52,6 @@ TSharedRef<SWidget> UDeliveryPaperHUDWidget::RebuildWidget()
 {
 	if (WidgetTree && !WidgetTree->RootWidget)
 	{
-		LoadedBodyFont = BodyFont.LoadSynchronous();
-		LoadedPenFont = PenFont.LoadSynchronous();
 		BuildTree();
 	}
 	return Super::RebuildWidget();
@@ -61,25 +59,7 @@ TSharedRef<SWidget> UDeliveryPaperHUDWidget::RebuildWidget()
 
 UTextBlock* UDeliveryPaperHUDWidget::MakeText(const FText& Text, int32 Size, const FLinearColor& Color, bool bBold, bool bPen)
 {
-	UTextBlock* Block = WidgetTree->ConstructWidget<UTextBlock>(UTextBlock::StaticClass());
-	FSlateFontInfo Font = Block->GetFont();
-	if (bPen && LoadedPenFont)
-	{
-		Font = FSlateFontInfo(LoadedPenFont, Size, TEXT("Regular"));
-	}
-	else if (LoadedBodyFont)
-	{
-		Font = FSlateFontInfo(LoadedBodyFont, Size, bBold ? TEXT("Bold") : TEXT("Regular"));
-	}
-	else
-	{
-		Font.Size = Size;
-		Font.TypefaceFontName = bBold ? FName(TEXT("Bold")) : FName(TEXT("Regular"));
-	}
-	Block->SetFont(Font);
-	Block->SetColorAndOpacity(FSlateColor(Color));
-	Block->SetText(Text);
-	return Block;
+	return PaperStyle::ScaledText(WidgetTree, Text, Size, Color, bBold, bPen);
 }
 
 UBorder* UDeliveryPaperHUDWidget::MakePaper(const FLinearColor& Color, const FMargin& PaperPadding)
@@ -93,13 +73,18 @@ UBorder* UDeliveryPaperHUDWidget::MakePaper(const FLinearColor& Color, const FMa
 UBorder* UDeliveryPaperHUDWidget::MakeOutlineBox(const FLinearColor& Fill, const FLinearColor& Outline, float Width, float Radius)
 {
 	UBorder* Box = WidgetTree->ConstructWidget<UBorder>(UBorder::StaticClass());
+	Box->SetBrush(OutlineBrush(Fill, Outline, Width, Radius));
+	return Box;
+}
+
+FSlateBrush UDeliveryPaperHUDWidget::OutlineBrush(const FLinearColor& Fill, const FLinearColor& Outline, float Width, float Radius)
+{
 	FSlateBrush Brush;
 	Brush.DrawAs = ESlateBrushDrawType::RoundedBox;
 	Brush.TintColor = FSlateColor(Fill);
 	Brush.OutlineSettings = FSlateBrushOutlineSettings(FVector4(Radius, Radius, Radius, Radius), FSlateColor(Outline), Width);
 	Brush.OutlineSettings.RoundingType = Radius > 0.0f ? ESlateBrushRoundingType::HalfHeightRadius : ESlateBrushRoundingType::FixedRadius;
-	Box->SetBrush(Brush);
-	return Box;
+	return Brush;
 }
 
 UWidget* UDeliveryPaperHUDWidget::MakeLine(const FLinearColor& Color, float Thickness)
@@ -110,16 +95,6 @@ UWidget* UDeliveryPaperHUDWidget::MakeLine(const FLinearColor& Color, float Thic
 	Line->SetBrushColor(Color);
 	Size->SetContent(Line);
 	return Size;
-}
-
-/** Wraps a paper widget in a flat drop shadow (down right), like a slip lying on the screen. */
-static UWidget* WithShadow(UWidgetTree* Tree, UWidget* Content)
-{
-	UBorder* ShadowBorder = Tree->ConstructWidget<UBorder>(UBorder::StaticClass());
-	ShadowBorder->SetBrushColor(PaperHUD::Shadow);
-	ShadowBorder->SetPadding(FMargin(0.0f, 0.0f, 5.0f, 6.0f));
-	ShadowBorder->SetContent(Content);
-	return ShadowBorder;
 }
 
 /** A dashed rule made of short blocks. */
@@ -147,8 +122,17 @@ void UDeliveryPaperHUDWidget::BuildTree()
 	UCanvasPanel* Root = WidgetTree->ConstructWidget<UCanvasPanel>(UCanvasPanel::StaticClass(), TEXT("Root"));
 	Root->SetVisibility(ESlateVisibility::HitTestInvisible);
 	WidgetTree->RootWidget = Root;
+	BuildParts(Root);
+}
+
+void UDeliveryPaperHUDWidget::BuildParts(UCanvasPanel* Root)
+{
+	BuiltTextScale = PaperStyle::TextScale();
+	Tools.Reset();
+	LabelPackage.Reset();
 	BuildSlip(Root);
 	BuildHealth(Root);
+	BuildTools(Root);
 	BuildLabel(Root);
 	BuildReceipt(Root);
 }
@@ -156,183 +140,215 @@ void UDeliveryPaperHUDWidget::BuildTree()
 void UDeliveryPaperHUDWidget::BuildSlip(UCanvasPanel* Root)
 {
 	using namespace PaperHUD;
-	UBorder* Slip = MakePaper(Paper, FMargin(22.0f, 18.0f, 30.0f, 22.0f));
-	USizeBox* Width = WidgetTree->ConstructWidget<USizeBox>(USizeBox::StaticClass());
-	Width->SetWidthOverride(380.0f);
-	Width->SetContent(Slip);
-
+	const float S = BuiltTextScale;
 	UVerticalBox* Lines = WidgetTree->ConstructWidget<UVerticalBox>(UVerticalBox::StaticClass());
-	Slip->SetContent(Lines);
-	SlipTitle = MakeText(LOCTEXT("SlipTitle", "오늘의 배송"), 17, FadedInk, true);
+	SlipTitle = MakeText(LOCTEXT("SlipTitle", "오늘의 배송"), 24, Ink, true);
 	Lines->AddChildToVerticalBox(SlipTitle);
-	if (UVerticalBoxSlot* DashSlot = Lines->AddChildToVerticalBox(MakeDashed(WidgetTree, Dash, 18)))
+	if (UVerticalBoxSlot* DashSlot = Lines->AddChildToVerticalBox(MakeDashed(WidgetTree, Dash, FMath::FloorToInt32(340.0f * S / 15.0f))))
 	{
-		DashSlot->SetPadding(FMargin(0.0f, 8.0f, 0.0f, 10.0f));
+		DashSlot->SetPadding(FMargin(0.0f, 6.0f, 0.0f, 6.0f));
 	}
 
-	const auto AddCheckRow = [this, Lines](TObjectPtr<UBorder>& OutBox, TObjectPtr<UTextBlock>& OutText)
+	const auto AddCheckRow = [this, Lines, S](TObjectPtr<UTextBlock>& OutCheck, TObjectPtr<UTextBlock>& OutText)
 	{
 		UHorizontalBox* Row = WidgetTree->ConstructWidget<UHorizontalBox>(UHorizontalBox::StaticClass());
+		// The handwritten check is bigger than its box, so it lies over it instead of in it.
+		UOverlay* BoxOverlay = WidgetTree->ConstructWidget<UOverlay>(UOverlay::StaticClass());
 		USizeBox* BoxSize = WidgetTree->ConstructWidget<USizeBox>(USizeBox::StaticClass());
-		BoxSize->SetWidthOverride(22.0f);
-		BoxSize->SetHeightOverride(22.0f);
-		OutBox = MakeOutlineBox(FLinearColor::White, PaperHUD::Ink, 3.0f, 0.0f);
-		BoxSize->SetContent(OutBox);
-		if (UHorizontalBoxSlot* BoxSlot = Row->AddChildToHorizontalBox(BoxSize))
+		BoxSize->SetWidthOverride(26.0f * S);
+		BoxSize->SetHeightOverride(26.0f * S);
+		BoxSize->SetContent(MakeOutlineBox(PaperHUD::Clear, PaperHUD::Ink, 3.0f, 0.0f));
+		BoxOverlay->AddChildToOverlay(BoxSize);
+		OutCheck = MakeText(LOCTEXT("Check", "V"), 84, PaperStyle::DeepRed, false, true);
+		OutCheck->SetVisibility(ESlateVisibility::Collapsed);
+		if (UOverlaySlot* CheckSlot = BoxOverlay->AddChildToOverlay(OutCheck))
+		{
+			CheckSlot->SetPadding(FMargin(-1.0f * S, -47.0f * S, -60.0f * S, -60.0f * S));
+		}
+		if (UHorizontalBoxSlot* BoxSlot = Row->AddChildToHorizontalBox(BoxOverlay))
 		{
 			BoxSlot->SetVerticalAlignment(VAlign_Center);
-			BoxSlot->SetPadding(FMargin(0.0f, 0.0f, 10.0f, 0.0f));
+			BoxSlot->SetPadding(FMargin(0.0f, 0.0f, 14.0f, 0.0f));
 		}
-		OutText = MakeText(FText::GetEmpty(), 20, PaperHUD::Ink);
+		OutText = MakeText(FText::GetEmpty(), 28, PaperHUD::Ink, true);
 		if (UHorizontalBoxSlot* TextSlot = Row->AddChildToHorizontalBox(OutText))
 		{
 			TextSlot->SetVerticalAlignment(VAlign_Center);
 		}
-		if (UVerticalBoxSlot* RowSlot = Lines->AddChildToVerticalBox(Row))
-		{
-			RowSlot->SetPadding(FMargin(0.0f, 2.0f));
-		}
+		Lines->AddChildToVerticalBox(Row);
 	};
-	AddCheckRow(RequiredBox, RequiredText);
-	AddCheckRow(OptionalBox, OptionalText);
-	PendingText = MakeText(FText::GetEmpty(), 18, FadedInk);
-	if (UVerticalBoxSlot* PendingSlot = Lines->AddChildToVerticalBox(PendingText))
-	{
-		PendingSlot->SetPadding(FMargin(0.0f, 6.0f, 0.0f, 0.0f));
-	}
-	MoneyText = MakeText(FText::GetEmpty(), 18, Ink, true);
+	AddCheckRow(RequiredCheck, RequiredText);
+	AddCheckRow(OptionalCheck, OptionalText);
+	MoneyText = MakeText(FText::GetEmpty(), 24, Ink, true);
 	if (UVerticalBoxSlot* MoneySlot = Lines->AddChildToVerticalBox(MoneyText))
 	{
-		MoneySlot->SetPadding(FMargin(0.0f, 2.0f, 0.0f, 0.0f));
+		MoneySlot->SetPadding(FMargin(0.0f, 4.0f, 0.0f, 0.0f));
 	}
+	// Only there while a rating change waits for the end of the round.
+	PendingText = MakeText(FText::GetEmpty(), 22, PaperStyle::DeepRed, true);
+	Lines->AddChildToVerticalBox(PendingText);
 
-	UWidget* SlipWithShadow = WithShadow(WidgetTree, Width);
-	SlipWithShadow->SetRenderTransformAngle(-1.5f);
-	if (UCanvasPanelSlot* SlipSlot = Root->AddChildToCanvas(SlipWithShadow))
+	// Rating stamp on the slip's right side.
+	UOverlay* Face = WidgetTree->ConstructWidget<UOverlay>(UOverlay::StaticClass());
+	if (UOverlaySlot* LinesSlot = Face->AddChildToOverlay(Lines))
 	{
-		SlipSlot->SetAutoSize(true);
-		SlipSlot->SetPosition(FVector2D(50.0f, 45.0f));
+		LinesSlot->SetHorizontalAlignment(HAlign_Fill);
 	}
-
-	// Rating stamp over the slip's right edge.
-	USizeBox* StampSize = WidgetTree->ConstructWidget<USizeBox>(USizeBox::StaticClass());
-	StampSize->SetWidthOverride(140.0f);
-	StampSize->SetHeightOverride(140.0f);
-	UBorder* Stamp = MakeOutlineBox(FLinearColor(Paper.R, Paper.G, Paper.B, 0.55f), StampRed, 5.0f, 70.0f);
-	Stamp->SetHorizontalAlignment(HAlign_Center);
-	Stamp->SetVerticalAlignment(VAlign_Center);
-	StampSize->SetContent(Stamp);
-	StampText = MakeText(FText::GetEmpty(), 46, StampRed, false, true);
-	StampText->SetJustification(ETextJustify::Center);
-	StampText->SetLineHeightPercentage(0.85f);
-	Stamp->SetContent(StampText);
-	StampSize->SetRenderTransformAngle(14.0f);
-	StampSize->SetRenderOpacity(0.9f);
-	if (UCanvasPanelSlot* StampSlot = Root->AddChildToCanvas(StampSize))
+	StampText = MakeText(FText::GetEmpty(), 50, PaperStyle::DeepRed, false, true);
+	if (UOverlaySlot* StampSlot = Face->AddChildToOverlay(PaperStyle::Stamp(WidgetTree, StampText, 132.0f * S, 12.0f)))
 	{
-		StampSlot->SetAutoSize(true);
-		StampSlot->SetPosition(FVector2D(355.0f, 30.0f));
+		StampSlot->SetHorizontalAlignment(HAlign_Right);
+		StampSlot->SetVerticalAlignment(VAlign_Top);
+		StampSlot->SetPadding(FMargin(0.0f, 46.0f * S, -8.0f, -20.0f));
+	}
+	USizeBox* Width = WidgetTree->ConstructWidget<USizeBox>(USizeBox::StaticClass());
+	Width->SetWidthOverride(340.0f * S);
+	Width->SetContent(Face);
+	AddPaper(Root, PaperStyle::Sheet(WidgetTree, Width, FMargin(30.0f, 16.0f, 30.0f, 20.0f)), FVector2D(0.0, 0.0), FVector2D(52.0, 44.0), -1.5f);
+}
+
+void UDeliveryPaperHUDWidget::AddPaper(UCanvasPanel* Root, UWidget* Paper, const FVector2D& Corner, const FVector2D& Margin, float Angle)
+{
+	// Corner: 0/1 per axis (left/right, top/bottom). The margin is to the paper itself, not to its shadow.
+	const FMargin Room = PaperStyle::ShadowPadding();
+	Paper->SetRenderTransformAngle(Angle);
+	if (UCanvasPanelSlot* PaperSlot = Root->AddChildToCanvas(Paper))
+	{
+		PaperSlot->SetAutoSize(true);
+		PaperSlot->SetAnchors(FAnchors(Corner.X, Corner.Y));
+		PaperSlot->SetAlignment(Corner);
+		PaperSlot->SetPosition(FVector2D(Corner.X > 0.5 ? Room.Right - Margin.X : Margin.X - Room.Left,
+			Corner.Y > 0.5 ? Room.Bottom - Margin.Y : Margin.Y - Room.Top));
+	}
+}
+
+UWidget* UDeliveryPaperHUDWidget::MakeBar(const FLinearColor& Color, float Height, TObjectPtr<UHorizontalBoxSlot>& OutFill, TObjectPtr<UHorizontalBoxSlot>& OutRest)
+{
+	USizeBox* Size = WidgetTree->ConstructWidget<USizeBox>(USizeBox::StaticClass());
+	Size->SetHeightOverride(Height);
+	UBorder* Frame = MakeOutlineBox(FLinearColor(0.0f, 0.0f, 0.0f, 0.08f), PaperHUD::Ink, 2.0f, 0.0f);
+	Frame->SetPadding(FMargin(2.0f));
+	UHorizontalBox* Parts = WidgetTree->ConstructWidget<UHorizontalBox>(UHorizontalBox::StaticClass());
+	OutFill = Parts->AddChildToHorizontalBox(MakePaper(Color, FMargin(0.0f)));
+	OutRest = Parts->AddChildToHorizontalBox(MakePaper(PaperHUD::Clear, FMargin(0.0f)));
+	Frame->SetContent(Parts);
+	Size->SetContent(Frame);
+	SetBar(OutFill, OutRest, 1.0f);
+	return Size;
+}
+
+void UDeliveryPaperHUDWidget::SetBar(UHorizontalBoxSlot* Fill, UHorizontalBoxSlot* Rest, float Share)
+{
+	// A new slot is sized to its content (SizeRule Automatic), which would leave the bar empty.
+	if (Fill && Rest && (Fill->GetSize().SizeRule != ESlateSizeRule::Fill || !FMath::IsNearlyEqual(Fill->GetSize().Value, Share, 0.002f)))
+	{
+		FSlateChildSize Size(ESlateSizeRule::Fill);
+		Size.Value = Share;
+		Fill->SetSize(Size);
+		Size.Value = 1.0f - Share;
+		Rest->SetSize(Size);
 	}
 }
 
 void UDeliveryPaperHUDWidget::BuildHealth(UCanvasPanel* Root)
 {
 	using namespace PaperHUD;
-	UBorder* Strip = MakePaper(Paper, FMargin(18.0f, 10.0f, 20.0f, 10.0f));
+	const float S = BuiltTextScale;
 	UVerticalBox* Rows = WidgetTree->ConstructWidget<UVerticalBox>(UVerticalBox::StaticClass());
-	Strip->SetContent(Rows);
-	UHorizontalBox* Row = WidgetTree->ConstructWidget<UHorizontalBox>(UHorizontalBox::StaticClass());
-	Rows->AddChildToVerticalBox(Row);
-
-	// Stamina: small ink blocks under the health blocks, and the heal kits carried.
-	UHorizontalBox* StaminaRow = WidgetTree->ConstructWidget<UHorizontalBox>(UHorizontalBox::StaticClass());
-	if (UVerticalBoxSlot* StaminaRowSlot = Rows->AddChildToVerticalBox(StaminaRow))
+	const auto AddBarRow = [this, Rows, S](const FText& Label, UWidget* Bar, float Top)
 	{
-		StaminaRowSlot->SetPadding(FMargin(0.0f, 6.0f, 0.0f, 0.0f));
-	}
-	if (UHorizontalBoxSlot* StaminaLabelSlot = StaminaRow->AddChildToHorizontalBox(MakeText(LOCTEXT("Stamina", "스태미나"), 18, Ink)))
-	{
-		StaminaLabelSlot->SetVerticalAlignment(VAlign_Center);
-		StaminaLabelSlot->SetPadding(FMargin(0.0f, 0.0f, 10.0f, 0.0f));
-	}
-	for (int32 Index = 0; Index < StaminaBlockCount; ++Index)
-	{
-		USizeBox* BlockSize = WidgetTree->ConstructWidget<USizeBox>(USizeBox::StaticClass());
-		BlockSize->SetWidthOverride(11.0f);
-		BlockSize->SetHeightOverride(12.0f);
-		UBorder* Block = MakePaper(Ink, FMargin(0.0f));
-		BlockSize->SetContent(Block);
-		StaminaBlocks.Add(Block);
-		if (UHorizontalBoxSlot* BlockSlot = StaminaRow->AddChildToHorizontalBox(BlockSize))
+		UHorizontalBox* Row = WidgetTree->ConstructWidget<UHorizontalBox>(UHorizontalBox::StaticClass());
+		USizeBox* LabelSize = WidgetTree->ConstructWidget<USizeBox>(USizeBox::StaticClass());
+		LabelSize->SetWidthOverride(104.0f * S);
+		LabelSize->SetContent(MakeText(Label, 23, PaperHUD::Ink, true));
+		Row->AddChildToHorizontalBox(LabelSize);
+		if (UHorizontalBoxSlot* BarSlot = Row->AddChildToHorizontalBox(Bar))
 		{
-			BlockSlot->SetVerticalAlignment(VAlign_Center);
-			BlockSlot->SetPadding(FMargin(0.0f, 0.0f, 3.0f, 0.0f));
+			BarSlot->SetSize(FSlateChildSize(ESlateSizeRule::Fill));
+			BarSlot->SetVerticalAlignment(VAlign_Center);
 		}
-	}
-	KitText = MakeText(FText::GetEmpty(), 18, FadedInk);
-	if (UHorizontalBoxSlot* KitSlot = StaminaRow->AddChildToHorizontalBox(KitText))
-	{
-		KitSlot->SetVerticalAlignment(VAlign_Center);
-		KitSlot->SetPadding(FMargin(12.0f, 0.0f, 0.0f, 0.0f));
-	}
-
-	// Tool bar: one text per slot (the selected one in ink, the others faded) and the last [G] result.
-	UHorizontalBox* ToolRow = WidgetTree->ConstructWidget<UHorizontalBox>(UHorizontalBox::StaticClass());
-	if (UVerticalBoxSlot* ToolRowSlot = Rows->AddChildToVerticalBox(ToolRow))
-	{
-		ToolRowSlot->SetPadding(FMargin(0.0f, 6.0f, 0.0f, 0.0f));
-	}
-	for (int32 Index = 0; Index < UCourierStatsComponent::GetToolOrder().Num(); ++Index)
-	{
-		UTextBlock* ToolText = MakeText(FText::GetEmpty(), 17, FadedInk);
-		ToolTexts.Add(ToolText);
-		if (UHorizontalBoxSlot* ToolSlot = ToolRow->AddChildToHorizontalBox(ToolText))
+		if (UVerticalBoxSlot* RowSlot = Rows->AddChildToVerticalBox(Row))
 		{
-			ToolSlot->SetVerticalAlignment(VAlign_Center);
-			ToolSlot->SetPadding(FMargin(0.0f, 0.0f, 14.0f, 0.0f));
+			RowSlot->SetPadding(FMargin(0.0f, Top, 0.0f, 0.0f));
 		}
-	}
-	ToolNotice = MakeText(FText::GetEmpty(), 17, StampRed, true);
-	if (UHorizontalBoxSlot* NoticeSlot = ToolRow->AddChildToHorizontalBox(ToolNotice))
+	};
+	UOverlay* HealthBar = WidgetTree->ConstructWidget<UOverlay>(UOverlay::StaticClass());
+	if (UOverlaySlot* BarSlot = HealthBar->AddChildToOverlay(MakeBar(PaperStyle::DeepRed, 22.0f * S, HealthFill, HealthRest)))
 	{
-		NoticeSlot->SetVerticalAlignment(VAlign_Center);
+		BarSlot->SetHorizontalAlignment(HAlign_Fill);
+		BarSlot->SetVerticalAlignment(VAlign_Center);
 	}
-	if (UHorizontalBoxSlot* LabelSlot = Row->AddChildToHorizontalBox(MakeText(LOCTEXT("Health", "체력"), 18, Ink)))
-	{
-		LabelSlot->SetVerticalAlignment(VAlign_Center);
-		LabelSlot->SetPadding(FMargin(0.0f, 0.0f, 10.0f, 0.0f));
-	}
-	for (int32 Index = 0; Index < HealthBlockCount; ++Index)
-	{
-		USizeBox* BlockSize = WidgetTree->ConstructWidget<USizeBox>(USizeBox::StaticClass());
-		BlockSize->SetWidthOverride(27.0f);
-		BlockSize->SetHeightOverride(18.0f);
-		UBorder* Block = MakePaper(StickerRed, FMargin(0.0f));
-		BlockSize->SetContent(Block);
-		HealthBlocks.Add(Block);
-		if (UHorizontalBoxSlot* BlockSlot = Row->AddChildToHorizontalBox(BlockSize))
-		{
-			BlockSlot->SetVerticalAlignment(VAlign_Center);
-			BlockSlot->SetPadding(FMargin(0.0f, 0.0f, 5.0f, 0.0f));
-		}
-	}
-	DownedText = MakeText(LOCTEXT("Downed", "기절!"), 20, StampRed, true);
+	DownedText = MakeText(LOCTEXT("Downed", "기절!"), 24, PaperStyle::DeepRed, true);
 	DownedText->SetVisibility(ESlateVisibility::Collapsed);
-	if (UHorizontalBoxSlot* DownedSlot = Row->AddChildToHorizontalBox(DownedText))
+	if (UOverlaySlot* DownedSlot = HealthBar->AddChildToOverlay(DownedText))
 	{
+		DownedSlot->SetHorizontalAlignment(HAlign_Center);
 		DownedSlot->SetVerticalAlignment(VAlign_Center);
-		DownedSlot->SetPadding(FMargin(8.0f, 0.0f, 0.0f, 0.0f));
+		DownedSlot->SetPadding(FMargin(0.0f, -10.0f));
 	}
+	AddBarRow(LOCTEXT("Health", "체력"), HealthBar, 0.0f);
+	AddBarRow(LOCTEXT("Stamina", "스태미나"), MakeBar(PaperStyle::BarBlue, 16.0f * S, StaminaFill, StaminaRest), 2.0f);
+	USizeBox* Width = WidgetTree->ConstructWidget<USizeBox>(USizeBox::StaticClass());
+	Width->SetWidthOverride(348.0f * S);
+	Width->SetContent(Rows);
+	AddPaper(Root, PaperStyle::Sheet(WidgetTree, Width, FMargin(26.0f, 10.0f, 26.0f, 14.0f)), FVector2D(0.0, 1.0), FVector2D(52.0, 44.0), 1.0f);
+}
 
-	UWidget* StripWithShadow = WithShadow(WidgetTree, Strip);
-	StripWithShadow->SetRenderTransformAngle(1.0f);
-	if (UCanvasPanelSlot* StripSlot = Root->AddChildToCanvas(StripWithShadow))
+void UDeliveryPaperHUDWidget::BuildTools(UCanvasPanel* Root)
+{
+	using namespace PaperHUD;
+	const float S = BuiltTextScale;
+	UVerticalBox* Column = WidgetTree->ConstructWidget<UVerticalBox>(UVerticalBox::StaticClass());
+	// The last tool result, or what [G] does while a package is held.
+	ToolNotice = MakeText(FText::GetEmpty(), 22, SoftNotice, true);
+	ToolNoticeRoot = PaperStyle::Sheet(WidgetTree, ToolNotice, FMargin(20.0f, 4.0f, 20.0f, 7.0f));
+	ToolNoticeRoot->SetVisibility(ESlateVisibility::Collapsed);
+	if (UVerticalBoxSlot* NoticeSlot = Column->AddChildToVerticalBox(ToolNoticeRoot))
 	{
-		StripSlot->SetAutoSize(true);
-		StripSlot->SetAnchors(FAnchors(0.0f, 1.0f));
-		StripSlot->SetAlignment(FVector2D(0.0f, 1.0f));
-		StripSlot->SetPosition(FVector2D(50.0f, -50.0f));
+		NoticeSlot->SetHorizontalAlignment(HAlign_Right);
+		NoticeSlot->SetPadding(FMargin(0.0f, 0.0f, 0.0f, -16.0f));
 	}
+	UHorizontalBox* Row = WidgetTree->ConstructWidget<UHorizontalBox>(UHorizontalBox::StaticClass());
+	if (UVerticalBoxSlot* RowSlot = Column->AddChildToVerticalBox(Row))
+	{
+		RowSlot->SetHorizontalAlignment(HAlign_Right);
+	}
+	// One slip per tool slot, the last one for the heal kits. A slip shows once the courier carries that thing.
+	const float Angles[] = {-3.0f, 2.0f, -1.0f};
+	const int32 SlipCount = UCourierStatsComponent::GetToolOrder().Num() + 1;
+	for (int32 Index = 0; Index < SlipCount; ++Index)
+	{
+		FPaperToolSlip& Slip = Tools.AddDefaulted_GetRef();
+		UVerticalBox* Lines = WidgetTree->ConstructWidget<UVerticalBox>(UVerticalBox::StaticClass());
+		Slip.Key = MakeText(FText::GetEmpty(), 20, PaperStyle::SoftInk);
+		Slip.Name = MakeText(FText::GetEmpty(), 26, Ink, true);
+		Slip.Count = MakeText(FText::GetEmpty(), 21, Ink);
+		for (UTextBlock* Line : {Slip.Key.Get(), Slip.Name.Get(), Slip.Count.Get()})
+		{
+			Line->SetLineHeightPercentage(0.88f);
+			if (UVerticalBoxSlot* LineSlot = Lines->AddChildToVerticalBox(Line))
+			{
+				LineSlot->SetHorizontalAlignment(HAlign_Center);
+			}
+		}
+		Slip.Mark = MakeOutlineBox(Clear, Clear, 5.0f, 0.0f);
+		Slip.Mark->SetHorizontalAlignment(HAlign_Center);
+		Slip.Mark->SetVerticalAlignment(VAlign_Center);
+		Slip.Mark->SetContent(Lines);
+		USizeBox* Size = WidgetTree->ConstructWidget<USizeBox>(USizeBox::StaticClass());
+		Size->SetWidthOverride(124.0f * S);
+		Size->SetHeightOverride(108.0f * S);
+		Size->SetContent(Slip.Mark);
+		Slip.Root = PaperStyle::Sheet(WidgetTree, Size, FMargin(0.0f));
+		Slip.Root->SetRenderTransformAngle(Angles[Index % UE_ARRAY_COUNT(Angles)]);
+		Slip.Root->SetVisibility(ESlateVisibility::Collapsed);
+		if (UHorizontalBoxSlot* SlipSlot = Row->AddChildToHorizontalBox(Slip.Root))
+		{
+			// The shadows overlap, so the papers end up 14 apart.
+			SlipSlot->SetPadding(FMargin(Index == 0 ? 0.0f : -26.0f, 0.0f, 0.0f, 0.0f));
+		}
+	}
+	AddPaper(Root, Column, FVector2D(1.0, 1.0), FVector2D(48.0, 44.0), 0.0f);
 }
 
 void UDeliveryPaperHUDWidget::BuildLabel(UCanvasPanel* Root)
@@ -347,22 +363,22 @@ void UDeliveryPaperHUDWidget::BuildLabel(UCanvasPanel* Root)
 	UVerticalBox* Lines = WidgetTree->ConstructWidget<UVerticalBox>(UVerticalBox::StaticClass());
 	Label->SetContent(Lines);
 	UHorizontalBox* Header = WidgetTree->ConstructWidget<UHorizontalBox>(UHorizontalBox::StaticClass());
-	if (UHorizontalBoxSlot* BrandSlot = Header->AddChildToHorizontalBox(MakeText(LOCTEXT("LabelBrand", "이상한 택배 · 새벽 배송"), 15, FadedInk)))
+	if (UHorizontalBoxSlot* BrandSlot = Header->AddChildToHorizontalBox(MakeText(LOCTEXT("LabelBrand", "이상한 택배 · 새벽 배송"), 19, FadedInk)))
 	{
 		BrandSlot->SetSize(FSlateChildSize(ESlateSizeRule::Fill));
 	}
-	LabelNumber = MakeText(FText::GetEmpty(), 15, FadedInk);
+	LabelNumber = MakeText(FText::GetEmpty(), 19, FadedInk);
 	Header->AddChildToHorizontalBox(LabelNumber);
 	Lines->AddChildToVerticalBox(Header);
 	if (UVerticalBoxSlot* RuleSlot = Lines->AddChildToVerticalBox(MakeLine(Black, 3.0f)))
 	{
 		RuleSlot->SetPadding(FMargin(0.0f, 8.0f, 0.0f, 8.0f));
 	}
-	LabelRecipient = MakeText(FText::GetEmpty(), 36, Black, true);
+	LabelRecipient = MakeText(FText::GetEmpty(), 48, Black, true);
 	Lines->AddChildToVerticalBox(LabelRecipient);
-	LabelAddress = MakeText(FText::GetEmpty(), 27, Black, true);
+	LabelAddress = MakeText(FText::GetEmpty(), 38, Black, true);
 	Lines->AddChildToVerticalBox(LabelAddress);
-	LabelStatus = MakeText(FText::GetEmpty(), 16, FadedInk);
+	LabelStatus = MakeText(FText::GetEmpty(), 21, FadedInk);
 	if (UVerticalBoxSlot* StatusSlot = Lines->AddChildToVerticalBox(LabelStatus))
 	{
 		StatusSlot->SetPadding(FMargin(0.0f, 4.0f, 0.0f, 0.0f));
@@ -378,13 +394,15 @@ void UDeliveryPaperHUDWidget::BuildLabel(UCanvasPanel* Root)
 
 	// Red sticker over the bottom right corner.
 	UOverlay* LabelOverlay = WidgetTree->ConstructWidget<UOverlay>(UOverlay::StaticClass());
-	LabelOverlay->AddChildToOverlay(WithShadow(WidgetTree, Width));
+	UBorder* LabelShadow = PaperStyle::BrushBox(WidgetTree, PaperStyle::ShadowBrush(), PaperStyle::ShadowPadding());
+	LabelShadow->SetContent(Width);
+	LabelOverlay->AddChildToOverlay(LabelShadow);
 	Sticker = MakeOutlineBox(StickerRed, FLinearColor::White, 3.0f, 0.0f);
 	Sticker->SetPadding(FMargin(16.0f, 10.0f));
-	StickerText = MakeText(FText::GetEmpty(), 20, FLinearColor::White, true);
+	StickerText = MakeText(FText::GetEmpty(), 27, FLinearColor::White, true);
 	Sticker->SetContent(StickerText);
 	Sticker->SetRenderTransformAngle(-8.0f);
-	Sticker->SetRenderTranslation(FVector2D(36.0f, -20.0f));
+	Sticker->SetRenderTranslation(FVector2D(10.0f, -54.0f));
 	if (UOverlaySlot* StickerSlot = LabelOverlay->AddChildToOverlay(Sticker))
 	{
 		StickerSlot->SetHorizontalAlignment(HAlign_Right);
@@ -405,43 +423,41 @@ void UDeliveryPaperHUDWidget::BuildLabel(UCanvasPanel* Root)
 void UDeliveryPaperHUDWidget::BuildReceipt(UCanvasPanel* Root)
 {
 	using namespace PaperHUD;
-	UBorder* Receipt = MakePaper(LabelPaper, FMargin(34.0f, 28.0f));
 	USizeBox* Width = WidgetTree->ConstructWidget<USizeBox>(USizeBox::StaticClass());
-	Width->SetWidthOverride(560.0f);
-	Width->SetContent(Receipt);
+	Width->SetWidthOverride(560.0f * BuiltTextScale);
 	UVerticalBox* Lines = WidgetTree->ConstructWidget<UVerticalBox>(UVerticalBox::StaticClass());
-	Receipt->SetContent(Lines);
-	UTextBlock* Title = MakeText(LOCTEXT("ReceiptTitle", "배송 영수증"), 28, Ink, true);
+	Width->SetContent(Lines);
+	UTextBlock* Title = MakeText(LOCTEXT("ReceiptTitle", "배송 영수증"), 36, Ink, true);
 	Title->SetJustification(ETextJustify::Center);
 	Lines->AddChildToVerticalBox(Title);
-	if (UVerticalBoxSlot* DashSlot = Lines->AddChildToVerticalBox(MakeDashed(WidgetTree, Dash, 33)))
+	if (UVerticalBoxSlot* DashSlot = Lines->AddChildToVerticalBox(MakeDashed(WidgetTree, Dash, FMath::FloorToInt32(560.0f * BuiltTextScale / 15.0f))))
 	{
 		DashSlot->SetPadding(FMargin(0.0f, 10.0f));
 	}
-	ReceiptVerdict = MakeText(FText::GetEmpty(), 30, Ink, true);
+	ReceiptVerdict = MakeText(FText::GetEmpty(), 42, Ink, true);
 	ReceiptVerdict->SetJustification(ETextJustify::Center);
 	ReceiptVerdict->SetAutoWrapText(true);
 	if (UVerticalBoxSlot* VerdictSlot = Lines->AddChildToVerticalBox(ReceiptVerdict))
 	{
 		VerdictSlot->SetPadding(FMargin(0.0f, 0.0f, 0.0f, 8.0f));
 	}
-	ReceiptResult = MakeText(FText::GetEmpty(), 20, Ink);
+	ReceiptResult = MakeText(FText::GetEmpty(), 27, Ink);
 	ReceiptResult->SetAutoWrapText(true);
 	Lines->AddChildToVerticalBox(ReceiptResult);
-	if (UVerticalBoxSlot* DashSlot = Lines->AddChildToVerticalBox(MakeDashed(WidgetTree, Dash, 33)))
+	if (UVerticalBoxSlot* DashSlot = Lines->AddChildToVerticalBox(MakeDashed(WidgetTree, Dash, FMath::FloorToInt32(560.0f * BuiltTextScale / 15.0f))))
 	{
 		DashSlot->SetPadding(FMargin(0.0f, 10.0f));
 	}
-	ReceiptVote = MakeText(FText::GetEmpty(), 18, FadedInk);
+	ReceiptVote = MakeText(FText::GetEmpty(), 21, FadedInk);
 	ReceiptVote->SetAutoWrapText(true);
 	Lines->AddChildToVerticalBox(ReceiptVote);
-	ReceiptEnter = MakeText(LOCTEXT("ReceiptEnter", "[Enter] 창고 복귀 찬성"), 20, Ink, true);
+	ReceiptEnter = MakeText(LOCTEXT("ReceiptEnter", "[Enter] 창고 복귀 찬성"), 27, Ink, true);
 	if (UVerticalBoxSlot* EnterSlot = Lines->AddChildToVerticalBox(ReceiptEnter))
 	{
 		EnterSlot->SetPadding(FMargin(0.0f, 8.0f, 0.0f, 0.0f));
 	}
 
-	UWidget* ReceiptWithShadow = WithShadow(WidgetTree, Width);
+	UWidget* ReceiptWithShadow = PaperStyle::Sheet(WidgetTree, Width, FMargin(44.0f, 26.0f, 44.0f, 32.0f));
 	ReceiptWithShadow->SetRenderTransformAngle(-0.8f);
 	ReceiptWithShadow->SetVisibility(ESlateVisibility::Collapsed);
 	ReceiptRoot = ReceiptWithShadow;
@@ -470,6 +486,23 @@ void UDeliveryPaperHUDWidget::NativeTick(const FGeometry& MyGeometry, float InDe
 	if (!WidgetTree || !WidgetTree->RootWidget)
 	{
 		return;
+	}
+	if (UCanvasPanel* Root = Cast<UCanvasPanel>(WidgetTree->RootWidget))
+	{
+		if (!FMath::IsNearlyEqual(BuiltTextScale, PaperStyle::TextScale()))
+		{
+			// 글씨 크기 was changed in the settings.
+			Root->ClearChildren();
+			BuildParts(Root);
+		}
+		// Settings, pause, journal and shop fill the screen with their own title: the slips would lie under it.
+		const AWeirdPackagePlayerController* Controller = GetOwningPlayer<AWeirdPackagePlayerController>();
+		// (Hidden, not see-through: box outlines ignore the render opacity.)
+		const ESlateVisibility Wanted = Controller && Controller->IsFullScreenMenuOpen() ? ESlateVisibility::Hidden : ESlateVisibility::HitTestInvisible;
+		if (Root->GetVisibility() != Wanted)
+		{
+			Root->SetVisibility(Wanted);
+		}
 	}
 	RefreshSlip();
 	RefreshHealth();
@@ -500,10 +533,16 @@ void UDeliveryPaperHUDWidget::RefreshSlip()
 	SetTextIfChanged(SlipTitle, bLoading ? LOCTEXT("SlipLoading", "오늘의 배송 · 싣기") : LOCTEXT("SlipDelivering", "오늘의 배송 · 배달"));
 	SetTextIfChanged(RequiredText, FText::Format(LOCTEXT("SlipRequired", "필수 {0} / {1}"), RequiredDone, RequiredTotal));
 	SetTextIfChanged(OptionalText, FText::Format(LOCTEXT("SlipOptional", "선택 {0} / {1}"), OptionalDone, OptionalTotal));
-	const FLinearColor Checked = PaperHUD::Ink;
-	// BrushColor tints the white box: paper when open, ink when the whole group is done.
-	RequiredBox->SetBrushColor(RequiredTotal > 0 && RequiredDone >= RequiredTotal ? Checked : PaperHUD::Paper);
-	OptionalBox->SetBrushColor(OptionalTotal > 0 && OptionalDone >= OptionalTotal ? Checked : PaperHUD::Paper);
+	const auto SetCheck = [](UTextBlock* Check, bool bDone)
+	{
+		const ESlateVisibility Wanted = bDone ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed;
+		if (Check->GetVisibility() != Wanted)
+		{
+			Check->SetVisibility(Wanted);
+		}
+	};
+	SetCheck(RequiredCheck, RequiredTotal > 0 && RequiredDone >= RequiredTotal);
+	SetCheck(OptionalCheck, OptionalTotal > 0 && OptionalDone >= OptionalTotal);
 
 	FNumberFormattingOptions OneDecimal;
 	OneDecimal.SetMinimumFractionalDigits(1);
@@ -514,7 +553,8 @@ void UDeliveryPaperHUDWidget::RefreshSlip()
 		? FText::Format(LOCTEXT("PendingPlus", "대기 평점 +{0}"), DeltaNumber)
 		: Delta < 0.0f
 			? FText::Format(LOCTEXT("PendingMinus", "대기 평점 -{0}"), DeltaNumber)
-			: FText::Format(LOCTEXT("PendingZero", "대기 평점 {0}"), DeltaNumber));
+			: FText::GetEmpty());
+	PendingText->SetVisibility(FMath::IsNearlyZero(Delta) ? ESlateVisibility::Collapsed : ESlateVisibility::HitTestInvisible);
 	SetTextIfChanged(StampText, FText::Format(LOCTEXT("Stamp", "평점\n{0}"), FText::AsNumber(GameState->TeamRating, &OneDecimal)));
 	SetTextIfChanged(MoneyText, FText::Format(LOCTEXT("SlipMoney", "팀 지갑 {0}"), FText::AsNumber(GameState->TeamMoney)));
 }
@@ -528,15 +568,7 @@ void UDeliveryPaperHUDWidget::RefreshHealth()
 		return;
 	}
 	const float Share = Health->MaxHealth > 0.0f ? FMath::Clamp(Health->CurrentHealth / Health->MaxHealth, 0.0f, 1.0f) : 0.0f;
-	const int32 Filled = Health->bIsDowned ? 0 : FMath::CeilToInt(Share * PaperHUD::HealthBlockCount);
-	if (Filled != LastHealthBlocks)
-	{
-		LastHealthBlocks = Filled;
-		for (int32 Index = 0; Index < HealthBlocks.Num(); ++Index)
-		{
-			HealthBlocks[Index]->SetRenderOpacity(Index < Filled ? 1.0f : 0.25f);
-		}
-	}
+	SetBar(HealthFill, HealthRest, Health->bIsDowned ? 0.0f : Share);
 	const ESlateVisibility DownedVisibility = Health->bIsDowned ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed;
 	if (DownedText->GetVisibility() != DownedVisibility)
 	{
@@ -547,42 +579,55 @@ void UDeliveryPaperHUDWidget::RefreshHealth()
 	{
 		const float MaxStamina = Stats->GetMaxStamina();
 		const float StaminaShare = MaxStamina > 0.0f ? FMath::Clamp(Stats->Stamina / MaxStamina, 0.0f, 1.0f) : 0.0f;
-		const int32 StaminaFilled = FMath::CeilToInt(StaminaShare * PaperHUD::StaminaBlockCount);
-		if (StaminaFilled != LastStaminaBlocks)
-		{
-			LastStaminaBlocks = StaminaFilled;
-			for (int32 Index = 0; Index < StaminaBlocks.Num(); ++Index)
-			{
-				StaminaBlocks[Index]->SetRenderOpacity(Index < StaminaFilled ? 1.0f : 0.2f);
-			}
-		}
-		SetTextIfChanged(KitText, Stats->Upgrades.HealKits > 0
-			? FText::Format(LOCTEXT("HealKits", "[H] 회복 키트 {0}"), Stats->Upgrades.HealKits)
-			: FText::GetEmpty());
+		SetBar(StaminaFill, StaminaRest, StaminaShare);
 
-		const TArray<EShopItemEffect>& Tools = UCourierStatsComponent::GetToolOrder();
+		const TArray<EShopItemEffect>& Order = UCourierStatsComponent::GetToolOrder();
 		bool bAnyTool = false;
 		for (int32 Index = 0; Index < Tools.Num(); ++Index)
 		{
-			bAnyTool |= Stats->GetToolCount(Tools[Index]) > 0;
-		}
-		for (int32 Index = 0; Index < ToolTexts.Num() && Index < Tools.Num(); ++Index)
-		{
-			const FText Name = Tools[Index] == EShopItemEffect::Cushion ? LOCTEXT("ToolCushion", "완충재") : LOCTEXT("ToolTape", "테이프");
-			// Shown once the courier has any tool; the selected slot is marked and in ink.
-			const bool bSelected = Stats->SelectedToolSlot == Index;
-			SetTextIfChanged(ToolTexts[Index], bAnyTool
-				? FText::Format(bSelected ? LOCTEXT("ToolSelected", "> [{0}] {1} {2}") : LOCTEXT("ToolSlot", "[{0}] {1} {2}"),
-					WPKeyBindings::KeyLabel(WPKeyBindings::GetKey(Index == 0 ? FName(TEXT("ToolSlot1")) : FName(TEXT("ToolSlot2")))),
-					Name, Stats->GetToolCount(Tools[Index]))
-				: FText::GetEmpty());
-			ToolTexts[Index]->SetColorAndOpacity(FSlateColor(bSelected ? PaperHUD::Ink : PaperHUD::FadedInk));
+			const bool bKit = Index >= Order.Num();
+			const int32 Count = bKit ? Stats->Upgrades.HealKits : Stats->GetToolCount(Order[Index]);
+			const bool bSelected = !bKit && Stats->SelectedToolSlot == Index;
+			bAnyTool |= !bKit && Count > 0;
+			FPaperToolSlip& Slip = Tools[Index];
+			const ESlateVisibility Wanted = Count > 0 ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed;
+			if (Slip.Root->GetVisibility() != Wanted)
+			{
+				Slip.Root->SetVisibility(Wanted);
+			}
+			const FName KeyId = bKit ? FName(TEXT("HealKit")) : Index == 0 ? FName(TEXT("ToolSlot1")) : FName(TEXT("ToolSlot2"));
+			// Already the player's own key, so it must not go through the key label replacement again.
+			const FText KeyText = FText::Format(LOCTEXT("ToolKey", "[{0}]"), WPKeyBindings::KeyLabel(WPKeyBindings::GetKey(KeyId)));
+			if (!Slip.Key->GetText().EqualTo(KeyText))
+			{
+				Slip.Key->SetText(KeyText);
+			}
+			SetTextIfChanged(Slip.Name, bKit ? LOCTEXT("ToolKit", "회복")
+				: Order[Index] == EShopItemEffect::Cushion ? LOCTEXT("ToolCushion", "완충재") : LOCTEXT("ToolTape", "테이프"));
+			SetTextIfChanged(Slip.Count, FText::Format(LOCTEXT("ToolCount", "× {0}"), Count));
+			// The chosen tool: red frame and name, pulled up a little.
+			// (The brush colour does not tint an outline, so the brush itself is swapped.)
+			if (Slip.bMarked != bSelected)
+			{
+				Slip.bMarked = bSelected;
+				Slip.Mark->SetBrush(OutlineBrush(PaperHUD::Clear, bSelected ? PaperStyle::DeepRed : PaperHUD::Clear, 5.0f, 0.0f));
+			}
+			Slip.Name->SetColorAndOpacity(FSlateColor(bSelected ? PaperStyle::DeepRed : PaperHUD::Ink));
+			Slip.Root->SetRenderTranslation(FVector2D(0.0, bSelected ? -8.0 : 0.0));
 		}
 		const double Now = GetWorld() ? GetWorld()->GetTimeSeconds() : 0.0;
-		const bool bShowNotice = Now - Stats->LastToolMessageTime < 2.5;
-		SetTextIfChanged(ToolNotice, bShowNotice ? Stats->LastToolMessage
-			: (bAnyTool ? LOCTEXT("ToolHint", "[G] 들고 있는 상자에") : FText::GetEmpty()));
-		ToolNotice->SetColorAndOpacity(FSlateColor(bShowNotice && !Stats->bLastToolMessageGood ? PaperHUD::StampRed : PaperHUD::FadedInk));
+		const bool bShowMessage = Now - Stats->LastToolMessageTime < 2.5 && !Stats->LastToolMessage.IsEmpty();
+		const bool bShowHint = bAnyTool && Courier->GetHeldPackage() != nullptr;
+		if (bShowMessage || bShowHint)
+		{
+			SetTextIfChanged(ToolNotice, bShowMessage ? Stats->LastToolMessage : LOCTEXT("ToolHint", "[G] 들고 있는 상자에 쓰기"));
+			ToolNotice->SetColorAndOpacity(FSlateColor(bShowMessage && !Stats->bLastToolMessageGood ? PaperStyle::DeepRed : PaperHUD::SoftNotice));
+		}
+		const ESlateVisibility NoticeWanted = bShowMessage || bShowHint ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed;
+		if (ToolNoticeRoot->GetVisibility() != NoticeWanted)
+		{
+			ToolNoticeRoot->SetVisibility(NoticeWanted);
+		}
 	}
 }
 
