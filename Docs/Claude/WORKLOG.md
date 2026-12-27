@@ -5,6 +5,16 @@
 
 ---
 
+## 동네 도착 직후 끊김 (2026-12-27, Claude, 진우 요청으로 Claude가 빌드 3회(build15~17), 자동 측정·사진 비교 완료, 진우 플레이 확인 전, 커밋 완료)
+- 진우가 고른 것: "잔디와 속도 손보기". 잔디의 양·크기·색은 그대로. 일지 `Docs/DevLog/2026-12-27_grass-arrival.md`.
+- 결과(1080p, 시드 1234): 도착 직후 가장 긴 프레임 8라운드 311 → 58 ms, 1라운드 188 → 54 ms. 평소 속도는 그대로(약 11~12 ms, 오차 1 ms 안).
+- 구조(`NeighborhoodGenerator`): `RebuildGrass`가 `FNeighborhoodGrassJob`에 계획을 복사해 백그라운드에서 자리와 트리를 만든다. `AddNextGrassChunk`가 매 프레임 `UGrassInstancedStaticMeshComponent` 하나씩 등록한다(`Build.cs`에 `Foliage` 추가).
+- 순서: 발밑(`GrassStarterRadius` 15 m)과 거리별 견본(`bSample`, `GrassSamples`) → `GrassSettleSeconds` 0.5초 조용하면(최대 `GrassSettleMaxSeconds` 3초) 견본을 지우고 나머지. **이유**: 셰이더가 준비될 때마다 엔진이 그 재질의 잔디를 전부 다시 만든다. 잔디 재질이나 거리 설정을 바꾸면 견본도 그 거리에 있는지 확인할 것.
+- 잔디는 `Static`이라 움직이는 루트에 붙지 않고 따로 서 있다. 먼 층은 `MinDrawDistance`를 부품 중심에서 재므로 나누지 않는다.
+- 없앤 것: `GrassFarMeshes`, `PendingGrass`, `AddNextGrassLayer`, `-WPGrassISM`.
+- **안 한 확인**: 진우가 직접 플레이, 패키징한 게임에서의 속도.
+- 재는 도구: `E:/unreal/.wp-claude/scratch/perf2/run.ps1 -Name x -Round 8`(약 3분) → `hitch.py x`, `frames.py x 1 5`, `analyze.py x`. Insights로 멈춘 프레임 열기는 `ex.rsp`, `ev.py`.
+
 ## HUD·메뉴 다듬기 (2026-12-27, Claude, 진우 요청으로 Claude가 빌드 2회, 화면 촬영·2인 자동 플레이 통과, 진우 플레이 확인 전, 커밋 완료)
 - 진우가 고른 것: 색과 재질은 B, 배송표는 A 모양, 체력·도구는 C 모양, 메뉴는 "B 큰 제목만". "이대로 넣고 추후 세부적인건 차차 고치는걸로 하자". 일지 `Docs/DevLog/2026-12-27_ui-look.md`.
 - 공용 조각은 `UI/PaperWidgetStyle.h/.cpp`. 새 화면은 `ScaledText`/`ScaledFont`(크기는 1080p **픽셀**, 최소 24, 설정의 글씨 크기를 따름), `Sheet`, `MenuRow`, `SlateScreen`을 쓴다. 옛 `Text()`는 포인트 단위이고 창고 TV와 간판만 쓴다(글씨 크기 설정을 따르면 안 됨).
@@ -1070,7 +1080,7 @@
   - 시험 인자 `-WPGrassOld`, `-WPGrassLumen`, `-WPGrassWind=`, `-WPNeighborhoodSeed=`, `-WPPerfShot`, `-WPPerfDump`. 결과 줄 `cli_delivery_threads`. `Build.cs`에 RenderCore, RHI 추가. 스크립트 `scratch/grass_perf2.ps1`, 조사 `audit_grass_cost.py`.
   - 추가(진우 "최적화 더 할 수 있나?"): 측정 속 ~400 ms 멈춤은 자동 테스트 스크린샷 프레임(`HITCH` 로그로 확인, 실제 플레이엔 없음).
   - ISM 시험 `-WPGrassISM`(풀 배열 타입은 `UInstancedStaticMeshComponent`로 바꿈, 기본은 여전히 HISM): 렌더 스레드 약 -1 ms지만 가까운 풀이 짧고 납작해 보여서 채택 안 함. 원인은 바람, GPU LOD, 먼 풀 층이 아님(미해결).
-  - 풀 층을 한 프레임에 하나씩 넣기(`PendingGrass`, `AddNextGrassLayer`, `GrassAddTimer`, 진우 빌드, 측정 완료): 가장 긴 프레임 약 210 → 65 ms(층마다 33~55 ms, 4프레임).
+  - 풀 층을 한 프레임에 하나씩 넣기(`PendingGrass`, `AddNextGrassLayer`, `GrassAddTimer`, 진우 빌드, 측정 완료): 가장 긴 프레임 약 210 → 65 ms(층마다 33~55 ms, 4프레임). **넣는 함수의 시간만 잰 값이라 틀렸다. 12-27 "동네 도착 직후 끊김"에서 다시 고쳤다.**
   - 동네 맵 풀 외 비용 조사(12-09 완료, 바꾼 것 없음): 조용한 상태에서 base 8.5~9.7 ms, SW Lumen 10.5(더 느림), VRS 끔 9.7, 볼류메트릭 안개 끔 10.4, 빛번짐 끔 8.1, 밤 조명 끔 8.2. 모두 같은 설정 반복 차(약 1 ms) 안이라 모습 바꿀 이유 없음. 남은 렉은 PIE 탓일 가능성(개발 일지 `2026-12-09_grass-perf.md`).
     - 클라이언트만 트레이스: `$ClientExtra = "-trace=cpu,gpu,frame -statnamedevents -tracefile=…"`(서버와 같은 인자면 서버가 파일을 먼저 잡음). 분석은 `UnrealInsights.exe -OpenTraceFile=… -NoUI -AutoQuit -ExecOnAnalysisCompleteCmd="@=export.rsp"`, `TimingInsights.ExportTimerStatistics file.csv -threads=RenderThread* -startTime= -endTime= -sortBy=TotalInclusiveTime`. 측정 구간은 트레이스 시작(로그 열린 시각)부터 도착+4~12초.
     - 트레이스에서 본 것(경합 상태라 비율만): 렌더 스레드는 가시성 작업 대기(InitViews), RDG 임시 리소스 할당(매 프레임 텍스처 생성 약 13개), Lumen 장면 갱신, 프리미티브 갱신 순. GPU는 Lumen(스크린 프로브, 장면 갱신), VRS(ContrastAdaptiveShading 약 0.75 ms), 볼류메트릭 안개 순.

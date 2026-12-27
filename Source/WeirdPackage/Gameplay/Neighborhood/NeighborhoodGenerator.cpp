@@ -5,6 +5,7 @@
 #include "Async/ParallelFor.h"
 #include "Components/InstancedStaticMeshComponent.h"
 #include "Components/HierarchicalInstancedStaticMeshComponent.h"
+#include "GrassInstancedStaticMeshComponent.h"
 #include "Components/PointLightComponent.h"
 #include "Components/SpotLightComponent.h"
 #include "Components/SceneComponent.h"
@@ -13,9 +14,13 @@
 #include "Engine/StaticMesh.h"
 #include "Engine/World.h"
 #include "GameFramework/GameStateBase.h"
+#include "GameFramework/PlayerController.h"
 #include "TimerManager.h"
 #include "Materials/MaterialInstanceDynamic.h"
+#include "Misc/App.h"
 #include "Net/UnrealNetwork.h"
+#include "StaticMeshResources.h"
+#include "Tasks/Task.h"
 #include "UObject/ConstructorHelpers.h"
 #include "WeirdPackage/Core/WeirdPackageGameInstance.h"
 #include "WeirdPackage/Core/WeirdPackageGameMode.h"
@@ -36,6 +41,9 @@
 #include "ElectricFenceHazard.h"
 #include "WeirdPackage/Gameplay/Villa/VillaLayoutGenerator.h"
 #include "EngineUtils.h"
+#if WITH_EDITOR
+#include "StaticMeshCompiler.h"
+#endif
 
 namespace
 {
@@ -97,6 +105,319 @@ namespace
 	}
 }
 
+/**
+ * One planting of the grass, worked out off the game thread: picks the spots, sorts them into the instance trees and
+ * fills the instance buffers. It only touches its own copy of the plan, so the generator may change or go meanwhile.
+ */
+struct FNeighborhoodGrassJob
+{
+	struct FLayer
+	{
+		float Spacing = 0.0f;
+		float Margin = 0.0f;
+		FVector2D ScaleRange = FVector2D::UnitVector;
+		uint32 Salt = 0;
+		/** Clumps per component; 0 = one component per mesh. */
+		int32 ChunkClumps = 0;
+		bool bFar = false;
+	};
+
+	struct FMesh
+	{
+		FBox Box = FBox(ForceInit);
+		int32 ClumpsPerLeaf = 16;
+	};
+
+	/** One finished component's worth of grass. */
+	struct FChunk
+	{
+		int32 MeshIndex = 0;
+		bool bFar = false;
+		bool bSample = false;  // copies, there only until the shaders are ready
+		TArray<FTransform> Clumps;
+		TArray<FClusterNode> Tree;
+		int32 OcclusionNodes = 0;
+		TUniquePtr<FStaticMeshInstanceData> Instances;
+	};
+
+	// The plan.
+	float CellSize = 0.0f;
+	float RoadWidth = 0.0f;
+	float AlleyWidth = 0.0f;
+	FVector HouseSize = FVector::ZeroVector;
+	float HouseFrontOffset = 0.0f;
+	FVector2D VillaSize = FVector2D::ZeroVector;
+	float VillaFrontOffset = 0.0f;
+	TMap<FIntPoint, FNeighborhoodRoadCell> RoadAt;
+	TMap<FIntPoint, FTransform> HouseAt;
+	bool bHasVillaLot = false;
+	FIntPoint VillaCell = FIntPoint::ZeroValue;
+	FTransform VillaFrame;
+	/** The step to the neighbour cell in each connection direction (DirectionOffset). */
+	FIntPoint DirectionSteps[4];
+	/** Footpaths run from each front door out to the road edge, past the lot into the road cell, so they are checked
+	 *  for every lot wherever the point is (the lot cell check alone left grass on the path outside the gate). */
+	TArray<FTransform> PathFrames;
+	TArray<FVector2D> PathSpans;  // X from, X to (lot-local); half width in PathHalfWidths
+	TArray<float> PathHalfWidths;
+	FIntPoint Min = FIntPoint::ZeroValue;
+	FIntPoint Max = FIntPoint::ZeroValue;
+
+	TArray<FMesh> Meshes;
+	TArray<FLayer> Layers;
+
+	/** The grass around the player goes in first, as small pieces (0 = no such pieces). */
+	FVector StarterCenter = FVector::ZeroVector;
+	float StarterRadius = 0.0f;
+	/** From how far to how far the shader samples of each layer stand (cm). */
+	FVector2D NearSampleRing = FVector2D::ZeroVector;
+	FVector2D FarSampleRing = FVector2D::ZeroVector;
+
+	// The result: starters, near layer, far layer.
+	TArray<FChunk> Chunks;
+	int32 StarterCount = 0;
+	int32 NextChunk = 0;
+	double WorkMs = 0.0;
+
+	UE::Tasks::FTask Task;
+
+	void Grow(const FIntPoint& Cell)
+	{
+		Min = FIntPoint(FMath::Min(Min.X, Cell.X), FMath::Min(Min.Y, Cell.Y));
+		Max = FIntPoint(FMath::Max(Max.X, Cell.X), FMath::Max(Max.Y, Cell.Y));
+	}
+
+	/** Kept clear: road and alley strips (with a little verge), house, porch and footpath, the villa and its front. */
+	bool IsClear(const FVector& Point) const;
+	void PlantLayer(const FLayer& Layer);
+	void TakeStarters();
+	void BuildChunk(FChunk& Chunk) const;
+	void Run();
+};
+
+bool FNeighborhoodGrassJob::IsClear(const FVector& Point) const
+{
+	for (int32 Index = 0; Index < PathFrames.Num(); ++Index)
+	{
+		const FVector Local = PathFrames[Index].InverseTransformPosition(Point);
+		if (Local.X >= PathSpans[Index].X && Local.X <= PathSpans[Index].Y && FMath::Abs(Local.Y) <= PathHalfWidths[Index])
+		{
+			return false;
+		}
+	}
+	const FIntPoint Cell(FMath::RoundToInt(Point.X / CellSize), FMath::RoundToInt(Point.Y / CellSize));
+	if (const FNeighborhoodRoadCell* Found = RoadAt.Find(Cell))
+	{
+		const FNeighborhoodRoadCell& Road = *Found;
+		const float Half = (Road.bAlley ? AlleyWidth : RoadWidth) * 0.5f + 40.0f;
+		const float DX = Point.X - Cell.X * CellSize;
+		const float DY = Point.Y - Cell.Y * CellSize;
+		if (FMath::Abs(DX) <= Half && FMath::Abs(DY) <= Half)
+		{
+			return false;
+		}
+		for (int32 Direction = 0; Direction < 4; ++Direction)
+		{
+			if (!(Road.Connections & (1 << Direction)))
+			{
+				continue;
+			}
+			const FIntPoint Step = DirectionSteps[Direction];
+			const float Along = DX * Step.X + DY * Step.Y;
+			const float Across = FMath::Abs(DX * Step.Y - DY * Step.X);
+			if (Along >= 0.0f && Across <= Half)
+			{
+				return false;
+			}
+		}
+		return true;
+	}
+	if (const FTransform* Found = HouseAt.Find(Cell))
+	{
+		const FVector Local = Found->InverseTransformPosition(Point);
+		const bool bBuilding = Local.X >= HouseFrontOffset - HouseSize.Y - 60.0f && Local.X <= HouseFrontOffset + PorchDepth + 30.0f
+			&& FMath::Abs(Local.Y) <= HouseSize.X * 0.5f + 60.0f;
+		const bool bPath = Local.X >= HouseFrontOffset && FMath::Abs(Local.Y) <= PathWidth * 0.5f + 25.0f;
+		return !bBuilding && !bPath;
+	}
+	if (bHasVillaLot && Cell == VillaCell)
+	{
+		const FVector Local = VillaFrame.InverseTransformPosition(Point);
+		return !(Local.X >= VillaFrontOffset - VillaSize.Y - 80.0f && FMath::Abs(Local.Y) <= VillaSize.X * 0.5f + 80.0f);
+	}
+	return true;
+}
+
+void FNeighborhoodGrassJob::PlantLayer(const FLayer& Layer)
+{
+	// A jittered grid over the lots plus the margin, seeded by the grid point (and Salt) so every machine plants the
+	// same meadow. Rows in parallel, joined in order: the result does not depend on the threads.
+	const float MinX = Min.X * CellSize - CellSize * 0.5f - Layer.Margin;
+	const float MinY = Min.Y * CellSize - CellSize * 0.5f - Layer.Margin;
+	const int32 CountX = FMath::CeilToInt(((Max.X - Min.X + 1) * CellSize + Layer.Margin * 2.0f) / Layer.Spacing);
+	const int32 CountY = FMath::CeilToInt(((Max.Y - Min.Y + 1) * CellSize + Layer.Margin * 2.0f) / Layer.Spacing);
+	const int32 MeshCount = Meshes.Num();
+	TArray<TArray<FTransform>> RowClumps;
+	RowClumps.SetNum(CountX * MeshCount);
+	ParallelFor(CountX, [&](int32 IX)
+	{
+		for (int32 IY = 0; IY < CountY; ++IY)
+		{
+			FRandomStream Plant(static_cast<int32>(HashCombine(HashCombine(static_cast<uint32>(IX), static_cast<uint32>(IY)), Layer.Salt)));
+			const FVector Point(MinX + (IX + Plant.FRand()) * Layer.Spacing, MinY + (IY + Plant.FRand()) * Layer.Spacing, 0.0f);
+			if (!IsClear(Point))
+			{
+				continue;
+			}
+			const float Scale = FMath::Lerp(Layer.ScaleRange.X, Layer.ScaleRange.Y, Plant.FRand() * Plant.FRand());  // mostly small, a few tall
+			RowClumps[IX * MeshCount + Plant.RandHelper(MeshCount)].Add(
+				FTransform(FRotator(0.0f, Plant.FRandRange(0.0f, 360.0f), 0.0f), Point, FVector(Scale, Scale, Scale * Plant.FRandRange(0.85f, 1.2f))));
+		}
+	}, EParallelForFlags::BackgroundPriority);
+
+	// Neighbouring rows together make a strip; a strip is closed once it is full.
+	for (int32 MeshIndex = 0; MeshIndex < MeshCount; ++MeshIndex)
+	{
+		int32 Open = INDEX_NONE;
+		for (int32 IX = 0; IX < CountX; ++IX)
+		{
+			TArray<FTransform>& Row = RowClumps[IX * MeshCount + MeshIndex];
+			if (Row.IsEmpty())
+			{
+				continue;
+			}
+			if (Open == INDEX_NONE || (Layer.ChunkClumps > 0 && Chunks[Open].Clumps.Num() >= Layer.ChunkClumps))
+			{
+				Open = Chunks.AddDefaulted();
+				Chunks[Open].MeshIndex = MeshIndex;
+				Chunks[Open].bFar = Layer.bFar;
+			}
+			Chunks[Open].Clumps.Append(Row);
+			Row.Empty();
+		}
+	}
+}
+
+void FNeighborhoodGrassJob::TakeStarters()
+{
+	// The clumps within StarterRadius of the middle move out of their strips into one small piece per mesh, put first.
+	if (StarterRadius <= 0.0f)
+	{
+		return;
+	}
+	TArray<FChunk> Starters;
+	for (int32 MeshIndex = 0; MeshIndex < Meshes.Num(); ++MeshIndex)
+	{
+		FChunk Starter;
+		Starter.MeshIndex = MeshIndex;
+		for (FChunk& Chunk : Chunks)
+		{
+			if (Chunk.bFar || Chunk.MeshIndex != MeshIndex)
+			{
+				continue;
+			}
+			TArray<FTransform> Rest;
+			Rest.Reserve(Chunk.Clumps.Num());
+			for (const FTransform& Clump : Chunk.Clumps)
+			{
+				const bool bNear = FVector::DistSquared2D(Clump.GetLocation(), StarterCenter) <= FMath::Square(StarterRadius);
+				(bNear ? Starter.Clumps : Rest).Add(Clump);
+			}
+			Chunk.Clumps = MoveTemp(Rest);
+		}
+		if (!Starter.Clumps.IsEmpty())
+		{
+			Starters.Add(MoveTemp(Starter));
+		}
+	}
+	Chunks.RemoveAll([](const FChunk& Chunk) { return Chunk.Clumps.IsEmpty(); });
+
+	// Grass further out needs shaders of its own (no wind past GrassWindDistance, the far layer). A few hundred copied
+	// clumps of each, on every side of the player, get those ready too; they go away when the real ones come.
+	for (const bool bFar : {false, true})
+	{
+		const FVector2D& Ring = bFar ? FarSampleRing : NearSampleRing;
+		for (int32 MeshIndex = 0; MeshIndex < Meshes.Num(); ++MeshIndex)
+		{
+			TArray<FTransform> Sides[4];
+			for (const FChunk& Chunk : Chunks)
+			{
+				if (Chunk.bFar != bFar || Chunk.MeshIndex != MeshIndex)
+				{
+					continue;
+				}
+				for (const FTransform& Clump : Chunk.Clumps)
+				{
+					const FVector Away = Clump.GetLocation() - StarterCenter;
+					const double Distance = Away.Size2D();
+					if (Distance >= Ring.X && Distance <= Ring.Y)
+					{
+						Sides[(Away.X > FMath::Abs(Away.Y)) ? 0 : (-Away.X > FMath::Abs(Away.Y)) ? 1 : (Away.Y > 0.0) ? 2 : 3].Add(Clump);
+					}
+				}
+			}
+			for (const TArray<FTransform>& Side : Sides)
+			{
+				if (Side.IsEmpty())
+				{
+					continue;
+				}
+				FChunk& Sample = Starters.AddDefaulted_GetRef();
+				Sample.MeshIndex = MeshIndex;
+				Sample.bFar = bFar;
+				Sample.bSample = true;
+				const int32 Step = FMath::DivideAndRoundUp(Side.Num(), 400);
+				for (int32 Index = 0; Index < Side.Num(); Index += Step)
+				{
+					Sample.Clumps.Add(Side[Index]);
+				}
+			}
+		}
+	}
+	StarterCount = Starters.Num();
+	Starters.Append(MoveTemp(Chunks));
+	Chunks = MoveTemp(Starters);
+}
+
+void FNeighborhoodGrassJob::BuildChunk(FChunk& Chunk) const
+{
+	// As the landscape grass does it (FAsyncGrassBuilder): the tree and the instances already in the tree's order.
+	const FMesh& Mesh = Meshes[Chunk.MeshIndex];
+	const int32 Count = Chunk.Clumps.Num();
+	TArray<FMatrix> Matrices;
+	Matrices.Reserve(Count);
+	for (const FTransform& Clump : Chunk.Clumps)
+	{
+		Matrices.Add(Clump.ToMatrixWithScale());
+	}
+	TArray<float> NoCustomData;
+	TArray<int32> SortedInstances;
+	TArray<int32> ReorderTable;
+	UGrassInstancedStaticMeshComponent::BuildTreeAnyThread(Matrices, NoCustomData, 0, Mesh.Box, Chunk.Tree, SortedInstances,
+		ReorderTable, Chunk.OcclusionNodes, Mesh.ClumpsPerLeaf, true);
+
+	Chunk.Instances = MakeUnique<FStaticMeshInstanceData>(true);
+	Chunk.Instances->SetAllowCPUAccess(false);
+	Chunk.Instances->AllocateInstances(Count, 0, EResizeBufferFlags::AllowSlackOnGrow | EResizeBufferFlags::AllowSlackOnReduce, true);
+	FRandomStream RandomStream(Chunk.MeshIndex + 1);
+	for (int32 Index = 0; Index < Count; ++Index)
+	{
+		Chunk.Instances->SetInstance(Index, FMatrix44f(Matrices[SortedInstances[Index]]), RandomStream.GetFraction());
+	}
+}
+
+void FNeighborhoodGrassJob::Run()
+{
+	const double Start = FPlatformTime::Seconds();
+	for (const FLayer& Layer : Layers)
+	{
+		PlantLayer(Layer);
+	}
+	TakeStarters();
+	ParallelFor(Chunks.Num(), [this](int32 Index) { BuildChunk(Chunks[Index]); }, EParallelForFlags::BackgroundPriority | EParallelForFlags::Unbalanced);
+	WorkMs = (FPlatformTime::Seconds() - Start) * 1000.0;
+}
+
 ANeighborhoodGenerator::ANeighborhoodGenerator()
 {
 	PrimaryActorTick.bCanEverTick = false;
@@ -150,25 +471,10 @@ ANeighborhoodGenerator::ANeighborhoodGenerator()
 	LampPoleMesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 	LampHeadMesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 	LampHeadMesh->SetCastShadow(false);
-	for (int32 Index = 0; Index < 3; ++Index)
-	{
-		UHierarchicalInstancedStaticMeshComponent* Grass =
-			CreateDefaultSubobject<UHierarchicalInstancedStaticMeshComponent>(*FString::Printf(TEXT("GrassMesh%d"), Index));
-		Grass->SetupAttachment(GeneratorRoot);
-		Grass->SetCollisionEnabled(ECollisionEnabled::NoCollision);
-		Grass->SetCastShadow(false);
-		GrassMeshes.Add(Grass);
-		UHierarchicalInstancedStaticMeshComponent* Far =
-			CreateDefaultSubobject<UHierarchicalInstancedStaticMeshComponent>(*FString::Printf(TEXT("GrassFarMesh%d"), Index));
-		Far->SetupAttachment(GeneratorRoot);
-		Far->SetCollisionEnabled(ECollisionEnabled::NoCollision);
-		Far->SetCastShadow(false);
-		GrassFarMeshes.Add(Far);
-	}
 	static ConstructorHelpers::FObjectFinder<UStaticMesh> GrassClump(TEXT("/Game/Neighborhood/Grass/SM_GrassClump.SM_GrassClump"));
 	if (GrassClump.Succeeded())
 	{
-		GrassMeshes[0]->SetStaticMesh(GrassClump.Object);
+		GrassFallbackMesh = GrassClump.Object;
 	}
 	// The grass of the Cozy Nature pack (Fab, ATRV Studio; 진우 2026-11-25: grass only, no flowers).
 	GrassClumpMeshes.Add(TSoftObjectPtr<UStaticMesh>(FSoftObjectPath(TEXT("/Game/CozyNature/Meshes/Foliage/SM_Grass1.SM_Grass1"))));
@@ -234,44 +540,9 @@ void ANeighborhoodGenerator::BeginPlay()
 {
 	Super::BeginPlay();
 
-	// Profiling (2026-12-09): "-WPGrassISM" swaps the grass layers' hierarchical components (CPU cluster culling)
-	// for plain instanced ones (GPU per-instance culling), to compare without a rebuild.
-	if (FParse::Param(FCommandLine::Get(), TEXT("WPGrassISM")))
-	{
-		for (TArray<TObjectPtr<UInstancedStaticMeshComponent>>* Layer : {&GrassMeshes, &GrassFarMeshes})
-		{
-			for (TObjectPtr<UInstancedStaticMeshComponent>& Slot : *Layer)
-			{
-				UInstancedStaticMeshComponent* Old = Slot;
-				if (!IsValid(Old) || !Old->IsA<UHierarchicalInstancedStaticMeshComponent>())
-				{
-					continue;
-				}
-				UInstancedStaticMeshComponent* Plain = NewObject<UInstancedStaticMeshComponent>(this);
-				Plain->SetupAttachment(GeneratorRoot);
-				Plain->SetCollisionEnabled(ECollisionEnabled::NoCollision);
-				Plain->SetCastShadow(false);
-				Plain->SetStaticMesh(Old->GetStaticMesh());
-				Plain->RegisterComponent();
-				Old->DestroyComponent();
-				Slot = Plain;
-			}
-		}
-	}
-
 	// Autotest / profiling: grass settings without a rebuild ("-WPNoGrass", "-WPGrassSpacing=35",
 	// "-WPGrassFarSpacing=140", "-WPGrassFarMargin=12000").
-	if (FParse::Param(FCommandLine::Get(), TEXT("WPNoGrass")))
-	{
-		GrassClumpMeshes.Reset();
-		for (UInstancedStaticMeshComponent* Grass : GrassMeshes)
-		{
-			if (IsValid(Grass))
-			{
-				Grass->SetStaticMesh(nullptr);
-			}
-		}
-	}
+	bNoGrass = FParse::Param(FCommandLine::Get(), TEXT("WPNoGrass"));
 	// Profiling the pre-dawn lights: "-WPNoNightLights", "-WPNoLampGlow", "-WPLampGlowRadius=800".
 	if (FParse::Param(FCommandLine::Get(), TEXT("WPNoNightLights")))
 	{
@@ -297,6 +568,18 @@ void ANeighborhoodGenerator::BeginPlay()
 		bGrassInLumenScene = true;
 	}
 	FParse::Value(FCommandLine::Get(), TEXT("WPGrassWind="), GrassWindDistance);
+
+	// The clump meshes load now, behind the map load, not in the middle of play when the grass is planted.
+	if (!bNoGrass && FApp::CanEverRender())
+	{
+		for (const TSoftObjectPtr<UStaticMesh>& Clump : GrassClumpMeshes)
+		{
+			if (UStaticMesh* ClumpMesh = Clump.LoadSynchronous())
+			{
+				GetGrassMaterial(ClumpMesh);
+			}
+		}
+	}
 
 	if (HasAuthority() && bGenerateOnBeginPlay)
 	{
@@ -332,7 +615,7 @@ void ANeighborhoodGenerator::EndPlay(const EEndPlayReason::Type EndPlayReason)
 	GetWorldTimerManager().ClearTimer(WindowLightTimer);
 	GetWorldTimerManager().ClearTimer(GrassRebuildTimer);
 	GetWorldTimerManager().ClearTimer(GrassAddTimer);
-	PendingGrass.Reset();
+	GrassJob.Reset();  // a planting still running finishes on its own copy of the plan
 	if (EndPlayReason == EEndPlayReason::Destroyed)
 	{
 		ClearHouseDropoffZones();
@@ -1303,266 +1586,271 @@ void ANeighborhoodGenerator::RebuildGrass()
 		return;
 	}
 	GrassPlanHash = RoadCells.IsEmpty() ? 0u : PlanHash;
-	// A new plan replaces layers still waiting to be added.
-	PendingGrass.Reset();
-	if (UWorld* World = GetWorld())
-	{
-		World->GetTimerManager().ClearTimer(GrassAddTimer);
-	}
-
-	// One instanced component per clump mesh and layer: GrassClumpMeshes, or the home-made clump on the first one.
-	// Near: dense, small, drawn to GrassCullDistance. Far: sparse, big, cheapest LOD, drawn from GrassFarStartDistance.
-	TArray<UInstancedStaticMeshComponent*, TInlineAllocator<3>> Planters;
-	TArray<UInstancedStaticMeshComponent*, TInlineAllocator<3>> FarPlanters;
-	for (int32 Index = 0; Index < GrassMeshes.Num(); ++Index)
-	{
-		UInstancedStaticMeshComponent* Grass = GrassMeshes[Index];
-		UInstancedStaticMeshComponent* Far = GrassFarMeshes.IsValidIndex(Index) ? GrassFarMeshes[Index].Get() : nullptr;
-		if (!IsValid(Grass))
-		{
-			continue;
-		}
-		Grass->ClearInstances();
-		if (IsValid(Far))
-		{
-			Far->ClearInstances();
-		}
-		if (!GrassClumpMeshes.IsEmpty())
-		{
-			UStaticMesh* Clump = GrassClumpMeshes.IsValidIndex(Index) ? GrassClumpMeshes[Index].LoadSynchronous() : nullptr;
-			Grass->SetStaticMesh(Clump);
-		}
-		UStaticMesh* ClumpMesh = Grass->GetStaticMesh();
-		if (!ClumpMesh)
-		{
-			continue;
-		}
-		// Our colours on the clump's own material (the Cozy Nature grass has Color_Top / Color_Bottom).
-		UMaterialInstanceDynamic* Colored = nullptr;
-		if (UMaterialInterface* ClumpMaterial = ClumpMesh->GetMaterial(0))
-		{
-			Colored = UMaterialInstanceDynamic::Create(ClumpMaterial, this);
-			Colored->SetVectorParameterValue(TEXT("Color_Top"), GrassTopColor);
-			Colored->SetVectorParameterValue(TEXT("Color_Bottom"), GrassBottomColor);
-		}
-		Grass->SetCullDistances(static_cast<int32>(GrassCullDistance * 0.8f), static_cast<int32>(GrassCullDistance));
-		Grass->SetMaterial(0, Colored);
-		ApplyGrassRenderCost(Grass, false);
-		Planters.Add(Grass);
-		if (IsValid(Far))
-		{
-			Far->SetStaticMesh(ClumpMesh);
-			Far->SetMaterial(0, Colored);
-			Far->SetCullDistances(static_cast<int32>(GrassFarCullDistance * 0.85f), static_cast<int32>(GrassFarCullDistance));
-			Far->MinDrawDistance = GrassFarStartDistance;
-			Far->InstanceMinDrawDistance = static_cast<int32>(GrassFarStartDistance);  // per instance (plain ISM)
-			Far->SetForcedLodModel(ClumpMesh->GetNumLODs());  // the last LOD (1-based; 0 = automatic)
-			ApplyGrassRenderCost(Far, true);
-			FarPlanters.Add(Far);
-		}
-	}
-	if (Planters.IsEmpty() || RoadCells.IsEmpty())
+	ClearGrass();
+	if (bNoGrass || RoadCells.IsEmpty() || !FApp::CanEverRender())
 	{
 		return;
 	}
 
-	TMap<FIntPoint, const FNeighborhoodRoadCell*> RoadAt;
-	FIntPoint Min(0, 0);
-	FIntPoint Max(0, 0);
-	auto Grow = [&Min, &Max](const FIntPoint& Cell)
+	UWorld* World = GetWorld();
+	TSharedPtr<FNeighborhoodGrassJob> Job = MakeShared<FNeighborhoodGrassJob>();
+	if (!World || !World->IsGameWorld())
 	{
-		Min = FIntPoint(FMath::Min(Min.X, Cell.X), FMath::Min(Min.Y, Cell.Y));
-		Max = FIntPoint(FMath::Max(Max.X, Cell.X), FMath::Max(Max.Y, Cell.Y));
-	};
+		GrassMaterials.Reset();  // the colours may have been edited
+	}
+	if (GrassClumpMeshes.IsEmpty() && GrassFallbackMesh)
+	{
+		GrassClumpMeshes.Add(GrassFallbackMesh.Get());
+	}
+	GrassClumpMeshes.RemoveAll([](const TSoftObjectPtr<UStaticMesh>& Clump) { return !Clump.LoadSynchronous(); });
+	if (GrassClumpMeshes.IsEmpty())
+	{
+		return;
+	}
+	for (const TSoftObjectPtr<UStaticMesh>& Clump : GrassClumpMeshes)
+	{
+		UStaticMesh* ClumpMesh = Clump.Get();
+#if WITH_EDITOR
+		UStaticMesh* const ToFinish[] = {ClumpMesh};
+		FStaticMeshCompilingManager::Get().FinishCompilation(ToFinish);
+#endif
+		GetGrassMaterial(ClumpMesh);  // also keeps the mesh loaded while the job runs
+		UGrassInstancedStaticMeshComponent* Probe = NewObject<UGrassInstancedStaticMeshComponent>(GetTransientPackage(), NAME_None, RF_Transient);
+		Probe->SetStaticMesh(ClumpMesh);
+		FNeighborhoodGrassJob::FMesh& Mesh = Job->Meshes.AddDefaulted_GetRef();
+		Mesh.Box = ClumpMesh->GetBounds().GetBox();
+		Mesh.ClumpsPerLeaf = Probe->DesiredInstancesPerLeaf();
+	}
+
+	Job->CellSize = CellSize;
+	Job->RoadWidth = RoadWidth;
+	Job->AlleyWidth = AlleyWidth;
+	Job->HouseSize = HouseSize;
+	Job->HouseFrontOffset = HouseFrontOffset;
+	Job->VillaSize = VillaSize;
+	Job->VillaFrontOffset = VillaFrontOffset;
+	for (int32 Direction = 0; Direction < 4; ++Direction)
+	{
+		Job->DirectionSteps[Direction] = DirectionOffset(Direction);
+	}
 	for (const FNeighborhoodRoadCell& Road : RoadCells)
 	{
-		RoadAt.Add(Road.Cell, &Road);
-		Grow(Road.Cell);
+		Job->RoadAt.Add(Road.Cell, Road);
+		Job->Grow(Road.Cell);
 	}
-	TMap<FIntPoint, const FNeighborhoodHouse*> HouseAt;
 	for (const FNeighborhoodHouse& House : Houses)
 	{
-		HouseAt.Add(House.Cell, &House);
-		Grow(House.Cell);
+		const FTransform Frame = GetHouseLocalFrame(House);
+		Job->HouseAt.Add(House.Cell, Frame);
+		Job->Grow(House.Cell);
+		Job->PathFrames.Add(Frame);
+		Job->PathSpans.Add(FVector2D(HouseFrontOffset, CellSize - (House.bOnAlley ? AlleyWidth : RoadWidth) * 0.5f + 40.0f));
+		Job->PathHalfWidths.Add(PathWidth * 0.5f + 25.0f);
 	}
+	Job->bHasVillaLot = bHasVillaLot;
 	if (bHasVillaLot)
 	{
-		Grow(VillaLot.Cell);
+		Job->VillaCell = VillaLot.Cell;
+		Job->VillaFrame = GetLotLocalFrame(VillaLot.Cell, VillaLot.FacingDirection);
+		Job->Grow(VillaLot.Cell);
+		Job->PathFrames.Add(Job->VillaFrame);
+		Job->PathSpans.Add(FVector2D(VillaFrontOffset, CellSize - (VillaLot.bOnAlley ? AlleyWidth : RoadWidth) * 0.5f + 40.0f));
+		Job->PathHalfWidths.Add(FMath::Max(PathWidth, CanopyWidth * 0.5f) + 25.0f);
 	}
 
-	// Footpaths run from each front door out to the road edge, past the lot into the road cell, so they are checked
-	// for every lot wherever the point is (the lot cell check alone left grass on the path outside the gate).
-	TArray<FTransform, TInlineAllocator<32>> PathFrames;
-	TArray<FVector2D, TInlineAllocator<32>> PathSpans;  // X from, X to (lot-local); half width in PathHalfWidths
-	TArray<float, TInlineAllocator<32>> PathHalfWidths;
-	for (const FNeighborhoodHouse& House : Houses)
+	// Near: dense, small, drawn to GrassCullDistance. Far: sparse, big, cheapest LOD, drawn from GrassFarStartDistance;
+	// that start is measured to the middle of the component, so the far layer stays in one piece per mesh.
+	Job->Layers.Add({GrassSpacing, GrassMargin, GrassScale, 0x6A55u, GrassChunkClumps, false});
+	Job->Layers.Add({GrassFarSpacing, GrassFarMargin, GrassFarScale, 0xFA12u, 0, true});
+	if (World && World->IsGameWorld())
 	{
-		PathFrames.Add(GetHouseLocalFrame(House));
-		PathSpans.Add(FVector2D(HouseFrontOffset, CellSize - (House.bOnAlley ? AlleyWidth : RoadWidth) * 0.5f + 40.0f));
-		PathHalfWidths.Add(PathWidth * 0.5f + 25.0f);
+		// Around the player's view on this machine; the middle of the map before there is one.
+		const APlayerController* Viewer = World->GetFirstPlayerController();
+		FVector ViewLocation = FVector::ZeroVector;
+		FRotator ViewRotation;
+		if (Viewer)
+		{
+			Viewer->GetPlayerViewPoint(ViewLocation, ViewRotation);
+		}
+		Job->StarterCenter = GeneratorRoot->GetComponentTransform().InverseTransformPosition(ViewLocation);
+		Job->StarterRadius = GrassStarterRadius;
+		Job->NearSampleRing = FVector2D(FMath::Max(GrassWindDistance, GrassStarterRadius) + 300.0f, GrassCullDistance * 0.9f);
+		Job->FarSampleRing = FVector2D(GrassFarStartDistance + 300.0f, GrassFarStartDistance + 2500.0f);
 	}
-	if (bHasVillaLot)
-	{
-		PathFrames.Add(GetLotLocalFrame(VillaLot.Cell, VillaLot.FacingDirection));
-		PathSpans.Add(FVector2D(VillaFrontOffset, CellSize - (VillaLot.bOnAlley ? AlleyWidth : RoadWidth) * 0.5f + 40.0f));
-		PathHalfWidths.Add(FMath::Max(PathWidth, CanopyWidth * 0.5f) + 25.0f);
-	}
+	GrassJob = Job;
+	Job->Task = UE::Tasks::Launch(TEXT("NeighborhoodGrass"), [Job]() { Job->Run(); }, UE::Tasks::ETaskPriority::BackgroundNormal);
 
-	// Kept clear: road and alley strips (with a little verge), house, porch and footpath, the villa and its front.
-	auto IsClear = [&](const FVector& Point) -> bool
-	{
-		for (int32 Index = 0; Index < PathFrames.Num(); ++Index)
-		{
-			const FVector Local = PathFrames[Index].InverseTransformPosition(Point);
-			if (Local.X >= PathSpans[Index].X && Local.X <= PathSpans[Index].Y && FMath::Abs(Local.Y) <= PathHalfWidths[Index])
-			{
-				return false;
-			}
-		}
-		const FIntPoint Cell(FMath::RoundToInt(Point.X / CellSize), FMath::RoundToInt(Point.Y / CellSize));
-		if (const FNeighborhoodRoadCell* const* Found = RoadAt.Find(Cell))
-		{
-			const FNeighborhoodRoadCell& Road = **Found;
-			const float Half = (Road.bAlley ? AlleyWidth : RoadWidth) * 0.5f + 40.0f;
-			const float DX = Point.X - Cell.X * CellSize;
-			const float DY = Point.Y - Cell.Y * CellSize;
-			if (FMath::Abs(DX) <= Half && FMath::Abs(DY) <= Half)
-			{
-				return false;
-			}
-			for (int32 Direction = 0; Direction < 4; ++Direction)
-			{
-				if (!(Road.Connections & (1 << Direction)))
-				{
-					continue;
-				}
-				const FIntPoint Step = DirectionOffset(Direction);
-				const float Along = DX * Step.X + DY * Step.Y;
-				const float Across = FMath::Abs(DX * Step.Y - DY * Step.X);
-				if (Along >= 0.0f && Across <= Half)
-				{
-					return false;
-				}
-			}
-			return true;
-		}
-		auto LocalTo = [this, &Point](const FTransform& Frame) { return Frame.InverseTransformPosition(Point); };
-		if (const FNeighborhoodHouse* const* Found = HouseAt.Find(Cell))
-		{
-			const FVector Local = LocalTo(GetHouseLocalFrame(**Found));
-			const bool bBuilding = Local.X >= HouseFrontOffset - HouseSize.Y - 60.0f && Local.X <= HouseFrontOffset + PorchDepth + 30.0f
-				&& FMath::Abs(Local.Y) <= HouseSize.X * 0.5f + 60.0f;
-			const bool bPath = Local.X >= HouseFrontOffset && FMath::Abs(Local.Y) <= PathWidth * 0.5f + 25.0f;
-			return !bBuilding && !bPath;
-		}
-		if (bHasVillaLot && Cell == VillaLot.Cell)
-		{
-			const FVector Local = LocalTo(GetLotLocalFrame(VillaLot.Cell, VillaLot.FacingDirection));
-			return !(Local.X >= VillaFrontOffset - VillaSize.Y - 80.0f && FMath::Abs(Local.Y) <= VillaSize.X * 0.5f + 80.0f);
-		}
-		return true;
-	};
-
-	// Plants one layer: a jittered grid over the lots plus Margin, seeded by the grid point (and Salt) so every
-	// machine plants the same meadow.
-	double PickMs = 0.0;
-	auto PlantLayer = [&](const TArray<UInstancedStaticMeshComponent*, TInlineAllocator<3>>& Layer, float Spacing,
-		float Margin, const FVector2D& ScaleRange, uint32 Salt)
-	{
-		if (Layer.IsEmpty())
-		{
-			return;
-		}
-		const float MinX = Min.X * CellSize - CellSize * 0.5f - Margin;
-		const float MinY = Min.Y * CellSize - CellSize * 0.5f - Margin;
-		const int32 CountX = FMath::CeilToInt(((Max.X - Min.X + 1) * CellSize + Margin * 2.0f) / Spacing);
-		const int32 CountY = FMath::CeilToInt(((Max.Y - Min.Y + 1) * CellSize + Margin * 2.0f) / Spacing);
-		// Rows in parallel (millions of points; one thread took 0.3-0.8 s, a hitch on arrival, 2026-12-09). Each point
-		// has its own seed and the rows are joined in order, so the result is the same as one thread's.
-		const double PickStart = FPlatformTime::Seconds();
-		const int32 LayerCount = Layer.Num();
-		TArray<TArray<FTransform>> RowClumps;
-		RowClumps.SetNum(CountX * LayerCount);
-		ParallelFor(CountX, [&](int32 IX)
-		{
-			for (int32 IY = 0; IY < CountY; ++IY)
-			{
-				FRandomStream Plant(static_cast<int32>(HashCombine(HashCombine(static_cast<uint32>(IX), static_cast<uint32>(IY)), Salt)));
-				const FVector Point(MinX + (IX + Plant.FRand()) * Spacing, MinY + (IY + Plant.FRand()) * Spacing, 0.0f);
-				if (!IsClear(Point))
-				{
-					continue;
-				}
-				const float Scale = FMath::Lerp(ScaleRange.X, ScaleRange.Y, Plant.FRand() * Plant.FRand());  // mostly small, a few tall
-				RowClumps[IX * LayerCount + Plant.RandHelper(LayerCount)].Add(
-					FTransform(FRotator(0.0f, Plant.FRandRange(0.0f, 360.0f), 0.0f), Point, FVector(Scale, Scale, Scale * Plant.FRandRange(0.85f, 1.2f))));
-			}
-		});
-		PickMs += (FPlatformTime::Seconds() - PickStart) * 1000.0;
-		for (int32 Index = 0; Index < LayerCount; ++Index)
-		{
-			int32 Total = 0;
-			for (int32 IX = 0; IX < CountX; ++IX)
-			{
-				Total += RowClumps[IX * LayerCount + Index].Num();
-			}
-			TArray<FTransform> Clumps;
-			Clumps.Reserve(Total);
-			for (int32 IX = 0; IX < CountX; ++IX)
-			{
-				Clumps.Append(RowClumps[IX * LayerCount + Index]);
-			}
-			PendingGrass.Emplace(Layer[Index], MoveTemp(Clumps));
-		}
-	};
-	const double PlantStart = FPlatformTime::Seconds();
-	PlantLayer(Planters, GrassSpacing, GrassMargin, GrassScale, 0x6A55u);
-	const int32 NearLayers = PendingGrass.Num();
-	PlantLayer(FarPlanters, GrassFarSpacing, GrassFarMargin, GrassFarScale, 0xFA12u);
-	int32 NearCount = 0;
-	int32 FarCount = 0;
-	for (int32 Index = 0; Index < PendingGrass.Num(); ++Index)
-	{
-		(Index < NearLayers ? NearCount : FarCount) += PendingGrass[Index].Value.Num();
-	}
-	UE_LOG(LogTemp, Display, TEXT("[Grass] planted near %d, far %d clumps in %.0f ms (picking spots %.0f ms)"), NearCount, FarCount,
-		(FPlatformTime::Seconds() - PlantStart) * 1000.0, PickMs);
-
-	// Handing ~860k clumps to the engine took ~200 ms in one frame (2026-12-09); in play, one layer per frame.
-	UWorld* World = GetWorld();
 	if (World && World->IsGameWorld() && HasActorBegunPlay())
 	{
-		AddNextGrassLayer();
+		GrassAddTimer = World->GetTimerManager().SetTimerForNextTick(this, &ANeighborhoodGenerator::AddNextGrassChunk);
 	}
 	else
 	{
-		while (!PendingGrass.IsEmpty())
+		Job->Task.Wait();
+		while (GrassJob)
 		{
-			AddNextGrassLayer();
+			AddNextGrassChunk();
 		}
 	}
 }
 
-void ANeighborhoodGenerator::AddNextGrassLayer()
+void ANeighborhoodGenerator::ClearGrass()
 {
-	if (PendingGrass.IsEmpty())
+	GrassJob.Reset();
+	if (UWorld* World = GetWorld())
+	{
+		World->GetTimerManager().ClearTimer(GrassAddTimer);
+	}
+	for (UInstancedStaticMeshComponent* Grass : GrassMeshes)
+	{
+		if (IsValid(Grass))
+		{
+			Grass->DestroyComponent();
+		}
+	}
+	GrassMeshes.Reset();
+	GrassSamples.Reset();
+	GrassStartersSince = 0.0;
+	GrassStartersQuietSince = 0.0;
+	GrassStarterProxies = 0;
+}
+
+void ANeighborhoodGenerator::AddNextGrassChunk()
+{
+	if (!GrassJob)
 	{
 		return;
 	}
-	const double Start = FPlatformTime::Seconds();
-	TPair<TWeakObjectPtr<UInstancedStaticMeshComponent>, TArray<FTransform>> Next = MoveTemp(PendingGrass[0]);
-	PendingGrass.RemoveAt(0);
-	if (UInstancedStaticMeshComponent* Grass = Next.Key.Get())
+	if (GrassJob->Task.IsCompleted())
 	{
-		Grass->AddInstances(Next.Value, false);
+		if (GrassJob->NextChunk == 0)
+		{
+			int32 NearCount = 0;
+			int32 FarCount = 0;
+			for (const FNeighborhoodGrassJob::FChunk& Chunk : GrassJob->Chunks)
+			{
+				(Chunk.bFar ? FarCount : NearCount) += Chunk.bSample ? 0 : Chunk.Clumps.Num();
+			}
+			UE_LOG(LogTemp, Display, TEXT("[Grass] planted near %d, far %d clumps in %d pieces, %.0f ms in the background"),
+				NearCount, FarCount, GrassJob->Chunks.Num(), GrassJob->WorkMs);
+		}
+		if (!GrassJob->Chunks.IsValidIndex(GrassJob->NextChunk))
+		{
+			GrassJob.Reset();
+			return;
+		}
+		const double Start = FPlatformTime::Seconds();
+		// Every shader that gets ready makes the engine recreate all the grass that is in (0.1-0.2 s with all of it in,
+		// five times over, 2026-12-27). So the small starters go in first, and the rest once they have been left alone.
+		if (GrassJob->NextChunk == GrassJob->StarterCount && GrassJob->StarterCount > 0 && !AreGrassStartersSettled(Start))
+		{
+			GrassAddTimer = GetWorldTimerManager().SetTimerForNextTick(this, &ANeighborhoodGenerator::AddNextGrassChunk);
+			return;
+		}
+		if (GrassJob->NextChunk == GrassJob->StarterCount)
+		{
+			for (UInstancedStaticMeshComponent* Sample : GrassSamples)
+			{
+				if (IsValid(Sample))
+				{
+					GrassMeshes.Remove(Sample);
+					Sample->DestroyComponent();
+				}
+			}
+			GrassSamples.Reset();
+		}
+		FNeighborhoodGrassJob::FChunk& Chunk = GrassJob->Chunks[GrassJob->NextChunk++];
+		if (UStaticMesh* ClumpMesh = GrassClumpMeshes.IsValidIndex(Chunk.MeshIndex) ? GrassClumpMeshes[Chunk.MeshIndex].Get() : nullptr)
+		{
+			UGrassInstancedStaticMeshComponent* Grass = NewObject<UGrassInstancedStaticMeshComponent>(this, NAME_None, RF_Transient);
+			// Static: as a movable one the renderer files every clump one by one. A static component cannot hang on the
+			// movable root, so it stands on its own at the same place (the generator never moves in play).
+			Grass->SetMobility(EComponentMobility::Static);
+			Grass->SetRelativeTransform(GeneratorRoot->GetComponentTransform());
+			Grass->SetStaticMesh(ClumpMesh);
+			Grass->SetMaterial(0, GetGrassMaterial(ClumpMesh));
+			Grass->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+			Grass->SetCanEverAffectNavigation(false);
+			Grass->SetCastShadow(false);
+			Grass->bHasPerInstanceHitProxies = false;
+			Grass->InstancingRandomSeed = GrassJob->NextChunk;  // never 0
+			if (Chunk.bFar)
+			{
+				Grass->SetCullDistances(static_cast<int32>(GrassFarCullDistance * 0.85f), static_cast<int32>(GrassFarCullDistance));
+				Grass->MinDrawDistance = Chunk.bSample ? 0.0f : GrassFarStartDistance;
+				Grass->SetForcedLodModel(ClumpMesh->GetNumLODs());  // the last LOD (1-based; 0 = automatic)
+			}
+			else
+			{
+				Grass->SetCullDistances(static_cast<int32>(GrassCullDistance * 0.8f), static_cast<int32>(GrassCullDistance));
+			}
+			ApplyGrassRenderCost(Grass, Chunk.bFar);
+			const int32 Count = Chunk.Clumps.Num();
+			Grass->RegisterComponent();
+			Grass->AcceptPrebuiltTree(Chunk.Tree, Chunk.OcclusionNodes, Count, Chunk.Instances.Get());
+			GrassMeshes.Add(Grass);
+			if (Chunk.bSample)
+			{
+				GrassSamples.Add(Grass);
+			}
+			UE_LOG(LogTemp, Display, TEXT("[Grass] added %d clumps in %.1f ms (%d pieces left)"), Count,
+				(FPlatformTime::Seconds() - Start) * 1000.0, GrassJob->Chunks.Num() - GrassJob->NextChunk);
+		}
+		Chunk = FNeighborhoodGrassJob::FChunk();
 	}
-	UE_LOG(LogTemp, Display, TEXT("[Grass] added %d clumps in %.0f ms (%d layers left)"), Next.Value.Num(),
-		(FPlatformTime::Seconds() - Start) * 1000.0, PendingGrass.Num());
 	UWorld* World = GetWorld();
-	if (!PendingGrass.IsEmpty() && World && World->IsGameWorld())
+	if (World && World->IsGameWorld() && HasActorBegunPlay())
 	{
-		GrassAddTimer = World->GetTimerManager().SetTimerForNextTick(this, &ANeighborhoodGenerator::AddNextGrassLayer);
+		GrassAddTimer = World->GetTimerManager().SetTimerForNextTick(this, &ANeighborhoodGenerator::AddNextGrassChunk);
 	}
+}
+
+bool ANeighborhoodGenerator::AreGrassStartersSettled(double Now)
+{
+	const UWorld* World = GetWorld();
+	if (!World || !World->IsGameWorld())
+	{
+		return true;
+	}
+	// A recreated piece has a new scene proxy; one still waiting for its shaders has none.
+	uint32 Proxies = 0;
+	bool bWaiting = false;
+	for (const UInstancedStaticMeshComponent* Grass : GrassMeshes)
+	{
+		if (IsValid(Grass))
+		{
+			Proxies = HashCombine(Proxies, GetTypeHash(Grass->SceneProxy));
+			bWaiting |= Grass->SceneProxy == nullptr || Grass->IsPSOPrecaching();
+		}
+	}
+	if (GrassStartersSince <= 0.0)
+	{
+		GrassStartersSince = Now;
+	}
+	if (Proxies != GrassStarterProxies || bWaiting)
+	{
+		GrassStarterProxies = Proxies;
+		GrassStartersQuietSince = Now;
+	}
+	return Now - GrassStartersQuietSince >= GrassSettleSeconds || Now - GrassStartersSince >= GrassSettleMaxSeconds;
+}
+
+UMaterialInterface* ANeighborhoodGenerator::GetGrassMaterial(UStaticMesh* ClumpMesh)
+{
+	// Our colours on the clump's own material (the Cozy Nature grass has Color_Top / Color_Bottom).
+	if (const TObjectPtr<UMaterialInterface>* Found = GrassMaterials.Find(ClumpMesh))
+	{
+		return *Found;
+	}
+	UMaterialInstanceDynamic* Colored = nullptr;
+	if (UMaterialInterface* ClumpMaterial = ClumpMesh->GetMaterial(0))
+	{
+		Colored = UMaterialInstanceDynamic::Create(ClumpMaterial, this);
+		Colored->SetVectorParameterValue(TEXT("Color_Top"), GrassTopColor);
+		Colored->SetVectorParameterValue(TEXT("Color_Bottom"), GrassBottomColor);
+	}
+	GrassMaterials.Add(ClumpMesh, Colored);
+	return Colored;
 }
 
 void ANeighborhoodGenerator::UpdateWindowLights()

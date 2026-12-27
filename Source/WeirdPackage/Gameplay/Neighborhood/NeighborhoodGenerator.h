@@ -215,15 +215,29 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Neighborhood|Lights", meta = (ClampMin = "0.0"))
 	float PorchLightRadius = 900.0f;
 
-	/** Grass clumps planted over the meadow and yards, off roads, paths and buildings (no collision), one
-	 *  instanced component per clump mesh in GrassClumpMeshes. */
-	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Neighborhood|Blockout")
+	/** Grass clumps planted over the meadow and yards, off roads, paths and buildings (no collision). Made when the
+	 *  plan is planted: strips of the near layer (GrassChunkClumps each), then the far layer, one per clump mesh.
+	 *  Far grass: the same clumps, bigger and sparse, drawn only from GrassFarStartDistance out, always at their
+	 *  cheapest LOD, so the field reads as grass to the horizon (진우 2026-11-25: not a ground texture). */
+	UPROPERTY(Transient, VisibleAnywhere, BlueprintReadOnly, Category = "Neighborhood|Blockout")
 	TArray<TObjectPtr<class UInstancedStaticMeshComponent>> GrassMeshes;
 
-	/** Far grass: the same clumps, bigger and sparse, drawn only from GrassFarStartDistance out, always at their
-	 *  cheapest LOD, so the field reads as grass to the horizon (진우 2026-11-25: not a ground texture). */
-	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Neighborhood|Blockout")
-	TArray<TObjectPtr<class UInstancedStaticMeshComponent>> GrassFarMeshes;
+	/** Near grass is handed to the renderer in strips of about this many clumps, one strip per frame, so arriving
+	 *  does not stutter (2026-12-27: all at once was 1-2 s of 100-300 ms frames). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Neighborhood|Grass", meta = (ClampMin = "10000"))
+	int32 GrassChunkClumps = 100000;
+
+	/** In play the grass within this distance of the player (cm) goes in first, in small pieces; the rest follows once
+	 *  those have been left alone for GrassSettleSeconds, so shaders getting ready do not recreate the whole meadow. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Neighborhood|Grass", meta = (ClampMin = "0.0"))
+	float GrassStarterRadius = 1500.0f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Neighborhood|Grass", meta = (ClampMin = "0.0"))
+	float GrassSettleSeconds = 0.5f;
+
+	/** The rest goes in after this long even if the starters are still changing (s). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Neighborhood|Grass", meta = (ClampMin = "0.0"))
+	float GrassSettleMaxSeconds = 3.0f;
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Neighborhood|Grass", meta = (ClampMin = "40.0"))
 	float GrassFarSpacing = 90.0f;
@@ -242,10 +256,13 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Neighborhood|Grass", meta = (ClampMin = "0.0"))
 	float GrassFarMargin = 25000.0f;
 
-	/** Grass clump meshes, mixed at random (up to 3). Empty: the home-made /Game/Neighborhood/Grass/SM_GrassClump.
+	/** Grass clump meshes, mixed at random. Empty: the home-made GrassFallbackMesh.
 	 *  진우 2026-11-25: the grass of the Cozy Nature pack (Fab), grass only, no flowers. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Neighborhood|Grass")
 	TArray<TSoftObjectPtr<UStaticMesh>> GrassClumpMeshes;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Neighborhood|Grass")
+	TObjectPtr<UStaticMesh> GrassFallbackMesh;
 
 	/** Grass: about one clump per GrassSpacing square (cm), as far as GrassMargin past the outermost lots. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Neighborhood|Grass", meta = (ClampMin = "40.0"))
@@ -619,10 +636,26 @@ private:
 	void RequestGrassRebuild();
 	FTimerHandle GrassRebuildTimer;
 
-	/** Planted clumps not yet handed to their layer: in play one layer per frame (all at once ~200 ms, 2026-12-09). */
-	TArray<TPair<TWeakObjectPtr<UInstancedStaticMeshComponent>, TArray<FTransform>>> PendingGrass;
-	void AddNextGrassLayer();
+	/** The planting in progress: spots and instance trees are worked out on background threads, then the finished
+	 *  strips are handed over one per frame (AddNextGrassChunk, polled every frame until it is done). */
+	TSharedPtr<struct FNeighborhoodGrassJob> GrassJob;
+	void AddNextGrassChunk();
+	void ClearGrass();
+	/** The starter pieces have kept the same render state for GrassSettleSeconds (their shaders are ready). */
+	bool AreGrassStartersSettled(double Now);
+	double GrassStartersSince = 0.0;
+	double GrassStartersQuietSince = 0.0;
+	uint32 GrassStarterProxies = 0;
+	/** Small copies of the further grass, only there until its shaders are ready. */
+	UPROPERTY(Transient)
+	TArray<TObjectPtr<class UInstancedStaticMeshComponent>> GrassSamples;
 	FTimerHandle GrassAddTimer;
+	UMaterialInterface* GetGrassMaterial(UStaticMesh* ClumpMesh);
+	/** The coloured grass material per clump mesh, shared by its strips. */
+	UPROPERTY(Transient)
+	TMap<TObjectPtr<UStaticMesh>, TObjectPtr<UMaterialInterface>> GrassMaterials;
+	/** "-WPNoGrass" (profiling). */
+	bool bNoGrass = false;
 
 	/** Street lamps and porch lights for the current plan (every machine; cosmetic). */
 	void RebuildNightLights();

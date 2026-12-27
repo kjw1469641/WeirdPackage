@@ -19,6 +19,9 @@ public class WeirdPackage : ModuleRules
 		// RenderCore/RHI: thread and GPU frame times in the autotest (stat unit numbers).
 		PrivateDependencyModuleNames.AddRange(new string[] { "RenderCore", "RHI" });
 
+		// Foliage: the grass component that takes a prebuilt instance tree (neighbourhood grass).
+		PrivateDependencyModuleNames.Add("Foliage");
+
 		// AudioMixer: records the game's own sound output to a file (-WPSoundRec).
 		PrivateDependencyModuleNames.Add("AudioMixer");
 
