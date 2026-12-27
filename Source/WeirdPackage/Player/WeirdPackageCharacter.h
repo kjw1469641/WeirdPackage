@@ -179,9 +179,10 @@ public:
 	/**
 	 * Server: the body goes limp on every machine for Duration seconds (0 or less = until health is reset), starting
 	 * at the actor's current location with this velocity, then gets back up. Cosmetic only: the capsule is unaffected.
+	 * bPlaceBody: the actor was just moved here and has to lie exactly here on every machine, however near it was before.
 	 */
 	UFUNCTION(BlueprintCallable, BlueprintAuthorityOnly, Category = "Animation|Ragdoll")
-	void PlayRagdoll(float Duration, FVector LaunchVelocity, bool bRollAlongGround = false);
+	void PlayRagdoll(float Duration, FVector LaunchVelocity, bool bRollAlongGround = false, bool bPlaceBody = false);
 
 	/** Stumbles throw the body into a ragdoll for this long, then it blends back to the normal pose. Cosmetic only. */
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Animation|Ragdoll")
@@ -409,7 +410,7 @@ protected:
 
 	/** At: where the server had the actor, so a client that has not received a teleport yet still drops the body there. */
 	UFUNCTION(NetMulticast, Reliable)
-	void MulticastPlayRagdoll(FVector_NetQuantize At, FVector_NetQuantize10 LaunchVelocity, float Duration, bool bRollAlongGround);
+	void MulticastPlayRagdoll(FVector_NetQuantize At, FVector_NetQuantize10 LaunchVelocity, float Duration, bool bRollAlongGround, bool bPlaceBody);
 
 	/** Everybody's copy of the body gets up (sent by the server when the owner reports the body lies still). */
 	UFUNCTION(NetMulticast, Reliable)

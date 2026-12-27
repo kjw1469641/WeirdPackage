@@ -712,7 +712,7 @@ void AWeirdPackageCharacter::MulticastPlayCourierAction_Implementation(ECourierA
 	}
 }
 
-void AWeirdPackageCharacter::PlayRagdoll(float Duration, FVector LaunchVelocity, bool bRollAlongGround)
+void AWeirdPackageCharacter::PlayRagdoll(float Duration, FVector LaunchVelocity, bool bRollAlongGround, bool bPlaceBody)
 {
 	if (HasAuthority())
 	{
@@ -720,11 +720,11 @@ void AWeirdPackageCharacter::PlayRagdoll(float Duration, FVector LaunchVelocity,
 		{
 			ReleaseHeldPackage();
 		}
-		MulticastPlayRagdoll(GetActorLocation(), LaunchVelocity, Duration, bRollAlongGround);
+		MulticastPlayRagdoll(GetActorLocation(), LaunchVelocity, Duration, bRollAlongGround, bPlaceBody);
 	}
 }
 
-void AWeirdPackageCharacter::MulticastPlayRagdoll_Implementation(FVector_NetQuantize At, FVector_NetQuantize10 LaunchVelocity, float Duration, bool bRollAlongGround)
+void AWeirdPackageCharacter::MulticastPlayRagdoll_Implementation(FVector_NetQuantize At, FVector_NetQuantize10 LaunchVelocity, float Duration, bool bRollAlongGround, bool bPlaceBody)
 {
 	// The RPC can arrive before the movement update that teleported the capsule (falling through a floor): the
 	// body is dropped where the server had it, and the recovery blends it back to the capsule wherever that is then.
@@ -738,11 +738,12 @@ void AWeirdPackageCharacter::MulticastPlayRagdoll_Implementation(FVector_NetQuan
 	}
 	// Already limp somewhere else (slipped, then fell through a floor and was moved): get up there first, so the new
 	// ragdoll starts at the new place and the capsule does not follow the old body back.
-	if (bRagdolling && MeshComponent && FVector::Dist2D(FVector(At), MeshComponent->GetBoneLocation(TEXT("pelvis"))) > 200.0f)
+	if (bRagdolling && MeshComponent && (bPlaceBody || FVector::Dist2D(FVector(At), MeshComponent->GetBoneLocation(TEXT("pelvis"))) > 200.0f))
 	{
 		EndCourierRagdoll();
 	}
-	const bool bMoveBody = !HasAuthority() && MeshComponent && !bRagdolling && FVector::DistSquared(At, GetActorLocation()) > FMath::Square(100.0f);
+	const bool bMoveBody = !HasAuthority() && MeshComponent && !bRagdolling
+		&& (bPlaceBody || FVector::DistSquared(At, GetActorLocation()) > FMath::Square(100.0f));
 	if (bMoveBody)
 	{
 		// The owner moves its capsule along with the body from now on, so it starts where the server put it.

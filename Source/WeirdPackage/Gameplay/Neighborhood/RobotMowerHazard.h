@@ -29,6 +29,10 @@ public:
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Yard Hazard")
 	TObjectPtr<USceneComponent> HazardRoot;
 
+	/** Carries everything that is seen. On clients it glides between the server's position updates. */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Yard Hazard|Robot Mower")
+	TObjectPtr<USceneComponent> LookRoot;
+
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Yard Hazard|Robot Mower")
 	TObjectPtr<UStaticMeshComponent> Body;
 
@@ -88,6 +92,8 @@ protected:
 
 private:
 	void Drive(float DeltaSeconds);
+	/** Clients: the actor moves in steps (one per network update), the look must not. */
+	void UpdateLook(float DeltaSeconds);
 	void HitThingsInReach();
 	bool FindChaseTarget(FVector2D& OutYardTarget) const;
 	FVector2D ToYard(const FVector& WorldLocation) const;
@@ -103,6 +109,11 @@ private:
 	TMap<TWeakObjectPtr<AActor>, float> RecentHits;
 
 	// Local looks.
+	FVector ShownLocation = FVector::ZeroVector;
+	float ShownYaw = 0.0f;
+	/** Where the last update from the server put it, and how long ago that was. */
+	FVector ReceivedLocation = FVector::ZeroVector;
+	float SinceReceived = 1.0f;
 	float BladeAngle = 0.0f;
 	float LightTime = 0.0f;
 };

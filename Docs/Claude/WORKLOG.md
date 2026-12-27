@@ -5,6 +5,15 @@
 
 ---
 
+## 참가자 화면 점검 (2026-12-27, Claude, 진우 허락으로 Claude가 빌드 1회(build18), 2인 자동 비교 통과, 진우 플레이 확인 전, 커밋 완료)
+- 방장과 참가자의 위치·모양·상태를 값으로 비교했다(화면 없이 2인 접속). 참가자 쪽에서만 생기는 문제 셋을 고쳤다. 일지 `Docs/DevLog/2026-12-27_guest-view.md`.
+- **빌라 바닥 조각**(`VillaCorridorHazards`의 `SetFloorMobility`): 밟는 조각은 `Stationary`여야 한다. **이유**: 각 컴퓨터가 따로 만드는 조각이 `Movable`이면 엔진이 위치를 그 조각 기준으로 보내고, 참가자는 조각을 못 찾아 위치 보정을 버린다("ignoring server correction"). 앞으로 코드로 만드는 바닥도 같다. 갈라진 바닥은 보이는 조각(떨림, 충돌 없음)과 밟는 조각(안 보임)이 따로다.
+- **1층 구멍 추락**: `PlayRagdoll(..., bPlaceBody=true)`로 자리를 함께 보낸 뒤 쓰러뜨린다. 전에는 참가자의 몸이 맵 아래로 끝없이 떨어졌다.
+- **로봇 잔디깎이**: `LookRoot`와 `UpdateLook`이 참가자 화면에서만 위치 사이를 이어 준다. 판정은 방장.
+- 결과: 버린 위치 보정 187 → 0번, 판자 다리 차이 139 → 11 cm, 잔디깎이가 멈춘 프레임 82 → 0%. 나머지 마당·빌라 방해 요소는 두 화면이 같았다.
+- **안 한 확인**: 참가자 화면을 눈으로 보기(값으로만 비교), 인터넷으로 떨어진 두 컴퓨터, 3명 이상, 경비견(12-26에 따로 확인함).
+- 시험 도구: `.wp-claude/scratch/guest/net.ps1 -Only 'mower,bridge,friend,villa,hole'`(항목: first, gates, box, traps, mower, sensor, gnomes, rain, number, bridge, friend, villa, hole). 이전 소스는 `.wp-claude/backup/guest_view/`.
+
 ## 동네 도착 직후 끊김 (2026-12-27, Claude, 진우 요청으로 Claude가 빌드 3회(build15~17), 자동 측정·사진 비교 완료, 진우 플레이 확인 전, 커밋 완료)
 - 진우가 고른 것: "잔디와 속도 손보기". 잔디의 양·크기·색은 그대로. 일지 `Docs/DevLog/2026-12-27_grass-arrival.md`.
 - 결과(1080p, 시드 1234): 도착 직후 가장 긴 프레임 8라운드 311 → 58 ms, 1라운드 188 → 54 ms. 평소 속도는 그대로(약 11~12 ms, 오차 1 ms 안).
@@ -33,14 +42,14 @@
   - 원본 `SourceArt/hazard_props/build_yard_props.py`(시안 `--shot`, 내보내기 `--export`), 가져오기 `Content/Python/run_yard_props_editor.py`(에디터 실행). 에셋 `/Game/Neighborhood/HazardProps`(재질 하나 `M_HazardProp` + `MI_Hazard_*`). 가져오기 완료.
   - 코드: `MimicParcelBoxHazard`, `RobotMowerHazard`, `HiddenTrapHazard`, `GardenGnome`이 기본 도형 대신 이 모형을 쓴다. 크기, 충돌, 규칙은 그대로다. 덫은 레벨별 풀물(`Camouflage`)이 재질 값으로 들어간다. 이제 안 쓰는 색 값과 인형의 `Head`/`Hat`, 택배함 `NumberPlate`는 지웠다.
   - 덫은 1.35배로 그린다(`HiddenTrapScale`, 밟는 범위 지름 70cm와 비슷). 사람을 문 동안에는 오른쪽 발목(`foot_R`)을 따라간다(`PlaceTrapParts`). 모양만이고 판정, 손잡이, 돕는 거리는 `YardLocation` 그대로다.
-  - 빌드 성공, 혼자 하는 PIE에서 확인: 뚜껑 덜컥(5도), 택배 삼키기(35도), 인형 차기와 일어서기, 덫 물림(피해 10), 잔디깎이 이동. **안 한 확인**: 2인 접속(참가자 화면), 덫에서 풀려나는 모습, 잔디깎이에 치이기. 규칙 코드는 바꾸지 않았다.
+  - 빌드 성공, 혼자 하는 PIE에서 확인: 뚜껑 덜컥(5도), 택배 삼키기(35도), 인형 차기와 일어서기, 덫 물림(피해 10), 잔디깎이 이동. 2인 접속은 12-27에 값으로 확인함(덫에서 풀려나기, 잔디깎이에 치이기 포함). 규칙 코드는 바꾸지 않았다.
   - 알려진 점: 덫은 난이도에 따라 2~3.5cm 묻혀서, 돌길 위에서는 사슬이 점선처럼 조금만 보인다.
   - 사진 도구: `E:/unreal/.wp-claude/scratch/hazlook/shots.ps1 -Out <이름> -Parts props`.
 - **비구름과 비**: 진우가 고른 것은 구름 A 낮게 깔린 비구름, 비는 사진만큼, 천둥 없음.
   - `DownpourHazard`가 공 뭉치와 막대 대신 `Cloud`(상자 안에서 구운 구름을 그리는 재질), `RainStreaks`·`RainSplashes`(재질이 움직이는 메시), `WetGround`·`WetShine`(데칼)을 쓴다. 모양은 `UpdateVisuals` 한 곳에서 바꾼다. 비 주기, 젖는 규칙, 소리는 그대로다. 새 값은 `GroundWetTime` 2.5초, `GroundDryTime` 7초.
   - 원본 `SourceArt/hazard_props/build_rain_assets.py`(시안은 `build_rain_cloud.py`), 가져오기 `Content/Python/run_rain_cloud_editor.py`. 에셋 `/Game/Neighborhood/RainCloud`. 색과 짙기는 재질 값으로 빌드 없이 바꾼다.
   - **재질을 다시 만들려면** 에디터를 끄고 `RainCloud/M_*.uasset`을 지운 뒤 돌린다. C++ 클래스가 시작할 때부터 붙잡은 재질은 비울 수 없어 에디터가 꺼진다(`!IsRooted()`). `configure_yard_props_assets.py`도 같은 방식이라 다시 돌리면 같은 일이 날 수 있다(확인 안 함).
-  - 빌드 성공, 혼자 하는 PIE에서 확인: 상태 순서, 보이고 사라지는 시점, 종이 택배 젖음(비 1.0, 도로 0). GPU는 반투명 전체 약 0.5ms(한 집, 1120x632). **안 한 확인**: 2인 접속(참가자 화면), 여러 집에 동시에 비가 올 때의 속도.
+  - 빌드 성공, 혼자 하는 PIE에서 확인: 상태 순서, 보이고 사라지는 시점, 종이 택배 젖음(비 1.0, 도로 0). GPU는 반투명 전체 약 0.5ms(한 집, 1120x632). 2인 접속은 12-27에 값으로 확인함. **안 한 확인**: 여러 집에 동시에 비가 올 때의 속도.
 - **대문·미로·감지 센서**: 진우가 고른 것은 대문 A 흰 나무, 미로 B 제멋대로 자란 것, 등 없는 작은 센서. 경고판·경고등·전기 울타리는 뺐다("나 전기여! 손대면 뒤져 이 느낌이라").
   - 새 기반 클래스 `AYardGate`(`YardGate.h/.cpp`) = 평범한 여닫이 대문. `AElectricFenceHazard`(전기 대문, 이름은 라운드 데이터 때문에 그대로)와 `AFaultyGateHazard`(자동 대문)가 상속해서 셋의 겉모습이 똑같다. 상태는 서버의 `OpenSide`(0 닫힘, 1 도로 쪽, -1 마당 쪽) 하나이고, 여는 사람 반대쪽으로 열린다(미로 집은 항상 도로 쪽). 열리거나 움직이는 동안은 길을 막지 않는다.
   - 여는 법: E, 든 택배나 미는 손수레로 0.4초 밀기, 택배 던지기(초속 200cm 이상). 3.5m 안에 아무도 없이 4초가 지나면 저절로 닫힌다.
@@ -50,13 +59,13 @@
   - 미로: `Hedges`(상자)는 안 보이는 충돌로 남고 `HedgeLooks`(1m짜리 잎 모형 3종, 나나이트)가 보인다. 길 만드는 방식은 그대로.
   - 감지 센서: 전등을 없애고 문 옆에 `Sensor` 하나(`SensorPlace`, 문 위는 현관등에 묻혀서 옮김). 움직임을 보면 빨간 불이 켜지고 가짜 문이 나온다(규칙 그대로).
   - 원본 `SourceArt/hazard_props/build_yard_gates.py`(시안 `--shots`, 내보내기 `--export`), 가져오기 `Content/Python/run_yard_gates_editor.py`, 에셋 `/Game/Neighborhood/YardGates`. 확인 도구 `.wp-claude/scratch/hazlook/shots.ps1 -Parts gates`.
-  - 빌드 성공, 혼자 하는 PIE에서 확인: 손으로 열기(양쪽), 저절로 닫힘, 막힘, 택배 밀기·던지기, 흐를 때 감전(피해 15)과 택배로 밀 때 무사, 조용할 때 열기, 잠김, 쾅 닫힘, 센서와 가짜 문. **안 한 확인**: 2인 접속(참가자 화면), 손수레로 밀기, 잠긴 문 두드리기, 미로의 게임 속도(확인할 때 다른 게임이 그래픽카드를 쓰고 있어 재지 못함), 소리 크기.
+  - 빌드 성공, 혼자 하는 PIE에서 확인: 손으로 열기(양쪽), 저절로 닫힘, 막힘, 택배 밀기·던지기, 흐를 때 감전(피해 15)과 택배로 밀 때 무사, 조용할 때 열기, 잠김, 쾅 닫힘, 센서와 가짜 문. 2인 접속은 12-27에 값으로 확인함(잠긴 문 두드리기 포함). **안 한 확인**: 손수레로 밀기, 미로의 게임 속도(확인할 때 다른 게임이 그래픽카드를 쓰고 있어 재지 못함), 소리 크기.
 - **빌라 바닥**: 진우가 고른 것은 갈라진 바닥 B(더 자연스럽게, 더 또렷하게), 무너진 바닥 A 콘크리트와 어둠, 젖은 바닥 A 천장에서 샌 웅덩이. 진우가 게임 사진을 보고 올리라고 함(플레이 확인 전).
   - `VillaCorridorHazards`가 막대와 색판 대신 `/Game/Villa/Floors` 모형을 쓴다(`BuildCrackedFloor`, `BuildHole`, `BuildWetFloor`, `AddPit`, `UpdateLeaks`). 구간 길이, 피해, 무너지는 시간은 그대로다. 갈라진 바닥은 충돌도 꺼진 모양이다(가운데 약 24cm).
   - 단계별 모습: `CrackDepthByLevel`(꺼진 깊이), `CrackOpenByLevel`(찢어진 정도, 3단계 0), `WetShownByLevel`(젖은 자국의 진하기). 표지판은 1·2단계, 천장 얼룩은 모든 단계.
   - 구멍 아래는 `SM_HolePit`이 어둡게 막아서 회색 배경이 안 보인다. 충돌이 없어 떨어지는 규칙은 그대로다.
   - 원본 `SourceArt/hazard_props/build_villa_floors.py`, 가져오기 `Content/Python/run_villa_floors_editor.py`(재질 5개가 다 있으면 그대로 둔다. 다시 만들려면 에디터를 끄고 `Floors/M_*.uasset`을 지운다).
-  - 빌드 성공, 혼자 하는 PIE에서 확인: 갈라진 바닥 걷기와 무너짐, 1층 추락(사망)과 2층 추락(피해 40), 판자 건너기, 미끄러짐, 상자 놓기, 물방울과 물결. **안 한 확인**: 2인 접속(참가자 화면).
+  - 빌드 성공, 혼자 하는 PIE에서 확인: 갈라진 바닥 걷기와 무너짐, 1층 추락(사망)과 2층 추락(피해 40), 판자 건너기, 미끄러짐, 상자 놓기, 물방울과 물결. 2인 접속은 12-27에 값으로 확인함.
   - 사진 도구 `shots.ps1 -Parts floors`(구멍이 꼭 나오게 하려면 `-Level 3 -Extra '-WPVillaSeed=904547905'`).
 - **경비견**: Fab 무료 [Realistic Labrador](https://www.fab.com/listings/8da333bc-5ebc-47c6-a6ab-aa711a8f36d3)(스탠다드 라이선스, 진우가 받음). **원본 파일(.blend, 원본 그림)은 커밋하지 않는다**(재배포 금지, `.uasset`은 됨). 페이지에 "AI로 생성됨: 예"라고 적혀 있어 출시할 때 스토어의 AI 사용 표시를 확인해야 한다.
   - 진우가 고른 것: 털과 목줄 "집마다 다르게"(A 노란 개·빨간 목줄, B 검은 개·쇠사슬, C 진흙투성이·밧줄), 평소 "서서 돌아다님", 개집 놓기.

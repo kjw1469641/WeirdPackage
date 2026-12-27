@@ -16,6 +16,15 @@
 #include "WeirdPackage/Player/PlayerHealthComponent.h"
 #include "WeirdPackage/Player/WeirdPackageCharacter.h"
 
+namespace
+{
+	/** Clients: seconds between two position updates (SetNetUpdateFrequency below), and without one until it counts as standing. */
+	constexpr float MowerUpdateGap = 1.0f / 30.0f;
+	constexpr float MowerStoppedAfter = 0.1f;
+	/** How quickly the look closes in on the real place (share of the gap per second). */
+	constexpr float MowerCatchUpSpeed = 12.0f;
+}
+
 ARobotMowerHazard::ARobotMowerHazard()
 {
 	PrimaryActorTick.bCanEverTick = true;
@@ -24,6 +33,8 @@ ARobotMowerHazard::ARobotMowerHazard()
 
 	HazardRoot = CreateDefaultSubobject<USceneComponent>(TEXT("HazardRoot"));
 	SetRootComponent(HazardRoot);
+	LookRoot = CreateDefaultSubobject<USceneComponent>(TEXT("LookRoot"));
+	LookRoot->SetupAttachment(HazardRoot);
 
 	// Rusty mower (진우 2026-12-26), SourceArt/hazard_props: 0 = the ground under it, X = forward.
 	static ConstructorHelpers::FObjectFinder<UStaticMesh> BodyMesh(TEXT("/Game/Neighborhood/HazardProps/SM_RobotMower_Body.SM_RobotMower_Body"));
@@ -31,19 +42,19 @@ ARobotMowerHazard::ARobotMowerHazard()
 	static ConstructorHelpers::FObjectFinder<UStaticMesh> LampMesh(TEXT("/Game/Neighborhood/HazardProps/SM_RobotMower_Lamp.SM_RobotMower_Lamp"));
 
 	Body = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("Body"));
-	Body->SetupAttachment(HazardRoot);
+	Body->SetupAttachment(LookRoot);
 	// Players are hit by the distance check, not blocked: a blocking body would just shove them around.
 	Body->SetCollisionEnabled(ECollisionEnabled::QueryOnly);
 	Body->SetCollisionResponseToAllChannels(ECR_Ignore);
 	Body->SetCollisionResponseToChannel(ECC_Visibility, ECR_Block);
 
 	Blade = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("Blade"));
-	Blade->SetupAttachment(HazardRoot);
+	Blade->SetupAttachment(LookRoot);
 	Blade->SetRelativeLocation(FVector(22.5f, 0.0f, 3.0f));
 	Blade->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 
 	WarningLight = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("WarningLight"));
-	WarningLight->SetupAttachment(HazardRoot);
+	WarningLight->SetupAttachment(LookRoot);
 	WarningLight->SetRelativeLocation(FVector(-22.5f, 0.0f, 29.2f));
 	WarningLight->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 	WarningLight->SetCastShadow(false);
@@ -74,8 +85,10 @@ void ARobotMowerHazard::BeginPlay()
 			YardFrame.GetRotation() * FRotator(0.0f, HeadingDegrees, 0.0f).Quaternion());
 	}
 	Super::BeginPlay();
+	ShownLocation = ReceivedLocation = GetActorLocation();
+	ShownYaw = GetActorRotation().Yaw;
 
-	if (UAudioComponent* Motor = UGameSoundSet::MakeLoop(this, &UGameSoundSet::MowerLoop, HazardRoot, FVector(0.0f, 0.0f, 20.0f)))
+	if (UAudioComponent* Motor = UGameSoundSet::MakeLoop(this, &UGameSoundSet::MowerLoop, LookRoot, FVector(0.0f, 0.0f, 20.0f)))
 	{
 		Motor->Play();
 	}
@@ -89,11 +102,46 @@ void ARobotMowerHazard::Tick(float DeltaSeconds)
 		Drive(DeltaSeconds);
 		HitThingsInReach();
 	}
+	UpdateLook(DeltaSeconds);
 
 	BladeAngle = FMath::Fmod(BladeAngle + DeltaSeconds * 1440.0f, 360.0f);
 	Blade->SetRelativeRotation(FRotator(0.0f, BladeAngle, 0.0f));
 	LightTime += DeltaSeconds;
 	WarningLight->SetVisibility(FMath::Fmod(LightTime, 0.8f) < 0.4f);
+}
+
+void ARobotMowerHazard::UpdateLook(float DeltaSeconds)
+{
+	if (HasAuthority())
+	{
+		return;
+	}
+	// At full speed one network update is a jump of 13 to 22 cm. It drives straight ahead at a known speed, so keep
+	// it going between updates and only ease the leftover error away: smooth, and not lagging behind the real one.
+	const FVector Location = GetActorLocation();
+	const float Yaw = GetActorRotation().Yaw;
+	if (Location.Equals(ReceivedLocation, 0.1f))
+	{
+		SinceReceived += DeltaSeconds;
+	}
+	else
+	{
+		ReceivedLocation = Location;
+		SinceReceived = 0.0f;
+	}
+	const FVector Velocity = SinceReceived < MowerStoppedAfter ? GetActorForwardVector() * Speed : FVector::ZeroVector;
+	const FVector Target = Location + Velocity * FMath::Min(SinceReceived, MowerUpdateGap);
+	if (FVector::DistSquared(ShownLocation, Target) > FMath::Square(300.0f))
+	{
+		ShownLocation = Target;
+		ShownYaw = Yaw;
+	}
+	else
+	{
+		ShownLocation = FMath::VInterpTo(ShownLocation + Velocity * DeltaSeconds, Target, DeltaSeconds, MowerCatchUpSpeed);
+		ShownYaw = FRotator::NormalizeAxis(ShownYaw + FMath::FindDeltaAngleDegrees(ShownYaw, Yaw) * FMath::Min(1.0f, DeltaSeconds * MowerCatchUpSpeed));
+	}
+	LookRoot->SetWorldLocationAndRotation(ShownLocation, FRotator(0.0f, ShownYaw, 0.0f));
 }
 
 FVector2D ARobotMowerHazard::ToYard(const FVector& WorldLocation) const

@@ -35,6 +35,8 @@ namespace
 {
 	/** Capsule centre below the floor by this much = fallen through. Packages use the smaller value. */
 	constexpr float VillaFallDepth = 60.0f;
+	/** Ground floor fall: the body put back by the hole sinks down away from it. */
+	constexpr float VillaEdgeRagdollSpeed = 100.0f;
 	constexpr float VillaPackageFallDepth = 30.0f;
 	/** Margin kept between a landing point and the module's walls and ends. */
 	constexpr float VillaLandingMargin = 90.0f;
@@ -411,14 +413,28 @@ void AVillaCorridorHazards::ClearPieces()
 	Leaks.Reset();
 }
 
+namespace
+{
+	/**
+	 * What can be stood on must not be Movable. Movement on a movable base is sent relative to that base, and these pieces
+	 * exist separately on every machine: a client cannot tell which one is meant and throws the whole update away, so
+	 * the server's corrections never arrived and a client walked beside the plank without knowing (2026-12-27).
+	 * Set before attaching: changing it later would change the parent too. It cannot be moved once registered.
+	 */
+	void SetFloorMobility(UStaticMeshComponent* Piece, bool bCollide)
+	{
+		Piece->SetMobility(bCollide ? EComponentMobility::Stationary : EComponentMobility::Movable);
+	}
+}
+
 UStaticMeshComponent* AVillaCorridorHazards::AddPiece(const FVector& Center, const FVector& Size, const FLinearColor* Color,
 	UMaterialInterface* Material, bool bCollide, const FRotator& Rotation)
 {
 	static UStaticMesh* Cube = LoadObject<UStaticMesh>(nullptr, TEXT("/Engine/BasicShapes/Cube.Cube"));
 	UStaticMeshComponent* Piece = NewObject<UStaticMeshComponent>(this);
+	SetFloorMobility(Piece, bCollide);
 	Piece->SetupAttachment(HazardRoot);
 	Piece->SetStaticMesh(Cube);
-	Piece->SetMobility(EComponentMobility::Movable);
 	Piece->SetRelativeLocationAndRotation(Center, Rotation);
 	Piece->SetRelativeScale3D(Size / 100.0f);
 	if (bCollide)
@@ -450,9 +466,9 @@ UStaticMeshComponent* AVillaCorridorHazards::AddPiece(const FVector& Center, con
 UStaticMeshComponent* AVillaCorridorHazards::AddMesh(UStaticMesh* Mesh, const FVector& Location, float Yaw, const FVector& Scale, bool bCollide)
 {
 	UStaticMeshComponent* Piece = NewObject<UStaticMeshComponent>(this);
+	SetFloorMobility(Piece, bCollide);
 	Piece->SetupAttachment(HazardRoot);
 	Piece->SetStaticMesh(Mesh);
-	Piece->SetMobility(EComponentMobility::Movable);
 	Piece->SetRelativeLocationAndRotation(Location, FRotator(0.0f, Yaw, 0.0f));
 	Piece->SetRelativeScale3D(Scale);
 	if (bCollide)
@@ -562,7 +578,12 @@ void AVillaCorridorHazards::BuildCrackedFloor(const AVillaModule* Module, int32 
 		return;
 	}
 
-	for (UStaticMeshComponent* Carpet : AddAcross(FloorCrackMesh, FVector(Entry.StartX, 0.0f, 0.0f), 0.0f, LengthScale, Depth, true))
+	// Seen and stood on apart: the seen one trembles (Tick), the one under the feet has to stay put.
+	for (UStaticMeshComponent* Ground : AddAcross(FloorCrackMesh, FVector(Entry.StartX, 0.0f, 0.0f), 0.0f, LengthScale, Depth, true))
+	{
+		Ground->SetVisibility(false);
+	}
+	for (UStaticMeshComponent* Carpet : AddAcross(FloorCrackMesh, FVector(Entry.StartX, 0.0f, 0.0f), 0.0f, LengthScale, Depth, false))
 	{
 		if (UMaterialInstanceDynamic* Look = Carpet->CreateDynamicMaterialInstance(0))
 		{
@@ -1126,6 +1147,9 @@ void AVillaCorridorHazards::FallThrough(AWeirdPackageCharacter* Character)
 	});
 	const float EdgeX = Hole ? FMath::Max(40.0f, Hole->StartX - 60.0f) : 40.0f;
 	Character->TeleportWithHeldPackage(FTransform(Character->GetActorRotation(), GetActorTransform().TransformPosition(FVector(EdgeX, Local.Y * 0.5f, 100.0f))));
+	// Limp first, then dead: the call carries the place along. Told only that it died, the falling player's own machine
+	// went limp down in the hole, and the body (with the camera, and the server's copy after it) fell out of the world.
+	Character->PlayRagdoll(Character->ImpactRagdollTime, GetActorForwardVector() * -VillaEdgeRagdollSpeed, false, true);
 	const float Lethal = Character->HealthComponent ? Character->HealthComponent->MaxHealth * 10.0f : 10000.0f;
 	UGameplayStatics::ApplyDamage(Character, Lethal, nullptr, this, UDamageType::StaticClass());
 	MulticastFall(From, From);
