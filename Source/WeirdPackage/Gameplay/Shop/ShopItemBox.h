@@ -28,6 +28,7 @@ public:
 
 	UFUNCTION(BlueprintPure, Category = "Shop")
 	UShopItemDefinition* GetItem() const { return Item; }
+	int32 GetColorIndex() const { return ColorIndex; }
 	bool IsOpened() const { return bOpened; }
 
 	virtual bool CanInteract_Implementation(AWeirdPackageCharacter* InteractingCharacter) const override;

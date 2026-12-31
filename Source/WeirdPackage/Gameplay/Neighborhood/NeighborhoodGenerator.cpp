@@ -1694,6 +1694,11 @@ void ANeighborhoodGenerator::RebuildGrass()
 	}
 }
 
+bool ANeighborhoodGenerator::IsFullyPlanted() const
+{
+	return GrassPlanHash != 0 && !GrassJob && !GetWorldTimerManager().IsTimerActive(GrassRebuildTimer);
+}
+
 void ANeighborhoodGenerator::ClearGrass()
 {
 	GrassJob.Reset();

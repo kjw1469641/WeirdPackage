@@ -1,8 +1,8 @@
-"""Imports SourceArt/sfx/sounds/*.wav (make_sfx.py ... game <box>, make_real.py, make_hazards.py and make_steps.py ... game) into /Game/Audio and wires them up (2026-12-23).
+"""Imports SourceArt/sfx/sounds/*.wav (make_sfx.py ... game <box>, make_real.py, make_hazards.py, make_steps.py and make_breaks.py ... game) into /Game/Audio and wires them up (2026-12-23).
 
 - SA_Near / SA_Box / SA_Loud / SA_Far: how far each sound carries. Set on the sound itself, so every way of playing it gets it.
 - DA_GameSounds (UGameSoundSet): footsteps (per floor), flashlight, boxes, dark corridor, hazards, truck, rain.
-- DA_Package_FragileGlass / Carbonated: warning and outcome cues.
+- DA_Package_FragileGlass / Carbonated: warning and outcome cues. Documents / Flowers / RecipientNameToy: broken.
 Re-running re-imports over the same assets but keeps volumes already changed by hand in DA_GameSounds.
 Needs the editor (sound import uses Slate): run through run_game_sounds_editor.py. Ends with [GameSounds] SUCCESS.
 """
@@ -19,7 +19,8 @@ tools = unreal.AssetToolsHelpers.get_asset_tools()
 REACH = {"SA_Near": (150, 1300), "SA_Box": (250, 2200), "SA_Loud": (600, 6000), "SA_Far": (2000, 1500)}
 REACH_OF = {"Step": "SA_Near", "Flashlight": "SA_Near", "Box": "SA_Box", "Glass": "SA_Box", "SodaWarn": "SA_Box", "SodaBoom": "SA_Loud", "Far": "SA_Far",
             "Dog": "SA_Loud", "Mower": "SA_Box", "Fence": "SA_Box", "FloorCreak": "SA_Box", "FloorFall": "SA_Loud",
-            "TruckEngine": "SA_Loud", "TruckDoor": "SA_Box", "CargoDoor": "SA_Box", "Rain": "SA_Box"}
+            "TruckEngine": "SA_Loud", "TruckDoor": "SA_Box", "CargoDoor": "SA_Box", "Rain": "SA_Box",
+            "PaperBreak": "SA_Box", "FlowerBreak": "SA_Box", "ToyBreak": "SA_Box"}
 LOOPS = {"SW_DarkHum", "SW_MowerLoop", "SW_FenceBuzz", "SW_TruckEngine", "SW_RainLoop"}
 # entry: (name prefix of its takes, first volume, pitch jitter)
 ENTRIES = {"footstep": ("SW_Step_", 0.7, 0.07), "flashlight": ("SW_Flashlight", 0.6, 0.02),
@@ -36,7 +37,11 @@ FLOORS = {"FloorTile": ("SW_StepTile_", 0.7, ("/Game/Warehouse/Materials/MI_Ware
           "FloorSteel": ("SW_StepSteel_", 0.7, ()), "FloorWood": ("SW_StepWood_", 0.7, ())}
 CUES = {"/Game/DA/DA_Package_FragileGlass": {"warning_feedback": ("SW_GlassWarn", 0.9, 1.0), "outcome_feedback": ("SW_GlassBreak", 1.0, 1.0)},
         "/Game/DA/DA_Package_Carbonated": {"warning_feedback": ("SW_SodaWarn", 0.7, 1.0), "critical_feedback": ("SW_SodaWarn", 1.0, 1.25),
-                                           "outcome_feedback": ("SW_SodaBoom", 1.0, 1.0)}}
+                                           "outcome_feedback": ("SW_SodaBoom", 1.0, 1.0)},
+        # A torn box, with a little of what was inside (make_breaks.py). The mirror's cue is set in configure_package_fragility.py.
+        "/Game/DA/DA_Package_Documents": {"damage_feedback": ("SW_PaperBreak", 1.0, 1.0)},
+        "/Game/DA/DA_Package_Flowers": {"damage_feedback": ("SW_FlowerBreak", 1.0, 1.0)},
+        "/Game/DA/DA_Package_RecipientNameToy": {"damage_feedback": ("SW_ToyBreak", 1.0, 1.0)}}
 
 
 def log(message):
@@ -57,8 +62,8 @@ def create(name, cls, factory):
 
 def main():
     names = sorted(os.path.splitext(os.path.basename(p))[0] for p in glob.glob(os.path.join(SRC, "SW_*.wav")))
-    if len(names) != 64:
-        raise RuntimeError("expected 64 wav files, found {}".format(len(names)))
+    if len(names) != 67:
+        raise RuntimeError("expected 67 wav files, found {}".format(len(names)))
     tasks = []
     for name in names:
         task = unreal.AssetImportTask()

@@ -62,3 +62,13 @@ Footsteps per floor, cut and layered by `SourceArt/sfx/make_steps.py` over a syn
 | part of `SW_StepRoad_1-5`, `SW_StepGrass_1-5` | Fantozzi's Footsteps (Grass/Sand & Stone) | Fantozzi | https://opengameart.org/content/fantozzis-footsteps-grasssand-stone | Lowered, softened |
 | `SW_StepWood_1-5`, part of `SW_StepGrass_1-5` | Different steps on wood, stone, leaves, gravel and mud | TinyWorlds | https://opengameart.org/content/different-steps-on-wood-stone-leaves-gravel-and-mud | Cut, pitch changed |
 | part of `SW_StepSteel_1-5` | 100 CC0 metal and wood SFX (metal_sheet) | rubberduck | https://opengameart.org/content/100-cc0-metal-and-wood-sfx | Lowered |
+
+Broken packages, cut and layered by `SourceArt/sfx/make_breaks.py` (all `Content/Audio/`; both Freesound pages say Creative Commons 0, read 2026-12-31, downloaded by 진우):
+
+| Asset in project | Original work | Creator | Source | Changes |
+|---|---|---|---|---|
+| `SW_PaperBreak`, `SW_FlowerBreak`, `SW_ToyBreak` | cardboard box drop hit handling | MadMaxSFX | https://freesound.org/people/MadMaxSFX/sounds/327992/ | Cut, lowered, evened out |
+| `SW_PaperBreak`, `SW_FlowerBreak`, `SW_ToyBreak` | cardboardboxes_05 | TheWAVLab | https://freesound.org/people/TheWAVLab/sounds/215476/ | Cut, lowered |
+| part of `SW_PaperBreak` | 50 RPG sound effects (bookFlip1) | Kenney | https://opengameart.org/content/50-rpg-sound-effects | Lowered |
+| part of `SW_FlowerBreak` | 75 CC0 breaking / falling / hit sfx (bfh1_rock_breaking_01) | rubberduck | https://opengameart.org/content/75-cc0-breaking-falling-hit-sfx | Lowered, bass removed |
+| part of `SW_ToyBreak` | 68 Workshop Sounds (hammering on plastic) | bart | https://opengameart.org/content/68-workshop-sounds | Cut, pitch changed |

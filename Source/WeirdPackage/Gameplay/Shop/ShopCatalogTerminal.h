@@ -68,6 +68,12 @@ public:
 	/** Orders paid for whose boxes have not come out yet. */
 	int32 GetPendingDeliveryCount() const { return PendingItems.Num(); }
 
+	/** Server: adds the orders paid for whose boxes have not come out yet, oldest first (before leaving the warehouse). */
+	void AppendPendingOrders(TArray<TObjectPtr<UShopItemDefinition>>& OutItems, TArray<int32>& OutColorIndices) const;
+
+	/** Server: queues orders that were already paid for on an earlier visit. */
+	void QueuePaidOrders(const TArray<TObjectPtr<UShopItemDefinition>>& Items, const TArray<int32>& ColorIndices);
+
 	/** Presentation hook: an order box came out. */
 	UFUNCTION(BlueprintImplementableEvent, Category = "Shop")
 	void BP_OnBoxDelivered(AShopItemBox* Box);

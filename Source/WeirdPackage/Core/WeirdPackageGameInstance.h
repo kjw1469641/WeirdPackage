@@ -37,6 +37,7 @@ public:
 
 	/** The last connection or travel failure as a message for the player, then cleared. Empty when there was none. */
 	FText ConsumeConnectionError();
+	bool HasConnectionError() const { return !LastConnectionError.IsEmpty(); }
 	void ClearConnectionError() { LastConnectionError = FText::GetEmpty(); }
 
 	/** Where a player ends up after losing the host or failing to join (the engine alone would open GameDefaultMap, a warehouse of their own). */
@@ -72,6 +73,13 @@ public:
 	void StoreTruckHandCarts(const TArray<FTransform>& InTruck) { TruckHandCarts = InTruck; }
 	const TArray<FTransform>& GetTruckHandCarts() const { return TruckHandCarts; }
 	int32 GetWarehouseHandCarts() const { return WarehouseHandCarts; }
+
+	/**
+	 * Shop orders paid for but not opened when the team left the warehouse (2026-12-27): still on the way, or a box
+	 * nobody opened. They come out of the shop again on the next visit. ColorIndices is parallel to Items.
+	 */
+	void StoreShopOrders(const TArray<TObjectPtr<class UShopItemDefinition>>& Items, const TArray<int32>& ColorIndices);
+	void TakeShopOrders(TArray<TObjectPtr<class UShopItemDefinition>>& OutItems, TArray<int32>& OutColorIndices);
 
 	int32 GetDeliveryRoundNumber() const { return DeliveryRoundNumber; }
 	void AdvanceDeliveryRoundNumber();
@@ -176,6 +184,12 @@ private:
 
 	UPROPERTY(Transient)
 	int32 WarehouseHandCarts = 0;
+
+	UPROPERTY(Transient)
+	TArray<TObjectPtr<class UShopItemDefinition>> ShopOrderItems;
+
+	UPROPERTY(Transient)
+	TArray<int32> ShopOrderColors;
 
 	UPROPERTY(Transient)
 	int32 DeliveryRoundNumber = 1;

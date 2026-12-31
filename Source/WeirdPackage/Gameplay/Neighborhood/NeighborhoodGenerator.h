@@ -626,6 +626,11 @@ private:
 	TArray<int32> WindowOwners;
 	TArray<uint8> WindowLit;
 
+public:
+	/** The neighbourhood has arrived on this machine and all its grass is in (the travel loading screen waits for it). */
+	bool IsFullyPlanted() const;
+
+private:
 	/** The road and lot plan the grass was last planted for: unchanged, RebuildGrass does nothing (clients rebuild
 	 *  roads and houses several times while the plan replicates, and planting costs about half a second). */
 	uint32 GrassPlanHash = 0;

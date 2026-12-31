@@ -45,6 +45,12 @@ private:
 	void TickLoopClient();
 	void TickLoopMenu();
 	bool TickLoopArrival();
+	/** "-WPStallHost=8" / "-WPStallGuest=10" (seconds, both on both machines): freezes that machine during the first
+	 *  departure; the test ends as soon as it is clear whether the guest came along. */
+	bool TickLoopStall();
+	bool bLoopStalled = false;
+	/** Shop goods and hand carts on this machine, as one line (compared between the two machines and over the rounds). */
+	FString DescribeLoopGoods() const;
 	void Check(const TCHAR* What, bool bPassed, const FString& Detail = FString()) const;
 	int32 LoopVisit = 0;
 	int32 LoopDelivery = 0;

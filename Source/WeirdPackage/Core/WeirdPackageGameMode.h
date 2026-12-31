@@ -107,6 +107,15 @@ protected:
 	virtual void BeginPlay() override;
 	virtual void PostLogin(APlayerController* NewPlayer) override;
 	virtual void Logout(AController* Exiting) override;
+	/**
+	 * Leaves only after every guest has left for the next map. The engine counts a fixed 4 s of real time instead, so
+	 * a freeze longer than that on either machine closed the connection before the guest had read "we are travelling".
+	 */
+	virtual void ProcessServerTravel(const FString& URL, bool bAbsolute = false) override;
+
+	/** A guest who does not answer is left behind after this long (seconds; one frozen frame counts as 0.1 s at most). */
+	UPROPERTY(EditDefaultsOnly, Category = "Delivery|Travel", meta = (ClampMin = "4.0", Units = "s"))
+	float GuestTravelWaitLimit = 20.0f;
 
 	void SpawnConfiguredRoundPackages();
 	void PrepareRoundDisplayAddresses();
@@ -129,11 +138,17 @@ protected:
 	 * in the truck are written to the GameInstance; leaving the warehouse also counts the carts left standing there.
 	 */
 	void SaveHandCarts(bool bLeavingWarehouse) const;
+	/** Leaving the warehouse: orders still on the way and boxes nobody opened are kept for the next visit (2026-12-27). */
+	void SaveShopOrders() const;
+	void RestoreShopOrders() const;
 	/** After the map loads: the truck's carts back in it, and in the warehouse the ones left there by the shop. */
 	void SpawnStoredHandCarts(ADeliveryTruck* Truck, bool bInWarehouse);
 
 	/** This map was entered with a dispatched truck (the neighbourhood), not the warehouse. */
 	bool bOnDeliveryMap = false;
+
+	/** Guests who are still in this map (their machine has not started the travel yet). */
+	int32 CountGuestsStillHere() const;
 
 	void ScheduleRoundRestart();
 	void InitializeReturnToWarehouseVote();

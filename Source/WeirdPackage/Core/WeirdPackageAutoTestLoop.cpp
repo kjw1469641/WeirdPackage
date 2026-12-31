@@ -2,6 +2,9 @@
 
 // "-WPAutoTest -WPFullLoop": several rounds in a row in two processes (see WeirdPackageAutoTest.h).
 // Round 1: the client takes every box off the truck shelf, carries it to its door and lets go; both vote to return.
+// The first warehouse also buys things for the client (2026-12-27): an upgrade it opens, a cart it still pushes in the
+// truck when the team leaves, and a roll of tape nobody opens. All must be there in the next warehouse, and gone after
+// the game over.
 // Round 2: nothing is delivered -> game over; only the client votes (countdown). The next warehouse must be a new run.
 // Round 3: the client goes down (the round goes on), then the host too (the round fails); both downed players vote.
 // Round 4: the host is down and the client, the last one standing, leaves -> the round must fail; the host returns alone.
@@ -15,8 +18,12 @@
 #include "EngineUtils.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "HAL/PlatformMisc.h"
+#include "HAL/PlatformProcess.h"
+#include "Misc/CommandLine.h"
+#include "Misc/Parse.h"
 #include "Kismet/GameplayStatics.h"
 #include "UObject/UObjectIterator.h"
+#include "WeirdPackage/UI/TravelLoadingScreen.h"
 #include "WeirdPackage/UI/MainMenuWidget.h"
 #include "WeirdPackageGameInstance.h"
 #include "WeirdPackageGameMode.h"
@@ -24,7 +31,12 @@
 #include "WeirdPackage/Gameplay/DeliveryDropoffZone.h"
 #include "WeirdPackage/Gameplay/DeliveryPackage.h"
 #include "WeirdPackage/Gameplay/DeliveryRoundEndZone.h"
+#include "WeirdPackage/Gameplay/Data/ShopItemDefinition.h"
+#include "WeirdPackage/Gameplay/Shop/ShopCatalogTerminal.h"
+#include "WeirdPackage/Gameplay/Shop/ShopItemBox.h"
+#include "WeirdPackage/Gameplay/Vehicles/DeliveryHandCart.h"
 #include "WeirdPackage/Gameplay/Vehicles/DeliveryTruck.h"
+#include "WeirdPackage/Player/CourierStatsComponent.h"
 #include "WeirdPackage/Player/PlayerHealthComponent.h"
 #include "WeirdPackage/Player/WeirdPackageCharacter.h"
 #include "WeirdPackage/Player/WeirdPackagePlayerController.h"
@@ -37,6 +49,16 @@ namespace
 	int32 GLoopMoneyBefore = 0;
 	int32 GLoopMenuVisits = 0;
 	bool GLoopWasServer = false;
+
+	/** Server time at which the frozen guest stops answering; the host departs one second later. */
+	constexpr float StallGuestAt = 45.0f;
+
+	float GetStallSeconds(const TCHAR* Key)
+	{
+		float Seconds = 0.0f;
+		FParse::Value(FCommandLine::Get(), Key, Seconds);
+		return Seconds;
+	}
 
 	template <typename T>
 	T* FindFirst(UWorld* World)
@@ -63,6 +85,28 @@ void UWeirdPackageAutoTestSubsystem::Check(const TCHAR* What, bool bPassed, cons
 	Log(FString::Printf(TEXT("%s loop v%d d%d %s %s"), bPassed ? TEXT("PASS") : TEXT("FAIL"), LoopVisit, LoopDelivery, What, *Detail));
 }
 
+FString UWeirdPackageAutoTestSubsystem::DescribeLoopGoods() const
+{
+	int32 Carts = 0, InTruck = 0, Boxes = 0, HealthLevels = 0;
+	for (TActorIterator<ADeliveryHandCart> It(GetWorld()); It; ++It)
+	{
+		++Carts;
+		// Attached as well: a docked cart that is not would stay behind when the truck drives.
+		InTruck += It->IsDocked() && It->GetAttachParentActor() == It->GetDockedTruck() ? 1 : 0;
+	}
+	for (TActorIterator<AShopItemBox> It(GetWorld()); It; ++It)
+	{
+		Boxes += It->IsOpened() ? 0 : 1;
+	}
+	// The client is the one who opened the upgrade.
+	const AWeirdPackageCharacter* Client = bServer ? GetRemoteCharacter() : GetLocalCharacter();
+	if (Client && Client->StatsComponent)
+	{
+		HealthLevels = Client->StatsComponent->Upgrades.HealthLevel;
+	}
+	return FString::Printf(TEXT("carts=%d in_truck=%d boxes=%d health_level=%d"), Carts, InTruck, Boxes, HealthLevels);
+}
+
 void UWeirdPackageAutoTestSubsystem::TickLoop(float DeltaTime)
 {
 	if (MapKind == EMapKind::Menu)
@@ -81,6 +125,10 @@ void UWeirdPackageAutoTestSubsystem::TickLoop(float DeltaTime)
 	}
 	LoopTimer += DeltaTime;
 	const bool bArrived = TickLoopArrival();
+	if (TickLoopStall())
+	{
+		return;
+	}
 	if (!bServer)
 	{
 		if (bArrived)
@@ -97,6 +145,36 @@ void UWeirdPackageAutoTestSubsystem::TickLoop(float DeltaTime)
 	{
 		TickLoopServerDelivery();
 	}
+}
+
+// True while it replaces the normal test (the guest waits, or the first delivery map has been reached).
+bool UWeirdPackageAutoTestSubsystem::TickLoopStall()
+{
+	const float HostStall = GetStallSeconds(TEXT("WPStallHost="));
+	const float GuestStall = GetStallSeconds(TEXT("WPStallGuest="));
+	if (HostStall <= 0.0f && GuestStall <= 0.0f)
+	{
+		return false;
+	}
+	if (MapKind == EMapKind::Warehouse)
+	{
+		if (!bServer && GuestStall > 0.0f && !bLoopStalled && LoopVisit == 1 && ServerTime() >= StallGuestAt)
+		{
+			bLoopStalled = true;
+			Log(FString::Printf(TEXT("STATE guest freezes for %.1f s"), GuestStall));
+			FPlatformProcess::Sleep(GuestStall);
+		}
+		return false;
+	}
+	const bool bTogether = bLoopArrivalDone && GetRemoteCharacter();
+	if (bServer && (bTogether || WorldTime > 40.0f))
+	{
+		Check(TEXT("guest_came_along"), bTogether, FString::Printf(TEXT("host_stall=%.1f guest_stall=%.1f"), HostStall, GuestStall));
+		Log(TEXT("DONE server exiting"));
+		bActive = false;
+		FPlatformMisc::RequestExit(false);
+	}
+	return true;
 }
 
 // Both machines, every map: the own character is alive and really walks (input is not left locked by the last round).
@@ -117,6 +195,12 @@ bool UWeirdPackageAutoTestSubsystem::TickLoopArrival()
 			Check(TEXT("arrival_pawn"), false, TEXT("no character or game state after 20 s"));
 		}
 		return bLoopArrivalDone;
+	}
+	// Behind the loading screen nobody can walk yet.
+	const UTravelLoadingScreenSubsystem* Loading = GetWorld()->GetGameInstance()->GetSubsystem<UTravelLoadingScreenSubsystem>();
+	if (Loading && Loading->IsCovering())
+	{
+		return false;
 	}
 	LoopArrivalTime += GetWorld()->GetDeltaSeconds();
 	if (LoopArrivalTime < 2.5f)
@@ -144,6 +228,19 @@ bool UWeirdPackageAutoTestSubsystem::TickLoopArrival()
 	{
 		++Packages;
 		Stored += It->IsStoredInCargo() ? 1 : 0;
+	}
+	// What the first warehouse bought: in round 1 the cart and the upgrade, in the next warehouse the tape as well (its box
+	// has come out by now), after the game over nothing.
+	if (LoopDelivery == 1)
+	{
+		const FString Goods = DescribeLoopGoods();
+		const FString Expected = MapKind == EMapKind::Warehouse ? TEXT("carts=1 in_truck=1 boxes=1 health_level=1") : TEXT("carts=1 in_truck=1 boxes=0 health_level=1");
+		Check(TEXT("goods_kept"), Goods == Expected, Goods);
+	}
+	else if (LoopVisit == 3 && MapKind == EMapKind::Warehouse)
+	{
+		const FString Goods = DescribeLoopGoods();
+		Check(TEXT("goods_gone_with_the_run"), Goods == TEXT("carts=0 in_truck=0 boxes=0 health_level=0"), Goods);
 	}
 	// The same line on both machines: compared by the run script.
 	Log(FString::Printf(TEXT("SYNC v%d d%d phase=%d rating=%.2f money=%d day=%d manifest=%d required=%d delivered=%d failed=%d packages=%d stored=%d players=%d"),
@@ -214,6 +311,73 @@ void UWeirdPackageAutoTestSubsystem::TickLoopServerWarehouse()
 				SetStep(3);
 				return;
 			}
+			if (LoopVisit == 1)
+			{
+				// Bought by the client, standing at the shop.
+				AWeirdPackageCharacter* Buyer = GetRemoteCharacter();
+				AShopCatalogTerminal* Shop = FindFirst<AShopCatalogTerminal>(GetWorld());
+				GetWorld()->GetGameState<AWeirdPackageGameState>()->AddTeamMoney(2000);
+				int32 Ordered = 0;
+				if (Buyer && Shop)
+				{
+					TeleportCharacter(Buyer, Shop->GetActorLocation() + Shop->GetActorForwardVector() * 230.0f + FVector(0.0f, 0.0f, 40.0f), Buyer->GetActorRotation());
+					for (const EShopItemEffect Effect : { EShopItemEffect::HealthUpgrade, EShopItemEffect::HandCart, EShopItemEffect::Tape })
+					{
+						for (UShopItemDefinition* Item : Shop->CatalogItems)
+						{
+							FText Message;
+							if (Item && Item->Effect == Effect)
+							{
+								Ordered += Shop->TryPurchase(Cast<AWeirdPackagePlayerController>(Buyer->GetController()), Item, INDEX_NONE, Message) ? 1 : 0;
+								break;
+							}
+						}
+					}
+				}
+				Check(TEXT("orders"), Ordered == 3, FString::Printf(TEXT("ordered=%d"), Ordered));
+				SetStep(4);
+				return;
+			}
+			SetStep(6);
+		}
+		break;
+
+	case 4: // The boxes are out: open two, the cart goes into the truck.
+		if (StepTime > 6.5f)
+		{
+			AWeirdPackageCharacter* Buyer = GetRemoteCharacter();
+			for (TActorIterator<AShopItemBox> It(GetWorld()); It && Buyer; ++It)
+			{
+				if (It->GetItem() && It->GetItem()->Effect != EShopItemEffect::Tape)
+				{
+					IInteractable::Execute_Interact(*It, Buyer);
+				}
+			}
+			ADeliveryHandCart* Cart = FindFirst<ADeliveryHandCart>(GetWorld());
+			if (ADeliveryTruck* Truck = FindTruck(); Cart && Truck && Buyer)
+			{
+				const FTransform UnscaledTruck(Truck->GetActorQuat(), Truck->GetActorLocation());
+				Cart->Body->SetWorldLocationAndRotation(UnscaledTruck.TransformPosition(FVector(-150.0f, 0.0f, 97.0f)), Truck->GetActorRotation(), false, nullptr, ETeleportType::TeleportPhysics);
+				TeleportCharacter(Buyer, UnscaledTruck.TransformPosition(FVector(-275.0f, 0.0f, 195.0f)), Truck->GetActorRotation());
+				Cart->StartPushing(Buyer);
+			}
+			SetStep(5);
+		}
+		break;
+
+	case 5: // Hands still on the handle.
+		if (StepTime > 0.4f)
+		{
+			const ADeliveryHandCart* Cart = FindFirst<ADeliveryHandCart>(GetWorld());
+			const ADeliveryTruck* Truck = FindTruck();
+			Check(TEXT("leaves_while_pushing"), Cart && Truck && Cart->GetPusher() && !Cart->IsDocked() && Truck->IsInCargoArea(Cart->GetActorLocation()), DescribeLoopGoods());
+			SetStep(6);
+		}
+		break;
+
+	case 6:
+		if (LoopVisit > 1 || GetStallSeconds(TEXT("WPStallGuest=")) <= 0.0f || ServerTime() > StallGuestAt + 1.0f)
+		{
 			ADeliveryTruck* Truck = FindTruck();
 			int32 Loaded = 0;
 			// Required boxes first, then two optional ones.
@@ -240,6 +404,11 @@ void UWeirdPackageAutoTestSubsystem::TickLoopServerWarehouse()
 			AWeirdPackageGameMode* GameMode = GetWorld()->GetAuthGameMode<AWeirdPackageGameMode>();
 			Check(TEXT("dispatch"), GameMode && Truck && GameMode->BeginDispatchFromTruck(Truck), FString::Printf(TEXT("loaded=%d"), Loaded));
 			SetStep(2);
+			if (const float Stall = GetStallSeconds(TEXT("WPStallHost=")); Stall > 0.0f && LoopVisit == 1)
+			{
+				Log(FString::Printf(TEXT("STATE host freezes for %.1f s"), Stall));
+				FPlatformProcess::Sleep(Stall);
+			}
 		}
 		break;
 
@@ -288,6 +457,14 @@ void UWeirdPackageAutoTestSubsystem::TickLoopMenu()
 		return;
 	}
 	SetStep(2);
+	if (GetStallSeconds(TEXT("WPStallHost=")) > 0.0f || GetStallSeconds(TEXT("WPStallGuest=")) > 0.0f)
+	{
+		// Thrown out by the freeze. Do not join again: the host would take that for having come along.
+		Check(TEXT("guest_thrown_out"), false, Menu ? Menu->GetJoinStatusText().ToString() : FString());
+		bActive = false;
+		FPlatformMisc::RequestExit(false);
+		return;
+	}
 	Check(TEXT("menu_shown"), Menu != nullptr);
 	const FString Status = Menu ? Menu->GetJoinStatusText().ToString() : FString();
 	if (GLoopWasServer)

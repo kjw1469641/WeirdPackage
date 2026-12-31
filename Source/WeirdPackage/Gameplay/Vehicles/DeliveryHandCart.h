@@ -31,6 +31,9 @@ public:
 	ADeliveryHandCart();
 
 	virtual void Tick(float DeltaSeconds) override;
+	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
+	virtual void OnRep_ReplicatedMovement() override;
+	virtual void OnRep_AttachmentReplication() override;
 	virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;
 
 	virtual bool CanInteract_Implementation(AWeirdPackageCharacter* InteractingCharacter) const override;
@@ -81,10 +84,18 @@ public:
 protected:
 	virtual void BeginPlay() override;
 
-	/** Server: pulls the cart toward the point in front of its pusher. */
+	/**
+	 * Client whose own player is pushing (2026-12-27): it drives its copy itself, exactly like the server does, and leaves
+	 * the server's positions out unless they differ by more than LocalPushMaxError. Without it the cart trailed by the
+	 * whole round trip, the player walked into it and was thrown back.
+	 */
+	void UpdateLocalPush(float DeltaSeconds);
+	void SetLocalPush(bool bPushing);
+
+	/** Server, and the pushing client: pulls the cart toward the point in front of its pusher. */
 	void DrivePushed(float DeltaSeconds);
 
-	/** Server: boxes on the deck ride along (friction substitute; the cart body itself is slippery so it rolls). */
+	/** Server, and the pushing client: boxes on the deck ride along (friction substitute; the cart body itself is slippery so it rolls). */
 	void GripCargo(float DeltaSeconds);
 
 	/** Server: a cart let go while moving rolls on in a straight line, slowing by CoastDeceleration. */
@@ -121,7 +132,7 @@ protected:
 	UPROPERTY(EditDefaultsOnly, Category = "Hand Cart|Push", meta = (ClampMin = "0.1"))
 	float FollowRate = 8.0f;
 
-	/** Sideways and forward acceleration limit while pushed (cm/s^2). Above ~900 the boxes on top start to slide. */
+	/** Sideways and forward acceleration limit while pushed (cm/s^2). Above CargoGripAcceleration the boxes on top slide. */
 	UPROPERTY(EditDefaultsOnly, Category = "Hand Cart|Push", meta = (ClampMin = "0.0"))
 	float MaxPushAcceleration = 1100.0f;
 
@@ -154,13 +165,23 @@ protected:
 	UPROPERTY(EditDefaultsOnly, Category = "Hand Cart|Push", meta = (ClampMin = "0.0"))
 	float SnagTime = 0.75f;
 
+	/** Pushing client: a server position this far from its own copy is taken over at once (cm). */
+	UPROPERTY(EditDefaultsOnly, Category = "Hand Cart|Push", meta = (ClampMin = "1.0"))
+	float LocalPushMaxError = 160.0f;
 
-	/** Deck grip: how fast boxes on the deck match its motion (1/s) and the acceleration it may give them (cm/s^2). */
+	/**
+	 * Deck grip: how fast boxes on the deck match its motion (1/s) and the acceleration it may give them (cm/s^2). High,
+	 * so only a hard push slides them: at 10 heavy boxes slid back against the handle and held the cart up (2026-12-27).
+	 */
 	UPROPERTY(EditDefaultsOnly, Category = "Hand Cart|Cargo", meta = (ClampMin = "0.0"))
-	float CargoGripRate = 10.0f;
+	float CargoGripRate = 60.0f;
+
+	/** The deck also turns the boxes with it (rad/s^2); without it they kept their heading and jammed in the handle. */
+	UPROPERTY(EditDefaultsOnly, Category = "Hand Cart|Cargo", meta = (ClampMin = "0.0"))
+	float CargoGripTurnAcceleration = 40.0f;
 
 	UPROPERTY(EditDefaultsOnly, Category = "Hand Cart|Cargo", meta = (ClampMin = "0.0"))
-	float CargoGripAcceleration = 950.0f;
+	float CargoGripAcceleration = 1600.0f;
 
 	/** A cart let go while moving rolls on and loses this much speed per second (cm/s^2): 270 cm/s rolls about 2.3 m. */
 	UPROPERTY(EditDefaultsOnly, Category = "Hand Cart|Physics", meta = (ClampMin = "1.0"))
@@ -177,6 +198,16 @@ private:
 	UPROPERTY(Transient)
 	TObjectPtr<UPhysicalMaterial> SlipperyMaterial;
 
+	/** While pushed: nearly no friction, whatever the load (the wheels roll; the drive alone sets the speed). */
+	UPROPERTY(Transient)
+	TObjectPtr<UPhysicalMaterial> RollingMaterial;
+
+	/** What DrivePushed adds to the body's velocity and spin this frame; the boxes on the deck get the same. */
+	FVector DriveChange = FVector::ZeroVector;
+	FVector DriveSpinChange = FVector::ZeroVector;
+	bool bLocalPush = false;
+	/** Boxes on the deck this client moves along with its own copy of the cart. */
+	TSet<TWeakObjectPtr<class ADeliveryPackage>> LocalRiders;
 	bool bCoasting = false;
 	float CoastSpeed = 0.0f;
 	FVector CoastDirection = FVector::ZeroVector;

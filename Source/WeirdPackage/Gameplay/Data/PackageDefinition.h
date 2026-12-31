@@ -32,6 +32,19 @@ enum class EPackageMaterial : uint8
 };
 
 /**
+ * How a package takes a blow. Every kind picks one of these; the speeds behind them are on ADeliveryPackage
+ * (Package|Damage), so all kinds of one grade break alike.
+ */
+UENUM(BlueprintType)
+enum class EPackageFragility : uint8
+{
+	/** Survives being put down, dropped and tossed; breaks when slammed or thrown high: documents, flowers, toys. */
+	Normal UMETA(DisplayName = "Normal"),
+	/** Survives only being put down. A throw or a fall from higher than the hands breaks it: glass, mirrors, soda. */
+	Fragile UMETA(DisplayName = "Fragile"),
+};
+
+/**
  * Box size, independent of rule and material. Set per order (more medium and large boxes in later rounds).
  * Bigger boxes are scaled up copies: heavier, harder to see past, and shrink to fit a truck shelf slot.
  */
@@ -73,9 +86,9 @@ public:
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Package|Material", meta = (ClampMin = "0.1"))
 	float WetDamageTime = 6.0f;
 
-	/** Mass-normalized collision severity at which this package is damaged. */
-	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Package|Damage", meta = (ClampMin = "0.0"))
-	float DamageImpactSpeedThreshold = 300.0f;
+	/** How easily blows break this package. */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Package|Damage")
+	EPackageFragility Fragility = EPackageFragility::Normal;
 
 	/** Team-rating change applied when this package is damaged. */
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Package|Damage")

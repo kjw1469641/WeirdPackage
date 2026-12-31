@@ -19,7 +19,7 @@ float2 f = frac(uv);
 float2 d = min(f, 1.0 - f);
 float edge = min(d.x, d.y);
 float aa = max(fwidth(edge), 0.0005);
-float grout = 1.0 - smoothstep(Grout - aa, Grout + aa, edge);
+float grout = Grout > 0.0 ? 1.0 - smoothstep(Grout - aa, Grout + aa, edge) : 0.0;  // width 0: a plain colour, no hairline
 float2 c = floor(uv);
 float checker = abs(fmod(c.x + c.y, 2.0));
 return float3(grout, checker, 0.0);

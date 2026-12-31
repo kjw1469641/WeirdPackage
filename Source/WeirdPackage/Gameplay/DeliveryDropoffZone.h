@@ -116,12 +116,16 @@ public:
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Delivery|Feedback")
 	FWorldFeedbackCue PackageRemovedFeedback;
 
-	/** A dropped package must remain this slow for this long before it is counted as delivered. */
+	/** A dropped package must stay in place for this long before it is counted as delivered. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Delivery|Acceptance", meta = (ClampMin = "0.0"))
 	float RequiredSettleTime = 0.3f;
 
+	/**
+	 * How far it may move in that time and still count as in place, in cm. Not a speed: a box a player stands on or
+	 * leans against shakes at 10-30 cm/s without going anywhere. A thrown box passes 3 cm even at the top of its arc.
+	 */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Delivery|Acceptance", meta = (ClampMin = "0.0"))
-	float MaximumAcceptanceSpeed = 25.0f;
+	float MaximumSettleDrift = 3.0f;
 
 protected:
 	UFUNCTION()
@@ -181,5 +185,12 @@ protected:
 	void RemoveDeliveredPackage(ADeliveryPackage* DeliveryPackage);
 
 	TSet<TWeakObjectPtr<ADeliveryPackage>> OverlappingPackages;
-	TMap<TWeakObjectPtr<ADeliveryPackage>, float> SettleTimes;
+
+	/** Where a package was when it last moved, and how long it has stayed there. */
+	struct FSettleState
+	{
+		FVector Place = FVector::ZeroVector;
+		float Time = 0.0f;
+	};
+	TMap<TWeakObjectPtr<ADeliveryPackage>, FSettleState> SettleStates;
 };

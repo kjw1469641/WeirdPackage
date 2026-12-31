@@ -141,6 +141,14 @@ public:
 	UPROPERTY(Replicated, VisibleInstanceOnly, BlueprintReadOnly, Category = "Package|Size")
 	FVector BaseMeshScale = FVector::ZeroVector;
 
+	/**
+	 * The mesh's relative scale on the server right now (growing out of a shelf slot, mirror copies). It used to come with
+	 * the replicated mesh component, whose position came along and threw every loose box on a client back to the server's
+	 * last place, whatever OnRep_ReplicatedMovement left out (2026-12-27).
+	 */
+	UPROPERTY(ReplicatedUsing = OnRep_ServerMeshScale)
+	FVector ServerMeshScale = FVector::ZeroVector;
+
 	/** Uniform scale of a medium / large box relative to the small one. */
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Package|Size", meta = (ClampMin = "1.0"))
 	float MediumSizeScale = 1.4f;
@@ -217,8 +225,15 @@ public:
 	void EndLocalCarryPrediction();
 	bool IsLocalCarryPredicted() const { return bLocalCarryPrediction; }
 
+	/** Client pushing a hand cart: this box rides on its own copy of the cart, so the late server positions are left out. */
+	void SetLocalCartRide(bool bRiding);
+
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Package|Carry", meta = (ClampMin = "1.0"))
 	float LocalCarryMaxError = 50.0f;
+
+	/** Same for a box on a pushed cart: larger, the cart runs ahead of the server by the whole round trip. */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Package|Carry", meta = (ClampMin = "1.0"))
+	float LocalCartRideMaxError = 160.0f;
 
 	/** True when this box (medium / large) is hugged low with the hands on its sides near the bottom. */
 	UFUNCTION(BlueprintPure, Category = "Package|Carry")
@@ -257,11 +272,31 @@ public:
 	float DeliveryRatingReward = 0.5f;
 
 	/**
-	 * Mass-normalized collision severity in cm/s. This is calculated as physical
-	 * impulse divided by the package mass, so packages tune more consistently.
+	 * The blow that breaks a package of each grade (EPackageFragility), in cm/s: impulse divided by the package's mass,
+	 * so a big box breaks as easily as a small one. Measured 2026-12-30: letting go of a box lands at up to about 600,
+	 * a plain throw at 540-610, slamming it down or throwing it high at 700-850.
 	 */
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Package|Damage", meta = (ClampMin = "0.0", FormerlySerializedAs = "DamageImpulseThreshold"))
-	float DamageImpactSpeedThreshold = 500.0f;
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Package|Damage", meta = (ClampMin = "1.0"))
+	float NormalBreakSpeed = 800.0f;
+
+	/** Must stay above what letting go of a box does, or a fragile one could not be delivered at all. */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Package|Damage", meta = (ClampMin = "1.0"))
+	float FragileBreakSpeed = 650.0f;
+
+	/**
+	 * Fragile packages just thrown by a player break at this instead, unless cushioned. Low, so that every throw does it:
+	 * a box that lands on an edge and rolls takes no single blow above 190-270. Resting contact stays under 20.
+	 */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Package|Damage", meta = (ClampMin = "1.0"))
+	float FragileThrownBreakSpeed = 150.0f;
+
+	/** How long after the throw FragileThrownBreakSpeed counts, unless someone picks the package up before. */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Package|Damage", meta = (ClampMin = "0.0"))
+	float FragileThrownWindow = 3.0f;
+
+	/** The blow in cm/s that breaks this package when put down, dropped or bumped (not thrown). */
+	UFUNCTION(BlueprintPure, Category = "Package|Damage")
+	float GetBreakSpeed() const;
 
 	/** Ignore damage only while physics settles after the package enters the level. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Package|Damage", meta = (ClampMin = "0.0"))
@@ -312,8 +347,23 @@ public:
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Package|Damage")
 	bool bIsDamageArmed = false;
 
-	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Replicated, Category = "Package|Damage")
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, ReplicatedUsing = OnRep_Damaged, Category = "Package|Damage")
 	bool bIsDamaged = false;
+
+	/** Which side of the box was up when it broke (0..5: +X -X +Y -Y +Z -Z). The torn lid of the broken look goes there. */
+	UPROPERTY(ReplicatedUsing = OnRep_Damaged)
+	uint8 BrokenTopSide = 4;
+
+	/**
+	 * Look of a damaged box (2026-12-31, 진우: burst lid, crumpled, tattered, nothing inside). Shown in place of PackageMesh,
+	 * which keeps colliding as the whole box. Same size and pivot as the package's own mesh, open side +Z.
+	 */
+	UPROPERTY(EditDefaultsOnly, Category = "Package|Damage")
+	TObjectPtr<UStaticMesh> BrokenBoxMesh;
+
+	/** The broken look while it sits in a truck shelf slot: flaps bent back in. The open ones came out through the truck's side. */
+	UPROPERTY(EditDefaultsOnly, Category = "Package|Damage")
+	TObjectPtr<UStaticMesh> PressedBoxMesh;
 
 	/** Wrapped in shop cushioning: impacts count at CushionImpactScale (damage and carbonated pressure). Kept across dispatch. */
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, ReplicatedUsing = OnRep_Cushioned, Category = "Package|Damage")
@@ -574,8 +624,11 @@ private:
 	/** Server: who threw this box and when (-1: not in flight from a throw). */
 	bool bLocalCarryPrediction = false;
 	bool bLocalCarryHadGravity = true;
+	bool bLocalCartRide = false;
 	TWeakObjectPtr<AWeirdPackageCharacter> ThrownBy;
 	float ThrownTime = -1.0f;
+	/** When it was last thrown, for FragileThrownWindow. Unlike ThrownTime, hitting a player does not end it. */
+	float FragileThrownTime = -1.0f;
 	/** Horizontal throw direction: the victim flies this way (the box's own velocity at the hit has already bounced). */
 	FVector ThrownDirection = FVector::ZeroVector;
 
@@ -583,7 +636,9 @@ protected:
 	virtual void BeginPlay() override;
 	virtual void Tick(float DeltaSeconds) override;
 	virtual void OnRep_ReplicatedMovement() override;
+	virtual void OnRep_AttachmentReplication() override;
 	virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;
+	virtual void PreReplication(IRepChangedPropertyTracker& ChangedPropertyTracker) override;
 
 	UFUNCTION()
 	void HandlePackageHit(
@@ -647,6 +702,10 @@ protected:
 	UPROPERTY(Transient)
 	TArray<TObjectPtr<UStaticMeshComponent>> CushionPads;
 
+	/** The broken look, made the first time it is needed. */
+	UPROPERTY(Transient)
+	TObjectPtr<UStaticMeshComponent> BrokenBox;
+
 	UFUNCTION()
 	void OnRep_SwallowedBy();
 
@@ -655,6 +714,15 @@ protected:
 
 	UFUNCTION()
 	void OnRep_PackageSize();
+
+	UFUNCTION()
+	void OnRep_ServerMeshScale();
+
+	UFUNCTION()
+	void OnRep_Damaged();
+
+	/** Shows the whole or the broken box, whichever bIsDamaged says. Local presentation, safe to call at any time. */
+	void RefreshDamageVisual();
 
 	void StepCargoAnimation();
 	FTimerHandle CargoAnimationTimerHandle;

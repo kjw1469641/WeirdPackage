@@ -51,6 +51,7 @@ doc_def.set_editor_property("handling_rule", unreal.PackageHandlingRule.STANDARD
 doc_def.set_editor_property("material", unreal.PackageMaterial.PAPER)
 doc_def.set_editor_property("wet_warning_time", 3.0)
 doc_def.set_editor_property("wet_damage_time", 6.0)
+doc_def.set_editor_property("fragility", unreal.PackageFragility.NORMAL)
 
 # --- documents blueprint
 if not eal.does_asset_exist(DOC_BP):
@@ -88,6 +89,8 @@ if doc_def.get_editor_property("material") != unreal.PackageMaterial.PAPER:
     errors.append("documents material")
 if str(doc_def.get_editor_property("exterior_label")) != DOC_LABEL:
     errors.append("documents label")
+if doc_def.get_editor_property("fragility") != unreal.PackageFragility.NORMAL:
+    errors.append("documents fragility")
 cdo_def = unreal.get_default_object(doc_class).get_editor_property("package_definition")
 if cdo_def is None or cdo_def.get_path_name() != doc_def.get_path_name():
     errors.append("documents BP definition: {}".format(cdo_def))

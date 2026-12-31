@@ -5,6 +5,82 @@
 
 ---
 
+## 깨진 상자의 모습과 소리 (2026-12-31, Claude, 진우 허락으로 Claude가 빌드 3회(build37~39), 게임에 넣음, 자동 시험 통과, 진우 플레이 확인 전, 커밋 안 함)
+- 진우가 고른 것: 모습 = "뚜껑이 터지고 찌그러지는데, 내용물은 따로 없이", "2 중간". 소리 = "상자 소리 + 내용물 조금". 일지 `Docs/DevLog/2026-12-31_break-looks.md`.
+- **모형**: `SourceArt/package_box/build_package_box.py`(블렌더) → `run_package_box_editor.py` → `/Game/Packages/SM_PackageBox`, `SM_PackageBoxBroken`, `MI_PackageBox_*`. 택배 BP 7종의 `PackageMesh`가 `SM_PackageBox`다.
+- **`SM_PackageBox`는 엔진 네모와 똑같이 256cm이고 상자 충돌 하나여야 한다**: 손잡이, 선반 자리, 완충재, 물리가 모두 이 크기를 잰다. 가져오기 스크립트가 검사한다.
+- **코드** `DeliveryPackage`: `bIsDamaged`가 `OnRep_Damaged` → `RefreshDamageVisual`. 깨지면 `PackageMesh`를 숨기고 충돌 없는 `BrokenBox`를 보여 준다. `BrokenTopSide`는 깨질 때 위를 보던 면이고, 그 면이 뜯어진 뚜껑이 된다. 거울 가짜 상자도 깨진 상태를 베낀다.
+- 창고(출발 전)에서는 상자가 안 깨지므로 출발할 때 깨진 상태를 넘기지 않는다.
+- `M_WarehouseTile`: 줄눈 0인 재질에 10m마다 가는 선이 보이던 것을 `fix_warehouse_tile_hairline.py`로 고쳤다. `configure_warehouse_tile_material.py`는 이미 있는 재질에 돌리면 엔진이 죽는다(`delete_all_material_expressions`).
+- **트럭 선반**: 꽂혀 있는 동안은 `SM_PackageBoxPressed`(뚜껑이 눌린 모습, 항상 위쪽이 뚜껑)를 보여 준다. 벌어진 모습은 트럭 옆면을 뚫고 나왔다(중심에서 47cm, 벽까지 약 30cm).
+- **소리**: 진우가 고른 것 = 상자 "1 콰직", 서류 "1 파라락 한 번", 꽃 "1 화분만", 인형 "1 달그락". `SourceArt/sfx/make_breaks.py`(진짜 상자 녹음 Freesound 327992, 215476, CC0)가 `SW_PaperBreak`, `SW_FlowerBreak`, `SW_ToyBreak`를 만들고, `run_game_sounds_editor.py`가 가져와 각 `DA_Package_*`의 `DamageFeedback`에 넣는다. 2인 녹음으로 소리 설정 50%·0%가 먹는 것까지 쟀다. `run_game_sounds_editor.py`는 소리 67개를 모두 다시 저장하니, 돌린 뒤 안 바뀐 `Content/Audio` 파일은 git으로 되돌린다.
+- 시험 도구: `.wp-claude/scratch/breaklook/boxshot.ps1`(2인, 깨짐·테이프·완충재), `final.ps1 -SkipImport`(소리 설정, 거울 가짜 상자, 탄산), `shelf2.ps1`(트럭 선반, 2인). 모두 창고 맵에서 `begin_delivery_phase`로 배달 중을 켜고 돈다. 이전 파일은 `.wp-claude/backup/box_1231/`.
+
+## 캐릭터 조끼가 깎인 것 (2026-12-30, Claude, 게임에 넣음, 진우 플레이 확인 전, 커밋 안 함)
+- 진우: "캐릭터가 좀 이상해진 것 같기는 한데?", "3인칭으로 봤을 때 말한건데?" 일지 `Docs/DevLog/2026-12-30_courier-vest.md`.
+- **원인**: 12-20 로우폴리의 `build_lp2.py` `vest_wrap`이 테두리에 걸친 칸을 버려서 앞섶·목둘레·아래 모서리가 최대 15cm 깎였다. A가 가장 심하고 B, C도 조금.
+- **고친 파일**(12-20 파일은 그대로 둠): `courier_a/Courier_A1_AnimSet_v07_vest.blend`(13,657정점), `courier_b/Courier_B_AnimSet_v07_vest.blend`(17,897), `courier_c/Courier_C_AnimSet_v13_vest.blend`(14,553). 조끼만 바뀌었다. 도구 `scratch/courier_vest/vest_fix.py`(`<출력> <한 면 정점 수>`), 비교 그림 `vest_cmp.py`, `vest_pose.py`.
+- 원본 겉면과의 거리는 평균 0.04~0.16cm, 최대 1.2cm.
+- **게임에 넣음** (진우: "바꿔야지"): `run_courier_vest_import_editor.py`가 A·B·C의 몸 메시만 바꾼다. 뼈대·동작·재질·물리 에셋은 그대로이고, 전과 다르면 저장하지 않는다. FBX는 `scratch/ue_export/_vest_1230/`(`ue_export/<X>`의 몸 FBX도 같은 것으로 바꿔 둠). 바꾸기 전 에셋과 FBX는 `.wp-claude/backup/vest_1230/`.
+- 확인: `-WPLookShot`으로 네 캐릭터 앞모습. D는 원래 이상 없음.
+- 1인칭 손도 12-20부터 각지고 엄지가 묻혀 보인다. 진우가 말한 것은 이게 아니어서 건드리지 않았다.
+
+## 로딩 화면 (2026-12-30, Claude, 진우 허락으로 Claude가 빌드 5회(build32~36), 자동 시험 통과, 진우 플레이 확인 전, 커밋 안 함)
+
+- 진우가 고른 것: 맵 이동 = C 밤길 트럭, 게임 시작 = A 송장 바코드.
+- 맵 이동: `UI/TravelLoadingScreen`(게임 인스턴스 서브시스템). `AWeirdPackagePlayerController::PreClientTravel`이나 `PreLoadMapWithContext`에서 켜지고, 새 맵이 다 준비되면 꺼진다(아래). 맵을 읽는 동안은 MoviePlayer가 같은 그림을 이어 그린다(PIE에서는 그동안 멈춰 보임). 미리 보기: `wp.LoadingScreen neighborhood|return|warehouse|menu|off`.
+- **끄는 때** (진우: "맵 로딩 다 시키고 나서"): `UTravelLoadingScreenSubsystem::GetMissing`이 자기 캐릭터, 같이 온 동료(최대 10초), 잔디(`ANeighborhoodGenerator::IsFullyPlanted`), 셰이더와 에셋(에디터 빌드), 파이프라인, 텍스처(최대 5초), 고른 프레임 20개를 차례로 본다. 25초면 무조건 끈다. 그동안 이동과 시점 입력을 막는다. 무엇을 기다렸는지 로그 `[Loading] ... waiting for`에 남는다. 맵에 늦게 생기는 것이 늘면 여기에 더한다.
+- 시작 바코드는 준비가 끝나면 `WeirdPackageStartup::FillBarcode`로 끝까지 찬 뒤 넘어간다.
+- 게임 시작: 새 모듈 `WeirdPackageStartup`(PreLoadingScreen). 에셋을 못 읽는 때라 `Content/Slate/Loading/*.png`를 파일로 읽는다. 그 전의 작은 창은 `Content/Splash/Splash.bmp`.
+- 그림: `SourceArt/loading_screen/`(만드는 법은 `build_loading_art.py` 머리말), 게임 에셋 `/Game/UI/Loading`은 `run_loading_textures_editor.py`.
+- 시작 화면 뒤의 까만 틈: 엔진이 첫 프레임을 준비하는 동안 창이 비어 있어서, `UTravelLoadingScreenSubsystem::PaintStart`가 초기화 끝과 첫 프레임들에서 송장을 직접 그린다. 송장 그림 브러시는 두 화면이 함께 쓴다(하나가 사라지면 그림도 같이 풀림).
+- 출발 기다리기 수정: `ProcessServerTravel`의 최소 4초를 실제 시계로 센다. 초당 2프레임일 때 23초로 세어 손님이 시간 초과로 끊겼다. 느린 상태로 다시 재현해 보지는 않았다.
+- 확인: 두 사람이 동네 왕복(양쪽 화면 녹화, FAIL 0), 메뉴에서 창고로, 시작 화면에서 창고로(까만 틈 0). 메뉴로 나가는 화면은 기록만 확인.
+- 화면 왼쪽 위에 잠깐 겹치는 "Preparing Shaders" 글씨는 에디터 실행 파일로 켤 때만 엔진이 쓰는 것이다.
+- 일지 `Docs/DevLog/2026-12-30_loading-screen.md`.
+
+## 출발할 때 참가자가 튕기던 것 (2026-12-30, Claude, 진우 허락으로 Claude가 빌드 2회(build30~31), 자동 시험 통과, 진우 플레이 확인 전, 커밋 안 함)
+- 진우가 고른 것: "출발할 때 끊김". 일지 `Docs/DevLog/2026-12-30_departure.md`.
+- **원인**: 엔진은 맵 이동 전 `ServerTravelPause` 4초를 `DeltaSeconds`로 센다. 방장이나 참가자가 4초 넘게 멈추면 참가자가 이동을 시작하기 전에 접속이 닫힌다.
+- **해결** `AWeirdPackageGameMode::ProcessServerTravel`: `NextSwitchCountdown`을 크게 잡아 두고, 참가자 접속(`CountGuestsStillHere`)이 모두 닫히면 0으로 만든다. 최소 4초(전과 같음), 최대 `GuestTravelWaitLimit` 20초. 한 프레임은 0.1초까지만 센다.
+- 새로 맵을 옮기는 코드도 `ServerTravel`을 쓰면 그대로 적용된다.
+- `wp.TravelWaitsForGuests 0`이면 엔진 방식으로 돌아간다(비교 시험용).
+- **시험**: `.wp-claude/scratch/cart/stall.ps1 -Stall '-WPStallHost=8'` 또는 `'-WPStallGuest=10'`, `-New 0/1`(하나에 1~2분). 이전 소스 `.wp-claude/backup/travel/`.
+- **남은 것**: 처음의 8.6초 멈춤이 왜 생겼는지는 모른다. 떨어진 컴퓨터끼리는 시험하지 않았다.
+
+## 깨짐 등급 (2026-12-30, Claude, 진우 허락으로 Claude가 빌드 2회(build28~29), 자동 시험 통과, 진우 플레이 확인 전, 커밋 안 함)
+- 진우: "나머지 애들도 깨지는 구조 좀 정론화해줘. 깨지기 쉬운 애들은 더 빡세게." 일지 `Docs/DevLog/2026-12-30_fragility.md`.
+- **등급** `EPackageFragility`(`UPackageDefinition::Fragility`, 기본 `Normal`). 보통 = 서류·꽃·인형, 깨지기 쉬움 = 유리·거울·탄산. 정의마다 있던 `DamageImpactSpeedThreshold`는 없앴다.
+- **숫자**는 `DeliveryPackage.h` 한 곳: `NormalBreakSpeed` 800, `FragileBreakSpeed` 650, `FragileThrownBreakSpeed` 150(던진 뒤 `FragileThrownWindow` 3초, 다시 집으면 끝, 완충재를 감으면 안 씀).
+- **`FragileBreakSpeed`를 600 아래로 내리지 말 것**: 손에서 놓기만 해도 최대 592다. 문 앞에 내려놓을 수 없게 된다.
+- **`FragileThrownBreakSpeed`를 올리지 말 것**: 모서리로 떨어져 구르면 충격이 190~270뿐이라 300에서는 가끔 안 깨졌다.
+- 새 상자 종류는 `configure_package_fragility.py`의 표에 등급을 적어야 스크립트가 통과한다. 거울의 `DamageFeedback`은 유리 깨지는 소리다.
+- **남은 것**: 던진 탄산이 거의 늘 터지는 게 너무 센지. (서류·꽃·인형의 소리와 겉모습은 12-31에 넣었다.)
+- 시험 도구: `.wp-claude/scratch/cart/fragtest.ps1`(약 3분). 이전 소스와 설정은 `.wp-claude/backup/fragility/`.
+
+## 배달 판정 고치기 (2026-12-29, Claude, 진우 허락으로 Claude가 빌드 1회(build27), 자동 시험 통과, 진우 플레이 확인 전, 커밋 안 함)
+- 진우가 고른 것: "배달 판정 고치기". 일지 `Docs/DevLog/2026-12-29_delivery-check.md`.
+- **원인**: 상자 위에 사람이 서면 안 움직여도 `GetPhysicsLinearVelocity`에 한 프레임치 중력이 남는다(작은 상자 60장 13, 30장 27 cm/s). 기준 25 cm/s를 못 넘어 배달이 안 쳐졌다.
+- **해결**(`DeliveryDropoffZone::TryAcceptSettledPackages`): 속도 대신 자리로 본다. `RequiredSettleTime` 0.3초 동안 `MaximumSettleDrift` 3 cm 안에 있으면 배달. `MaximumAcceptanceSpeed`는 없앴다. **3 cm를 7 cm 넘게 키우지 말 것**: 위로 던진 상자가 꼭대기에서 쳐질 수 있다.
+- 결과: 21가지 경우 모두 배달됨(전에는 30장에서 위에 선 경우 안 됨), 여러 판 시험 110개 통과(손수레 작업의 마지막 빌드 뒤 못 돌린 시험도 이걸로 확인).
+- **서류 상자**(12-30, 진우: "덜 깨지게 바꾸기"): 파손 기준 300(기본값) → 800. 실측 24번 중 파손 22 → 4번. 기준은 그 뒤 등급으로 옮겼다(위 절).
+- 시험 도구: `.wp-claude/scratch/cart/drop.ps1`(값), `dropshot.ps1`(사진). 이전 소스는 `.wp-claude/backup/dropoff/`. `-nullrhi` 편집기에서 `spawn_actor_from_class`는 죽는다. PIE에서 `EnableCheats` 뒤 `summon`을 쓴다.
+
+## 손수레·매점 점검 (2026-12-27~28, Claude, 진우 허락으로 Claude가 빌드 8회(build19~26), 자동 시험 통과, 진우 플레이 확인 전, 커밋 안 함)
+- 진우가 고른 것: "손수레·매점 점검 (추천)". 일지 `Docs/DevLog/2026-12-27_hand-cart-shop.md`.
+- **주문**: 안 연 상자와 배달 중인 주문은 `SaveShopOrders` → GameInstance `ShopOrderItems` → 창고에서 `RestoreShopOrders`. `ResetRun`이면 지워진다.
+- **손수레 저장**: `SaveHandCarts`가 짐칸 안에 서 있는 손수레(`IsInCargoArea`)도 실은 것으로 센다.
+- **미는 사람의 컴퓨터가 직접 움직인다**: `ADeliveryHandCart::UpdateLocalPush`, 위의 상자는 `ADeliveryPackage::SetLocalCartRide`. 방장과 160 cm 넘게 벌어지면 그 자리로 한 번 옮긴다.
+- **상자 붙잡기**: `CargoGripRate` 60, `CargoGripAcceleration` 1600(`MaxPushAcceleration` 1100보다 커야 상자가 안 미끄러진다), `CargoGripTurnAcceleration` 40. 미는 동안 바퀴 마찰 0.01.
+- **`PackageMesh`는 이제 복제 부품이 아니다**(`SetIsReplicated` 뺌). **이유**: 부품이 위치까지 보내서 `OnRep_ReplicatedMovement`에서 걸러도 참가자의 상자가 방장 자리로 되돌아갔다. 크기는 `ServerMeshScale`로 따로 보낸다. 다시 켜지 말 것.
+- **직접 움직이는 상자에는 `Super::OnRep_ReplicatedMovement`를 부르지 않는다**. **이유**: 물리 복제의 목표가 남아 계속 당겨서, 든 상자가 등 뒤까지 튀었다. 자리만 옮긴다.
+- 물리 몸은 붙기 전에 꺼야 한다: `OnRep_AttachmentReplication`(상자, 손수레 모두).
+- 결과: 트럭 속 손수레 밀림 193 → 0 cm, 참가자가 든 상자 떨림(지연 왕복 0.12초) 16 → 2.4 cm.
+- **안 한 확인**: 참가자 화면을 눈으로 보기, 인터넷으로 떨어진 두 컴퓨터, 3명 이상, 짐 실은 손수레로 계단 오르기(빈 손수레는 통과).
+- **남은 것**: (출발할 때 참가자가 끊기던 것은 12-30에 고침, 맨 위 절.) 서류 상자가 배달될 때 파손으로 나오는 이유는 위 절.
+- 맞는 자리에 놓은 상자가 가끔 배달로 안 쳐지던 문제는 2026-12-29에 고쳤다(위 절).
+- 시험 도구: `.wp-claude/scratch/cart/cart.ps1 -Only 'diag' | 'carry' | 'sizes' | 'push,rounds'`(`$env:WP_LAG`, `$env:WP_FPS`). 이전 소스는 `.wp-claude/backup/cart_shop/`.
+
 ## 참가자 화면 점검 (2026-12-27, Claude, 진우 허락으로 Claude가 빌드 1회(build18), 2인 자동 비교 통과, 진우 플레이 확인 전, 커밋 완료)
 - 방장과 참가자의 위치·모양·상태를 값으로 비교했다(화면 없이 2인 접속). 참가자 쪽에서만 생기는 문제 셋을 고쳤다. 일지 `Docs/DevLog/2026-12-27_guest-view.md`.
 - **빌라 바닥 조각**(`VillaCorridorHazards`의 `SetFloorMobility`): 밟는 조각은 `Stationary`여야 한다. **이유**: 각 컴퓨터가 따로 만드는 조각이 `Movable`이면 엔진이 위치를 그 조각 기준으로 보내고, 참가자는 조각을 못 찾아 위치 보정을 버린다("ignoring server correction"). 앞으로 코드로 만드는 바닥도 같다. 갈라진 바닥은 보이는 조각(떨림, 충돌 없음)과 밟는 조각(안 보임)이 따로다.
@@ -89,7 +165,7 @@
 - 진우 결정
   - 메뉴에서 '방 만들기'는 항상 1라운드부터 새로(`StartNewRun`). 유니폼 색과 고른 캐릭터는 남는다.
   - 창고에서는 맞아도 체력이 안 깎인다(넘어지기는 함). `AWeirdPackageGameMode::IsWarehouse`(WarehouseMap과 같은 맵). TestMap은 그대로 깎인다. `-WPCheatShot`의 창고 데미지 단계는 이제 0이 정상.
-- 시험이 안 보는 것: 상점·손수레를 여러 판 이어서, 세 명 이상, 걸어서 배달하는 길, 화면 모양. 일지 `Docs/DevLog/2026-12-24_full-loop.md`.
+- 시험이 안 보는 것: (상점·손수레를 여러 판 이어서는 12-27에 추가함) 세 명 이상, 걸어서 배달하는 길, 화면 모양. 일지 `Docs/DevLog/2026-12-24_full-loop.md`.
 
 ## 바닥별 발소리 (2026-12-23, Claude, 진우 요청으로 Claude가 빌드 1회, PIE 2인 녹음·음량 확인 완료, 진우 플레이 확인 전, 커밋 완료)
 - 진우가 고른 것: 창고 타일 1, 도로·골목·현관 앞길 3, 잔디 3, 트럭 짐칸·경사판 3, 무너진 바닥 판자 1. 빌라 복도는 카펫 그대로.
@@ -1120,8 +1196,8 @@
 - 자동 테스트 `-WPCartShot`(AutoTest 시나리오는 끔): 밀기·돌기(상자 2개 유지), 걷다 놓기(약 1.6 m 굴러가 멈춤), 경사로로 짐칸 고정, 출발 → 동네 트럭에 복원까지 통과.
 - 남은 것
   - 멈추는 빠르기 PIE에서 조절.
-  - 빌라 계단 오르내리기 미확인. 1인칭에서 "손수레 놓기" 안내가 화면 가운데를 가림.
-  - 클라이언트 예측이 없어 미는 사람 화면에서 수레가 약간 늦게 따라올 수 있음(PIE 확인).
+  - (끝남) 빌라 계단은 12-09에 통과, "손수레 놓기" 안내는 아래로 옮김.
+  - (끝남) 미는 사람 화면에서 늦게 따라오던 것은 12-27에 고침.
 
 ### 2인 멀티 자동 테스트 (빌드·실행 완료, 커밋 안 함, 2026-11-18)
 - **실행 방법**: `Scripts/run_autotest.ps1`. 에디터를 끄고 실행한다. 창 없는 리슨 서버(DeliveryTestMap, 포트 7787)와 클라이언트 프로세스를 띄우고, 로그는 `Saved/Logs/AutoTest_Server.log`, `AutoTest_Client.log`에 남는다. 결과 줄은 `[WPAutoTest]`이고 `RESULT`, `FAIL`로 찾는다. 한 번에 약 2분 걸린다.

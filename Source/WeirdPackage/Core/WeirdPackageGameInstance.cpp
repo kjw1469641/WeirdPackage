@@ -1,6 +1,7 @@
 // Copyright Epic Games, Inc. All Rights Reserved.
 
 #include "WeirdPackageGameInstance.h"
+#include "WeirdPackage/Gameplay/Data/ShopItemDefinition.h"
 
 #include "Algo/RandomShuffle.h"
 #include "Engine/Engine.h"
@@ -127,6 +128,20 @@ void UWeirdPackageGameInstance::StoreTeamRating(float NewTeamRating)
 	bHasStoredTeamRating = true;
 }
 
+void UWeirdPackageGameInstance::StoreShopOrders(const TArray<TObjectPtr<UShopItemDefinition>>& Items, const TArray<int32>& ColorIndices)
+{
+	ShopOrderItems = Items;
+	ShopOrderColors = ColorIndices;
+}
+
+void UWeirdPackageGameInstance::TakeShopOrders(TArray<TObjectPtr<UShopItemDefinition>>& OutItems, TArray<int32>& OutColorIndices)
+{
+	OutItems = MoveTemp(ShopOrderItems);
+	OutColorIndices = MoveTemp(ShopOrderColors);
+	ShopOrderItems.Reset();
+	ShopOrderColors.Reset();
+}
+
 void UWeirdPackageGameInstance::ResetRun()
 {
 	bHasStoredTeamRating = false;
@@ -145,6 +160,8 @@ void UWeirdPackageGameInstance::ResetRun()
 	// Hand carts are shop purchases too: gone with the run.
 	TruckHandCarts.Reset();
 	WarehouseHandCarts = 0;
+	ShopOrderItems.Reset();
+	ShopOrderColors.Reset();
 	DeliveryRoundNumber = 1;
 	RoundWorldSeed = 0;
 	bDebugStartRoundApplied = false;

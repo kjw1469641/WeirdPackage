@@ -43,7 +43,7 @@ ADeliveryPackage::ADeliveryPackage()
 	RightHandGrip->SetupAttachment(PackageMesh);
 	PackageMesh->SetCollisionProfileName(TEXT("PhysicsActor"));
 	PackageMesh->SetSimulatePhysics(true);
-	PackageMesh->SetIsReplicated(true);
+	// Not a replicated component: the actor's own movement replication moves it (see ServerMeshScale).
 	PackageMesh->SetNotifyRigidBodyCollision(true);
 	PackageMesh->OnComponentHit.AddDynamic(this, &ADeliveryPackage::HandlePackageHit);
 
@@ -58,6 +58,11 @@ ADeliveryPackage::ADeliveryPackage()
 	CushionPadMesh = PadMesh.Object;
 	CushionCornerMaterial = FoamMaterial.Object;
 	CushionStrapMaterial = StrapMaterial.Object;
+
+	static ConstructorHelpers::FObjectFinder<UStaticMesh> BrokenMesh(TEXT("/Game/Packages/SM_PackageBoxBroken.SM_PackageBoxBroken"));
+	BrokenBoxMesh = BrokenMesh.Object;
+	static ConstructorHelpers::FObjectFinder<UStaticMesh> PressedMesh(TEXT("/Game/Packages/SM_PackageBoxPressed.SM_PackageBoxPressed"));
+	PressedBoxMesh = PressedMesh.Object;
 }
 
 bool ADeliveryPackage::GetHandGripWorldTransforms(FTransform& LeftGrip, FTransform& RightGrip, bool bForceLowSideGrip, float PullBack) const
@@ -174,14 +179,57 @@ void ADeliveryPackage::EndLocalCarryPrediction()
 	OnRep_ReplicatedMovement();
 }
 
-void ADeliveryPackage::OnRep_ReplicatedMovement()
+void ADeliveryPackage::SetLocalCartRide(bool bRiding)
 {
-	if (bLocalCarryPrediction && PackageMesh
-		&& FVector::DistSquared(FVector(GetReplicatedMovement().Location), PackageMesh->GetComponentLocation()) < FMath::Square(LocalCarryMaxError))
+	if (bLocalCartRide == bRiding || HasAuthority() || !PackageMesh)
 	{
 		return;
 	}
+	bLocalCartRide = bRiding;
+	if (!bRiding)
+	{
+		if (!bLocalCarryPrediction)
+		{
+			OnRep_ReplicatedMovement();
+		}
+		return;
+	}
+	FPhysScene* Scene = GetWorld() ? GetWorld()->GetPhysicsScene() : nullptr;
+	if (IPhysicsReplication* Replication = Scene ? Scene->GetPhysicsReplication() : nullptr)
+	{
+		Replication->RemoveReplicatedTarget(PackageMesh);
+	}
+}
+
+void ADeliveryPackage::OnRep_ReplicatedMovement()
+{
+	const FRepMovement& Server = GetReplicatedMovement();
+	if ((bLocalCarryPrediction || bLocalCartRide) && PackageMesh && Server.bRepPhysics && PackageMesh->IsSimulatingPhysics())
+	{
+		const float MaxError = bLocalCarryPrediction ? LocalCarryMaxError : LocalCartRideMaxError;
+		const FVector ServerLocation = FRepMovement::RebaseOntoLocalOrigin(Server.Location, this);
+		if (FVector::DistSquared(ServerLocation, PackageMesh->GetComponentLocation()) > FMath::Square(MaxError))
+		{
+			// Picked up straight into the hands on the server, or held back there: start again from its place. Not through
+			// Super: the physics replication target it sets would stay and pull against this client's own drive.
+			PackageMesh->SetWorldLocationAndRotation(ServerLocation, Server.Rotation, false, nullptr, ETeleportType::TeleportPhysics);
+			PackageMesh->SetPhysicsLinearVelocity(Server.LinearVelocity);
+			PackageMesh->SetPhysicsAngularVelocityInDegrees(Server.AngularVelocity);
+		}
+		return;
+	}
 	Super::OnRep_ReplicatedMovement();
+}
+
+void ADeliveryPackage::OnRep_AttachmentReplication()
+{
+	// A simulated body does not stay attached: physics off first, or the box stays where it was on this machine instead of
+	// going to its shelf slot. (The replicated mesh component used to hide this, see ServerMeshScale.)
+	if (GetAttachmentReplication().AttachParent && PackageMesh && PackageMesh->IsSimulatingPhysics())
+	{
+		PackageMesh->SetSimulatePhysics(false);
+	}
+	Super::OnRep_AttachmentReplication();
 }
 
 void ADeliveryPackage::MarkThrownBy(AWeirdPackageCharacter* Thrower, const FVector& Direction)
@@ -190,6 +238,7 @@ void ADeliveryPackage::MarkThrownBy(AWeirdPackageCharacter* Thrower, const FVect
 	{
 		ThrownBy = Thrower;
 		ThrownTime = GetWorld()->GetTimeSeconds();
+		FragileThrownTime = ThrownTime;
 		ThrownDirection = Direction.GetSafeNormal2D();
 	}
 }
@@ -218,6 +267,7 @@ void ADeliveryPackage::BeginPlay()
 	}
 	// A restored (dispatched) box or a mirror copy of a cushioned one has bCushioned before it starts.
 	RefreshCushionVisual();
+	RefreshDamageVisual();
 
 	SetActorTickEnabled(HasAuthority() && !bIsMirrorDecoy && !bIsLost && UsesTimedPackageRule());
 	if (bIsLost)
@@ -275,6 +325,7 @@ void ADeliveryPackage::ResetDamageState()
 	}
 
 	bIsDamaged = false;
+	RefreshDamageVisual();
 	LastImpactStrength = 0.0f;
 	LastImpactSpeed = 0.0f;
 	GlassFloorExposureTime = 0.0f;
@@ -430,6 +481,7 @@ bool ADeliveryPackage::TryClaim(AWeirdPackageCharacter* ClaimingCharacter)
 	}
 
 	HoldingCharacter = ClaimingCharacter;
+	FragileThrownTime = -1.0f;
 	UGameSoundSet::Play(this, &UGameSoundSet::BoxPick, GetActorLocation(), 1.0f, GetSoundPitch());
 	return true;
 }
@@ -465,6 +517,7 @@ void ADeliveryPackage::SetStoredInTruck(ADeliveryTruck* Truck)
 	if (HasAuthority() && StoredInTruck != Truck)
 	{
 		StoredInTruck = Truck;
+		RefreshDamageVisual();
 		// Not for the boxes put back on their shelves when the delivery map opens.
 		if (IsStoredInCargo() && GetGameTimeSinceCreation() > 3.0f)
 		{
@@ -591,10 +644,27 @@ void ADeliveryPackage::StepCargoAnimation()
 
 void ADeliveryPackage::OnRep_PackageSize()
 {
-	// The server's mesh scale replicates as well; this only covers the first frames before it arrives.
+	// The server's mesh scale replicates as well (ServerMeshScale); this only covers the first frames before it arrives.
 	if (PackageMesh && !IsStoredInCargo() && !BaseMeshScale.IsNearlyZero())
 	{
 		PackageMesh->SetWorldScale3D(GetFullSizeMeshScale());
+	}
+}
+
+void ADeliveryPackage::PreReplication(IRepChangedPropertyTracker& ChangedPropertyTracker)
+{
+	Super::PreReplication(ChangedPropertyTracker);
+	if (PackageMesh)
+	{
+		ServerMeshScale = PackageMesh->GetRelativeScale3D();
+	}
+}
+
+void ADeliveryPackage::OnRep_ServerMeshScale()
+{
+	if (PackageMesh && !ServerMeshScale.IsNearlyZero())
+	{
+		PackageMesh->SetRelativeScale3D(ServerMeshScale);
 	}
 }
 
@@ -724,11 +794,16 @@ void ADeliveryPackage::OnRep_StoredInTruck()
 	{
 		return;
 	}
+	RefreshDamageVisual();
 	if (IsStoredInCargo())
 	{
 		// Same as ADeliveryTruck::StorePackageInCargoSlot on the server.
 		PackageMesh->SetSimulatePhysics(false);
 		PackageMesh->SetCollisionResponseToChannel(ECC_Vehicle, ECR_Ignore);
+		if (GetAttachmentReplication().AttachParent)
+		{
+			OnRep_AttachmentReplication();
+		}
 	}
 	else
 	{
@@ -806,7 +881,7 @@ void ADeliveryPackage::HandlePackageHit(
 	// Heard everywhere, the warehouse included. Resting contact pushes by about 16 cm/s a step and stays silent.
 	{
 		const float Speed = NormalImpulse.Size() / FMath::Max(PackageMesh->GetMass(), 1.0f);
-		const float Limit = FMath::Max(DamageImpactSpeedThreshold, 1.0f);
+		const float Limit = FMath::Max(GetBreakSpeed(), 1.0f);
 		const float Now = GetWorld()->GetTimeSeconds();
 		const uint8 Hardness = Speed >= Limit * 0.7f ? 2 : (Speed >= Limit * 0.3f ? 1 : 0);
 		// A tumbling box touches down many times a second: one knock, not a rattle (진우 2026-12-23). Only a harder blow cuts in.
@@ -861,7 +936,14 @@ void ADeliveryPackage::HandlePackageHit(
 	LastImpactSpeed = LastImpactStrength / PackageMass;
 	OnPackageImpact.Broadcast(this, LastImpactStrength);
 
-	const bool bWillBeDamaged = bIsDamageArmed && !bIsDamaged && LastImpactSpeed >= DamageImpactSpeedThreshold;
+	float BreakSpeed = GetBreakSpeed();
+	if (PackageDefinition && PackageDefinition->Fragility == EPackageFragility::Fragile && !bCushioned
+		&& FragileThrownTime >= 0.0f && GetWorld()->GetTimeSeconds() - FragileThrownTime <= FragileThrownWindow
+		&& OtherActor != ThrownBy.Get())  // leaving the thrower's own hands is not a landing
+	{
+		BreakSpeed = FMath::Min(BreakSpeed, FragileThrownBreakSpeed);
+	}
+	const bool bWillBeDamaged = bIsDamageArmed && !bIsDamaged && LastImpactSpeed >= BreakSpeed;
 	if (bIsDamageArmed && !bIsDamaged)
 	{
 		AddCarbonatedPressure(LastImpactSpeed);
@@ -876,7 +958,7 @@ void ADeliveryPackage::HandlePackageHit(
 			TEXT("[DEBUG] Raw: %.0f | Impact: %.0f cm/s / Threshold: %.0f cm/s -> %s"),
 			LastImpactStrength,
 			LastImpactSpeed,
-			DamageImpactSpeedThreshold,
+			BreakSpeed,
 			DamageResult);
 		GEngine->AddOnScreenDebugMessage(-1, ImpactDebugDisplayDuration, DebugColor, DebugText);
 	}
@@ -892,6 +974,11 @@ void ADeliveryPackage::ArmDamage()
 	bIsDamageArmed = true;
 }
 
+float ADeliveryPackage::GetBreakSpeed() const
+{
+	return PackageDefinition && PackageDefinition->Fragility == EPackageFragility::Fragile ? FragileBreakSpeed : NormalBreakSpeed;
+}
+
 void ADeliveryPackage::ApplyPackageDefinition()
 {
 	if (!PackageDefinition)
@@ -899,7 +986,6 @@ void ADeliveryPackage::ApplyPackageDefinition()
 		return;
 	}
 
-	DamageImpactSpeedThreshold = PackageDefinition->DamageImpactSpeedThreshold;
 	DamageRatingPenalty = PackageDefinition->DamageRatingPenalty;
 	LossRatingPenalty = PackageDefinition->LossRatingPenalty;
 	GlassFloorWarningTime = PackageDefinition->GlassFloorWarningTime;
@@ -940,7 +1026,7 @@ void ADeliveryPackage::AddCarbonatedPressure(float ImpactSpeed)
 		return;
 	}
 
-	const float SafeDamageThreshold = FMath::Max(DamageImpactSpeedThreshold, 1.0f);
+	const float SafeDamageThreshold = FMath::Max(GetBreakSpeed(), 1.0f);
 	const float ImpactFraction = FMath::Clamp(ImpactSpeed / SafeDamageThreshold, 0.0f, 1.0f);
 	const float MinimumFraction = FMath::Clamp(CarbonatedMinimumImpactFraction, 0.0f, 0.99f);
 	if (ImpactFraction < MinimumFraction)
@@ -1049,6 +1135,13 @@ void ADeliveryPackage::DamagePackage(float DamageSourceStrength)
 	}
 
 	bIsDamaged = true;
+	if (PackageMesh)
+	{
+		const FVector Up = PackageMesh->GetComponentTransform().InverseTransformVectorNoScale(FVector::UpVector);
+		const int32 Axis = FMath::Abs(Up.Z) >= FMath::Max(FMath::Abs(Up.X), FMath::Abs(Up.Y)) ? 2 : (FMath::Abs(Up.X) >= FMath::Abs(Up.Y) ? 0 : 1);
+		BrokenTopSide = uint8(Axis * 2 + (Up[Axis] < 0.0 ? 1 : 0));
+	}
+	RefreshDamageVisual();
 
 	if (PackageDefinition && PackageDefinition->HandlingRule == EPackageHandlingRule::Carbonated)
 	{
@@ -1257,7 +1350,9 @@ void ADeliveryPackage::SpawnMirrorDecoy()
 	DecoyPackage->bRequiredForRound = false;
 	DecoyPackage->DeliveryRatingReward = 0.0f;
 	DecoyPackage->bIsMirrorDecoy = true;
-	// Looks and behaves like the real box, cushioning included.
+	// Looks and behaves like the real box, cushioning and damage included.
+	DecoyPackage->bIsDamaged = bIsDamaged;
+	DecoyPackage->BrokenTopSide = BrokenTopSide;
 	DecoyPackage->bCushioned = bCushioned;
 	DecoyPackage->CushionImpactScale = CushionImpactScale;
 	DecoyPackage->PackageSize = PackageSize;
@@ -1640,6 +1735,7 @@ void ADeliveryPackage::RefreshCushionVisual()
 		Pad->SetGenerateOverlapEvents(false);
 		Pad->SetCanEverAffectNavigation(false);
 		Pad->SetupAttachment(PackageMesh);
+		Pad->SetVisibility(!bIsDamaged);
 		const FVector RelativeScale = WorldSize / (PadSize * Scale);
 		Pad->SetRelativeScale3D(RelativeScale);
 		Pad->SetRelativeLocation(Center + Offset / Scale - PadCenter * RelativeScale);
@@ -1667,6 +1763,46 @@ void ADeliveryPackage::RefreshCushionVisual()
 	{
 		AddPad(FVector(S * (Size.X + T) * 0.5, 0.0, 0.0), FVector(T, Size.Y + 2.0 * T, W), CushionStrapMaterial);
 		AddPad(FVector(0.0, S * (Size.Y + T) * 0.5, 0.0), FVector(Size.X + 2.0 * T, T, W), CushionStrapMaterial);
+	}
+}
+
+void ADeliveryPackage::OnRep_Damaged()
+{
+	RefreshDamageVisual();
+}
+
+void ADeliveryPackage::RefreshDamageVisual()
+{
+	if (GetNetMode() == NM_DedicatedServer || !HasActorBegunPlay() || !PackageMesh || !BrokenBoxMesh || (!bIsDamaged && !BrokenBox))
+	{
+		return;
+	}
+	if (!BrokenBox)
+	{
+		BrokenBox = NewObject<UStaticMeshComponent>(this, NAME_None, RF_Transient);
+		BrokenBox->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+		BrokenBox->SetGenerateOverlapEvents(false);
+		BrokenBox->SetCanEverAffectNavigation(false);
+		BrokenBox->SetupAttachment(PackageMesh);
+		BrokenBox->RegisterComponent();
+	}
+	// A slot seats every box upright, whichever side was up when it broke.
+	const bool bPressed = IsStoredInCargo() && PressedBoxMesh;
+	BrokenBox->SetStaticMesh(bPressed ? PressedBoxMesh : BrokenBoxMesh);
+	const uint8 TopSide = bPressed ? 4 : BrokenTopSide;
+	FVector Top = FVector::ZeroVector;
+	Top[FMath::Min(TopSide / 2, 2)] = TopSide % 2 ? -1.0 : 1.0;
+	BrokenBox->SetRelativeRotation(FQuat::FindBetweenNormals(FVector::UpVector, Top));
+
+	// Only what is drawn changes: the children (cushion pads, broken box) are switched one by one.
+	BrokenBox->SetVisibility(bIsDamaged);
+	PackageMesh->SetVisibility(!bIsDamaged);
+	for (UStaticMeshComponent* Pad : CushionPads)
+	{
+		if (Pad)
+		{
+			Pad->SetVisibility(!bIsDamaged);   // the box they were fitted to has lost its corners
+		}
 	}
 }
 
@@ -1760,6 +1896,7 @@ void ADeliveryPackage::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& Out
 {
 	Super::GetLifetimeReplicatedProps(OutLifetimeProps);
 	DOREPLIFETIME(ADeliveryPackage, PackageDefinition);
+	DOREPLIFETIME(ADeliveryPackage, ServerMeshScale);
 	DOREPLIFETIME(ADeliveryPackage, DeliveryAddressId);
 	DOREPLIFETIME(ADeliveryPackage, DeliveryOrderId);
 	DOREPLIFETIME(ADeliveryPackage, RecipientName);
@@ -1768,6 +1905,7 @@ void ADeliveryPackage::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& Out
 	DOREPLIFETIME(ADeliveryPackage, DeliveryRatingReward);
 	DOREPLIFETIME(ADeliveryPackage, LossRatingPenalty);
 	DOREPLIFETIME(ADeliveryPackage, bIsDamaged);
+	DOREPLIFETIME(ADeliveryPackage, BrokenTopSide);
 	DOREPLIFETIME(ADeliveryPackage, bCushioned);
 	DOREPLIFETIME(ADeliveryPackage, CushionImpactScale);
 	DOREPLIFETIME(ADeliveryPackage, bIsDelivered);

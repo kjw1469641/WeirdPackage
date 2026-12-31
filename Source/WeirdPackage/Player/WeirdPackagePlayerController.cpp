@@ -13,6 +13,7 @@
 #include "WeirdPackage/Core/WeirdPackageGameInstance.h"
 #include "WeirdPackage/Core/WeirdPackageGameState.h"
 #include "WeirdPackage/Player/WeirdPackageCharacter.h"
+#include "WeirdPackage/UI/TravelLoadingScreen.h"
 #include "WeirdPackage/UI/DeliveryJournalWidget.h"
 #include "WeirdPackage/UI/PauseMenuWidget.h"
 #include "WeirdPackage/UI/SettingsPanelWidget.h"
@@ -2263,6 +2264,20 @@ void AWeirdPackagePlayerController::ServerConfirmRoundEnd_Implementation(ADelive
 	if (IsValid(EndZone) && IsValid(DeliveryCharacter))
 	{
 		EndZone->TryConfirmRoundEnd(DeliveryCharacter);
+	}
+}
+
+void AWeirdPackagePlayerController::PreClientTravel(const FString& PendingURL, ETravelType TravelType, bool bIsSeamlessTravel)
+{
+	Super::PreClientTravel(PendingURL, TravelType, bIsSeamlessTravel);
+	// Joining from the menu also comes through here, with an address instead of a map: the menu shows that itself.
+	if (IsLocalController() && GetNetMode() != NM_Standalone)
+	{
+		SetIgnoreMoveInput(true);
+		if (UTravelLoadingScreenSubsystem* Loading = GetGameInstance()->GetSubsystem<UTravelLoadingScreenSubsystem>())
+		{
+			Loading->BeginTravel(PendingURL);
+		}
 	}
 }
 

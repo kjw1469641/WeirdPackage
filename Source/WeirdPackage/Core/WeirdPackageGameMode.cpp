@@ -3,7 +3,10 @@
 #include "WeirdPackageGameMode.h"
 
 #include "Algo/RandomShuffle.h"
+#include "Containers/Ticker.h"
 #include "Engine/Engine.h"
+#include "Engine/NetConnection.h"
+#include "Engine/NetDriver.h"
 #include "Engine/OverlapResult.h"
 #include "Engine/World.h"
 #include "Misc/CommandLine.h"
@@ -15,7 +18,9 @@
 #include "WeirdPackage/Gameplay/DeliveryTruckArrivalAnchor.h"
 #include "WeirdPackage/Gameplay/Vehicles/DeliveryTruck.h"
 #include "WeirdPackage/Gameplay/Vehicles/DeliveryHandCart.h"
+#include "WeirdPackage/Gameplay/Data/ShopItemDefinition.h"
 #include "WeirdPackage/Gameplay/Shop/ShopCatalogTerminal.h"
+#include "WeirdPackage/Gameplay/Shop/ShopItemBox.h"
 #include "EngineUtils.h"
 #include "UObject/ConstructorHelpers.h"
 #include "WeirdPackageGameInstance.h"
@@ -23,6 +28,9 @@
 #include "WeirdPackage/Player/WeirdPackagePlayerController.h"
 #include "Kismet/GameplayStatics.h"
 #include "TimerManager.h"
+
+static TAutoConsoleVariable<bool> CVarTravelWaitsForGuests(TEXT("wp.TravelWaitsForGuests"), true,
+	TEXT("The host changes maps only after every guest has left. Off: the engine's fixed wait (to compare in tests)."));
 
 AWeirdPackageGameMode::AWeirdPackageGameMode()
 {
@@ -85,6 +93,49 @@ void AWeirdPackageGameMode::BeginPlay()
 	SpawnConfiguredRoundPackages();
 	TActorIterator<ADeliveryTruck> WarehouseTruck(GetWorld());
 	SpawnStoredHandCarts(WarehouseTruck ? *WarehouseTruck : nullptr, true);
+	RestoreShopOrders();
+}
+
+void AWeirdPackageGameMode::SaveShopOrders() const
+{
+	UWeirdPackageGameInstance* PackageGameInstance = GetGameInstance<UWeirdPackageGameInstance>();
+	if (!PackageGameInstance || !GetWorld())
+	{
+		return;
+	}
+	TArray<TObjectPtr<UShopItemDefinition>> Items;
+	TArray<int32> ColorIndices;
+	for (TActorIterator<AShopItemBox> It(GetWorld()); It; ++It)
+	{
+		if (!It->IsOpened() && It->GetItem())
+		{
+			Items.Add(It->GetItem());
+			ColorIndices.Add(It->GetColorIndex());
+		}
+	}
+	for (TActorIterator<AShopCatalogTerminal> It(GetWorld()); It; ++It)
+	{
+		It->AppendPendingOrders(Items, ColorIndices);
+	}
+	PackageGameInstance->StoreShopOrders(Items, ColorIndices);
+	if (!Items.IsEmpty())
+	{
+		UE_LOG(LogTemp, Display, TEXT("[Shop] %d unopened orders kept for the next visit"), Items.Num());
+	}
+}
+
+void AWeirdPackageGameMode::RestoreShopOrders() const
+{
+	UWeirdPackageGameInstance* PackageGameInstance = GetGameInstance<UWeirdPackageGameInstance>();
+	TActorIterator<AShopCatalogTerminal> Shop(GetWorld());
+	if (!PackageGameInstance || !Shop)
+	{
+		return;
+	}
+	TArray<TObjectPtr<UShopItemDefinition>> Items;
+	TArray<int32> ColorIndices;
+	PackageGameInstance->TakeShopOrders(Items, ColorIndices);
+	Shop->QueuePaidOrders(Items, ColorIndices);
 }
 
 void AWeirdPackageGameMode::SaveHandCarts(bool bLeavingWarehouse) const
@@ -98,7 +149,13 @@ void AWeirdPackageGameMode::SaveHandCarts(bool bLeavingWarehouse) const
 	int32 Standing = 0;
 	for (TActorIterator<ADeliveryHandCart> It(GetWorld()); It; ++It)
 	{
-		if (const ADeliveryTruck* Truck = It->GetDockedTruck())
+		const ADeliveryTruck* Truck = It->GetDockedTruck();
+		// Standing in the cargo area counts too: someone still has the handle, or let go just now and it has not docked yet.
+		for (TActorIterator<ADeliveryTruck> TruckIt(GetWorld()); !Truck && TruckIt; ++TruckIt)
+		{
+			Truck = TruckIt->IsInCargoArea(It->GetActorLocation()) ? *TruckIt : nullptr;
+		}
+		if (Truck)
 		{
 			const FTransform UnscaledTruck(Truck->GetActorQuat(), Truck->GetActorLocation());
 			InTruck.Add(It->GetActorTransform().GetRelativeTransform(UnscaledTruck));
@@ -205,8 +262,61 @@ void AWeirdPackageGameMode::RestartCurrentRound()
 	}
 
 	SaveHandCarts(!bOnDeliveryMap);
+	if (!bOnDeliveryMap)
+	{
+		SaveShopOrders();
+	}
 	// ServerTravel keeps connected clients; OpenLevel would drop them.
 	GetWorld()->ServerTravel(UGameplayStatics::GetCurrentLevelName(this, true));
+}
+
+int32 AWeirdPackageGameMode::CountGuestsStillHere() const
+{
+	int32 Guests = 0;
+	if (const UNetDriver* NetDriver = GetNetDriver())
+	{
+		for (const UNetConnection* Connection : NetDriver->ClientConnections)
+		{
+			// No controller: still logging in, so nobody told that machine to travel.
+			Guests += Connection && Connection->PlayerController && Connection->GetConnectionState() != USOCK_Closed ? 1 : 0;
+		}
+	}
+	return Guests;
+}
+
+void AWeirdPackageGameMode::ProcessServerTravel(const FString& URL, bool bAbsolute)
+{
+	Super::ProcessServerTravel(URL, bAbsolute);
+
+	UWorld* World = GetWorld();
+	const UNetDriver* NetDriver = GetNetDriver();
+	if (!World || World->NextURL.IsEmpty() || !NetDriver || !NetDriver->IsServer() || !CVarTravelWaitsForGuests.GetValueOnGameThread())
+	{
+		return;
+	}
+	// Hold the engine's countdown, which a single long frame can use up, and end it from here.
+	const float MinimumWait = NetDriver->ServerTravelPause;
+	World->NextSwitchCountdown = 1.0e6f;
+	FTSTicker::GetCoreTicker().AddTicker(FTickerDelegate::CreateWeakLambda(this, [this, MinimumWait, Waited = 0.0f, Started = FPlatformTime::Seconds()](float DeltaTime) mutable
+	{
+		UWorld* TravelWorld = GetWorld();
+		if (!TravelWorld || TravelWorld->NextURL.IsEmpty())
+		{
+			return false;
+		}
+		Waited += FMath::Min(DeltaTime, 0.1f);
+		const int32 Guests = CountGuestsStillHere();
+		// Guests who have left are already knocking at the next map and give up after 20 real seconds, so with nobody left
+		// to wait for the clock counts, not the frames: at two frames a second the capped 4 s took 23.
+		const float Real = static_cast<float>(FPlatformTime::Seconds() - Started);
+		if (Real < MinimumWait || (Guests > 0 && Waited < GuestTravelWaitLimit))
+		{
+			return true;
+		}
+		UE_LOG(LogTemp, Display, TEXT("[Travel] leaving after %.1f s, guests left behind: %d"), Real, Guests);
+		TravelWorld->NextSwitchCountdown = 0.0f;
+		return false;
+	}));
 }
 
 bool AWeirdPackageGameMode::BeginDispatchFromTruck(ADeliveryTruck* Truck)
@@ -243,6 +353,7 @@ bool AWeirdPackageGameMode::BeginDispatchFromTruck(ADeliveryTruck* Truck)
 
 	PackageGameInstance->StorePendingDispatch(PackageSnapshots);
 	SaveHandCarts(true);
+	SaveShopOrders();
 	GetWorld()->ServerTravel(DeliveryMap.ToSoftObjectPath().GetLongPackageName());
 	return true;
 }

@@ -198,7 +198,7 @@ void ADeliveryDropoffZone::HandleAcceptanceOverlap(
 	}
 
 	OverlappingPackages.Add(DeliveryPackage);
-	SettleTimes.FindOrAdd(DeliveryPackage) = 0.0f;
+	SettleStates.Add(DeliveryPackage, { DeliveryPackage->GetActorLocation(), 0.0f });
 }
 
 void ADeliveryDropoffZone::HandleAcceptanceEndOverlap(
@@ -219,7 +219,7 @@ void ADeliveryDropoffZone::HandleAcceptanceEndOverlap(
 	}
 
 	OverlappingPackages.Remove(DeliveryPackage);
-	SettleTimes.Remove(DeliveryPackage);
+	SettleStates.Remove(DeliveryPackage);
 	RemoveDeliveredPackage(DeliveryPackage);
 }
 
@@ -230,17 +230,22 @@ void ADeliveryDropoffZone::TryAcceptSettledPackages(float DeltaSeconds)
 		ADeliveryPackage* DeliveryPackage = It->Get();
 		if (!IsValid(DeliveryPackage) || DeliveryPackage->bIsLost)
 		{
-			SettleTimes.Remove(*It);
+			SettleStates.Remove(*It);
 			It.RemoveCurrent();
 			continue;
 		}
 
-		const bool bCanSettle = !DeliveryPackage->HoldingCharacter
-			&& DeliveryPackage->PackageMesh
-			&& DeliveryPackage->PackageMesh->GetPhysicsLinearVelocity().Size() <= MaximumAcceptanceSpeed;
-		float& SettleTime = SettleTimes.FindOrAdd(DeliveryPackage);
-		SettleTime = bCanSettle ? SettleTime + DeltaSeconds : 0.0f;
-		if (SettleTime < RequiredSettleTime || !DeliveryPackage->SetDeliveryZonePresence(this, true))
+		// By place, not by speed: a box touching a player shakes without moving off (see MaximumSettleDrift).
+		const FVector Place = DeliveryPackage->GetActorLocation();
+		FSettleState& Settle = SettleStates.FindOrAdd(DeliveryPackage);
+		if (DeliveryPackage->HoldingCharacter || FVector::DistSquared(Place, Settle.Place) > FMath::Square(MaximumSettleDrift))
+		{
+			Settle.Place = Place;
+			Settle.Time = 0.0f;
+			continue;
+		}
+		Settle.Time += DeltaSeconds;
+		if (Settle.Time < RequiredSettleTime || !DeliveryPackage->SetDeliveryZonePresence(this, true))
 		{
 			continue;
 		}

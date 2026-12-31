@@ -10,6 +10,6 @@ public class WeirdPackageTarget : TargetRules
 		Type = TargetType.Game;
 		DefaultBuildSettings = BuildSettingsVersion.V6;
 		IncludeOrderVersion = EngineIncludeOrderVersion.Unreal5_7;
-		ExtraModuleNames.Add("WeirdPackage");
+		ExtraModuleNames.AddRange(new string[] { "WeirdPackage", "WeirdPackageStartup" });
 	}
 }

@@ -239,6 +239,8 @@ protected:
 	virtual void BeginPlay() override;
 	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
 	virtual void SetupInputComponent() override;
+	/** The server changes maps: the loading screen comes up on this machine (hosts and guests alike). */
+	virtual void PreClientTravel(const FString& PendingURL, ETravelType TravelType, bool bIsSeamlessTravel) override;
 
 	/** Enter on the round-result screen votes to return to the warehouse (no result button is wired yet). */
 	void HandleReturnVoteKey();

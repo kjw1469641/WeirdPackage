@@ -10,6 +10,8 @@
 #include "EngineUtils.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "Net/UnrealNetwork.h"
+#include "Physics/Experimental/PhysScene_Chaos.h"
+#include "PhysicsReplicationInterface.h"
 #include "PhysicalMaterials/PhysicalMaterial.h"
 #include "UObject/ConstructorHelpers.h"
 #include "WeirdPackage/Gameplay/DeliveryPackage.h"
@@ -101,6 +103,9 @@ void ADeliveryHandCart::BeginPlay()
 	SlipperyMaterial->FrictionCombineMode = EFrictionCombineMode::Min;
 	SlipperyMaterial->bOverrideFrictionCombineMode = true;
 	SlipperyMaterial->Restitution = 0.05f;
+	RollingMaterial = DuplicateObject<UPhysicalMaterial>(SlipperyMaterial, this, TEXT("HandCartRolling"));
+	RollingMaterial->Friction = 0.01f;
+	RollingMaterial->StaticFriction = 0.01f;
 	Body->SetPhysMaterialOverride(SlipperyMaterial);
 	Body->SetAngularDamping(1.5f);
 	ApplyPushedCollision(false);
@@ -117,6 +122,8 @@ void ADeliveryHandCart::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& Ou
 void ADeliveryHandCart::Tick(float DeltaSeconds)
 {
 	Super::Tick(DeltaSeconds);
+	DriveChange = FVector::ZeroVector;
+	DriveSpinChange = FVector::ZeroVector;
 	if (HasAuthority() && DeltaSeconds > 0.0f)
 	{
 		// Let go when the pusher falls over, goes down, picks up a box or sits down in the truck.
@@ -136,7 +143,90 @@ void ADeliveryHandCart::Tick(float DeltaSeconds)
 			UpdateDocking(DeltaSeconds);
 		}
 	}
+	else if (!HasAuthority() && DeltaSeconds > 0.0f)
+	{
+		UpdateLocalPush(DeltaSeconds);
+	}
 	AnimateWheels(DeltaSeconds);
+}
+
+void ADeliveryHandCart::EndPlay(const EEndPlayReason::Type EndPlayReason)
+{
+	SetLocalPush(false);
+	Super::EndPlay(EndPlayReason);
+}
+
+void ADeliveryHandCart::UpdateLocalPush(float DeltaSeconds)
+{
+	SetLocalPush(IsValid(Pusher) && Pusher->IsLocallyControlled() && !Pusher->IsRagdolling() && !IsDocked() && Body->IsSimulatingPhysics());
+	if (bLocalPush)
+	{
+		DrivePushed(DeltaSeconds);
+		GripCargo(DeltaSeconds);
+	}
+}
+
+void ADeliveryHandCart::SetLocalPush(bool bPushing)
+{
+	if (bLocalPush == bPushing || HasAuthority())
+	{
+		return;
+	}
+	bLocalPush = bPushing;
+	Body->SetPhysMaterialOverride(bPushing ? RollingMaterial : SlipperyMaterial);
+	if (!bPushing)
+	{
+		for (const TWeakObjectPtr<ADeliveryPackage>& Rider : LocalRiders)
+		{
+			if (Rider.IsValid())
+			{
+				Rider->SetLocalCartRide(false);
+			}
+		}
+		LocalRiders.Reset();
+		if (!IsActorBeingDestroyed() && !IsDocked())
+		{
+			// Take the server's state again.
+			OnRep_ReplicatedMovement();
+		}
+		return;
+	}
+	SnagTimer = 0.0f;
+	SwingYaw = (GetActorLocation() - Pusher->GetActorLocation()).Rotation().Yaw;
+	// Physics replication keeps pulling toward the last server state it was given: drop that target.
+	FPhysScene* Scene = GetWorld() ? GetWorld()->GetPhysicsScene() : nullptr;
+	if (IPhysicsReplication* Replication = Scene ? Scene->GetPhysicsReplication() : nullptr)
+	{
+		Replication->RemoveReplicatedTarget(Body);
+	}
+}
+
+void ADeliveryHandCart::OnRep_ReplicatedMovement()
+{
+	if (!bLocalPush || !Body)
+	{
+		Super::OnRep_ReplicatedMovement();
+		return;
+	}
+	const FRepMovement& Server = GetReplicatedMovement();
+	const FVector ServerLocation = FRepMovement::RebaseOntoLocalOrigin(Server.Location, this);
+	if (FVector::DistSquared(ServerLocation, Body->GetComponentLocation()) > FMath::Square(LocalPushMaxError))
+	{
+		// Something held it on the server only: start again from there.
+		Body->SetWorldLocationAndRotation(ServerLocation, Server.Rotation, false, nullptr, ETeleportType::TeleportPhysics);
+		Body->SetPhysicsLinearVelocity(Server.LinearVelocity);
+		Body->SetPhysicsAngularVelocityInDegrees(Server.AngularVelocity);
+	}
+}
+
+void ADeliveryHandCart::OnRep_AttachmentReplication()
+{
+	// A simulated body does not stay attached: physics off first, whichever of the two arrives first.
+	if (GetAttachmentReplication().AttachParent && Body->IsSimulatingPhysics())
+	{
+		Body->SetSimulatePhysics(false);
+	}
+	Super::OnRep_AttachmentReplication();
 }
 
 bool ADeliveryHandCart::CanInteract_Implementation(AWeirdPackageCharacter* InteractingCharacter) const
@@ -259,6 +349,9 @@ void ADeliveryHandCart::UpdateCoasting(float DeltaSeconds)
 
 void ADeliveryHandCart::ApplyPushedCollision(bool bPushed)
 {
+	// The body slides on its wheels: with 80 kg on the deck the floor's friction took half of MaxPushAcceleration and the
+	// loaded cart did not come round in a turn (2026-12-27).
+	Body->SetPhysMaterialOverride(bPushed ? RollingMaterial : SlipperyMaterial);
 	// Pushed, the drive sets the speed; let go, it rolls on at that speed and slows down (UpdateCoasting).
 	Body->SetLinearDamping(0.0f);
 	if (!bPushed && Body->IsSimulatingPhysics())
@@ -327,6 +420,12 @@ void ADeliveryHandCart::OnRep_DockedTruck()
 	if (!bDocked)
 	{
 		Body->WakeAllRigidBodies();
+	}
+	else if (!HasAuthority() && GetAttachmentReplication().AttachParent)
+	{
+		// The attachment may have come while the body still simulated and been dropped: on this machine the cart then
+		// stayed where it was while the truck drove off (2026-12-27).
+		OnRep_AttachmentReplication();
 	}
 }
 
@@ -445,7 +544,18 @@ void ADeliveryHandCart::DrivePushed(float DeltaSeconds)
 
 	const FVector Location = CartAt;
 	const float Rate = FMath::Min(FollowRate, 1.0f / DeltaSeconds);
-	const FVector PusherVelocity = FVector(Pusher->GetVelocity().X, Pusher->GetVelocity().Y, 0.0f);
+	FVector PusherVelocity = FVector(Pusher->GetVelocity().X, Pusher->GetVelocity().Y, 0.0f);
+	const UCharacterMovementComponent* Movement = Pusher->GetCharacterMovement();
+	if (Movement && FVector::DotProduct(Target - Location, Forward) > 5.0)
+	{
+		// Closer than its place: the pusher may be walking into it and be slowed by it, so go by the speed they want.
+		// By their real speed the two crawled on together, and a guest was thrown forward again and again (2026-12-27).
+		const FVector Wanted = FVector(Movement->GetCurrentAcceleration()).GetSafeNormal2D() * Movement->GetMaxSpeed();
+		if (Wanted.SizeSquared() > PusherVelocity.SizeSquared())
+		{
+			PusherVelocity = Wanted;
+		}
+	}
 	const FVector Desired = ((Target - Location) * Rate + PusherVelocity).GetClampedToMaxSize(MaxPushSpeed);
 	const FVector Velocity = Body->GetPhysicsLinearVelocity();
 	const FVector Delta = Desired - Velocity;
@@ -456,6 +566,7 @@ void ADeliveryHandCart::DrivePushed(float DeltaSeconds)
 		Change.Z = FMath::Clamp<double>(Delta.Z, -MaxLiftAcceleration * DeltaSeconds, MaxLiftAcceleration * DeltaSeconds);
 	}
 	Body->AddImpulse(Change, NAME_None, true);
+	DriveChange = Change;
 
 	// Facing the pusher's way; leaning with the ground up to MaxLean, straightened beyond that.
 	const FRotator Current = Body->GetComponentRotation();
@@ -466,14 +577,15 @@ void ADeliveryHandCart::DrivePushed(float DeltaSeconds)
 	float Angle;
 	Turn.ToAxisAndAngle(Axis, Angle);
 	const FVector DesiredSpin = (Axis * Angle * FMath::Min(TurnRate, 1.0f / DeltaSeconds)).GetClampedToMaxSize(4.0f * UE_PI);
-	Body->AddAngularImpulseInRadians((DesiredSpin - Body->GetPhysicsAngularVelocityInRadians()).GetClampedToMaxSize(40.0f * DeltaSeconds), NAME_None, true);
+	DriveSpinChange = (DesiredSpin - Body->GetPhysicsAngularVelocityInRadians()).GetClampedToMaxSize(40.0f * DeltaSeconds);
+	Body->AddAngularImpulseInRadians(DriveSpinChange, NAME_None, true);
 
 	// Stuck (a doorframe, a kerb) while the pusher walks on: it slips out of the hands.
 	// Not while it is still swinging round after a turn: its place then runs ahead of it on the arc as the pusher walks on,
 	// and it was let go half way round (2026-12-03 half-turn stair).
 	const bool bSwinging = FMath::Abs(FMath::FindDeltaAngleDegrees(SwingYaw, Pusher->GetActorRotation().Yaw)) > 10.0f;
 	SnagTimer = !bSwinging && FVector::Dist2D(Target, Location) > SnagDistance ? SnagTimer + DeltaSeconds : 0.0f;
-	if (SnagTimer > SnagTime)
+	if (SnagTimer > SnagTime && HasAuthority())
 	{
 		UE_LOG(LogTemp, Display, TEXT("[HandCart] %s snagged %.0f cm behind"), *GetName(), FVector::Dist2D(Target, Location));
 		// What it is caught on, for the log: the cart's shape moved a little toward its place.
@@ -516,7 +628,11 @@ void ADeliveryHandCart::GripCargo(float DeltaSeconds)
 	World->OverlapMultiByObjectType(Overlaps, Center, CartTransform.GetRotation(), Objects,
 		FCollisionShape::MakeBox(FVector(HandCart::DeckHalfLength - 2.0f, HandCart::DeckHalfWidth - 2.0f, 60.0f)), Params);
 	const float Blend = FMath::Min(CargoGripRate * DeltaSeconds, 1.0f);
+	const FVector CartCenter = Body->GetCenterOfMass();
+	const FVector CartVelocity = Body->GetPhysicsLinearVelocity() + DriveChange;
+	const FVector CartSpin = Body->GetPhysicsAngularVelocityInRadians() + DriveSpinChange;
 	TSet<UPrimitiveComponent*> Done;
+	TSet<TWeakObjectPtr<ADeliveryPackage>> Riders;
 	for (const FOverlapResult& Overlap : Overlaps)
 	{
 		UPrimitiveComponent* Component = Overlap.GetComponent();
@@ -528,17 +644,44 @@ void ADeliveryHandCart::GripCargo(float DeltaSeconds)
 		}
 		Done.Add(Component);
 		// A box in someone's hands is theirs.
-		if (const ADeliveryPackage* Package = Cast<ADeliveryPackage>(HitOwner); Package && IsValid(Package->HoldingCharacter))
+		ADeliveryPackage* Package = Cast<ADeliveryPackage>(HitOwner);
+		if (Package && IsValid(Package->HoldingCharacter))
 		{
 			continue;
 		}
-		const FVector Point = Component->GetComponentLocation();
-		const FVector Relative = Body->GetPhysicsLinearVelocityAtPoint(Point) - Component->GetPhysicsLinearVelocity();
+		if (bLocalPush)
+		{
+			// Other loose things keep following the server.
+			if (!Package)
+			{
+				continue;
+			}
+			Riders.Add(Package);
+			Package->SetLocalCartRide(true);
+		}
+		const FVector Relative = CartVelocity + FVector::CrossProduct(CartSpin, Component->GetCenterOfMass() - CartCenter) - Component->GetPhysicsLinearVelocity();
 		const FVector Change = (FVector(Relative.X, Relative.Y, 0.0f) * Blend).GetClampedToMaxSize(CargoGripAcceleration * DeltaSeconds);
 		if (!Change.IsNearlyZero(0.01))
 		{
 			Component->AddImpulse(Change, NAME_None, true);
 		}
+		const double Turn = FMath::Clamp((CartSpin.Z - Component->GetPhysicsAngularVelocityInRadians().Z) * Blend,
+			-CargoGripTurnAcceleration * DeltaSeconds, CargoGripTurnAcceleration * DeltaSeconds);
+		if (FMath::Abs(Turn) > 0.001)
+		{
+			Component->AddAngularImpulseInRadians(FVector(0.0, 0.0, Turn), NAME_None, true);
+		}
+	}
+	if (bLocalPush)
+	{
+		for (const TWeakObjectPtr<ADeliveryPackage>& Rider : LocalRiders)
+		{
+			if (Rider.IsValid() && !Riders.Contains(Rider))
+			{
+				Rider->SetLocalCartRide(false);
+			}
+		}
+		LocalRiders = MoveTemp(Riders);
 	}
 }
 

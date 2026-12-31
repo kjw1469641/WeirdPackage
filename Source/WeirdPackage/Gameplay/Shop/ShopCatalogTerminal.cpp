@@ -139,6 +139,32 @@ bool AShopCatalogTerminal::TryPurchase(AWeirdPackagePlayerController* Buyer, USh
 	return true;
 }
 
+void AShopCatalogTerminal::AppendPendingOrders(TArray<TObjectPtr<UShopItemDefinition>>& OutItems, TArray<int32>& OutColorIndices) const
+{
+	OutItems.Append(PendingItems);
+	OutColorIndices.Append(PendingColors);
+}
+
+void AShopCatalogTerminal::QueuePaidOrders(const TArray<TObjectPtr<UShopItemDefinition>>& Items, const TArray<int32>& ColorIndices)
+{
+	if (!HasAuthority())
+	{
+		return;
+	}
+	for (int32 Index = 0; Index < Items.Num(); ++Index)
+	{
+		if (Items[Index])
+		{
+			PendingItems.Add(Items[Index]);
+			PendingColors.Add(ColorIndices.IsValidIndex(Index) ? ColorIndices[Index] : INDEX_NONE);
+		}
+	}
+	if (!PendingItems.IsEmpty() && !GetWorldTimerManager().IsTimerActive(DeliveryTimerHandle))
+	{
+		GetWorldTimerManager().SetTimer(DeliveryTimerHandle, this, &AShopCatalogTerminal::DeliverNext, DeliveryDelay, false);
+	}
+}
+
 void AShopCatalogTerminal::DeliverNext()
 {
 	if (PendingItems.IsEmpty())
