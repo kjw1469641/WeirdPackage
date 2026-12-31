@@ -5,7 +5,16 @@
 
 ---
 
-## 깨진 상자의 모습과 소리 (2026-12-31, Claude, 진우 허락으로 Claude가 빌드 3회(build37~39), 게임에 넣음, 자동 시험 통과, 진우 플레이 확인 전, 커밋 안 함)
+## 라운드별 동네: 매일 조금씩 꺼져 간다 (2026-12-31, Claude, 진우 허락으로 Claude가 빌드 1회(build40), 두 사람 자동 시험 통과, 진우 플레이 확인 전, 커밋 안 함)
+- 진우가 고른 것: 시안 "B 꺼져 가는 동네", "조금씩 매일". 일지 `Docs/DevLog/2026-12-31_round-look.md`.
+- `NeighborhoodGenerator`의 `Gloom`(0~1, 서버가 정해 복제) = (라운드 - `GloomStartRound` 2) / (`GloomFullRound` 9 - 2). 1이면 가로등 80% 꺼짐, 안개 0.07 → 0.17, 하늘빛 0.06 → 0.025, 켜진 창 10% → 2%. 값은 `Neighborhood|Round Look`.
+- 꺼질 가로등은 칸·번호·시드의 해시 순서로 정해서 모든 컴퓨터가 같다. 현관등은 안 꺼진다.
+- 안개와 하늘빛은 맵에 하나뿐이라 빌라 안에도 먹는다. 그래서 각자 화면에서 카메라가 빌라 상자(생성기 중심 ±150m, ±150m, ±60m) 안이면 맵 원래 값으로 돌린다(`UpdateGloomAir`, 0.05초마다).
+- **손전등은 안 바꾼다** (진우: "손전등은 이전과 똑같이 작동 해야지?"). 바깥에서는 원래 약하다(6000, 25m). 9일차에는 켜도 길이 거의 안 보인다.
+- 남은 것: 7일차부터 걸어 다닐 만한지 진우가 해 보기. 화면 속도는 안 쟀다(등이 줄기만 한다).
+- 시험 도구: `.wp-claude/scratch/rounds/look.ps1`(빌드 없이 조명 시안), `days.ps1 -Days 2,3,5,7,9`(두 사람 비교와 사진). `-WPStartRound=9`로도 볼 수 있다.
+
+## 깨진 상자의 모습과 소리 (2026-12-31, Claude, 진우 허락으로 Claude가 빌드 3회(build37~39), 게임에 넣음, 자동 시험 통과, 진우 플레이 확인 전, 커밋 1ce8e54)
 - 진우가 고른 것: 모습 = "뚜껑이 터지고 찌그러지는데, 내용물은 따로 없이", "2 중간". 소리 = "상자 소리 + 내용물 조금". 일지 `Docs/DevLog/2026-12-31_break-looks.md`.
 - **모형**: `SourceArt/package_box/build_package_box.py`(블렌더) → `run_package_box_editor.py` → `/Game/Packages/SM_PackageBox`, `SM_PackageBoxBroken`, `MI_PackageBox_*`. 택배 BP 7종의 `PackageMesh`가 `SM_PackageBox`다.
 - **`SM_PackageBox`는 엔진 네모와 똑같이 256cm이고 상자 충돌 하나여야 한다**: 손잡이, 선반 자리, 완충재, 물리가 모두 이 크기를 잰다. 가져오기 스크립트가 검사한다.
@@ -16,7 +25,7 @@
 - **소리**: 진우가 고른 것 = 상자 "1 콰직", 서류 "1 파라락 한 번", 꽃 "1 화분만", 인형 "1 달그락". `SourceArt/sfx/make_breaks.py`(진짜 상자 녹음 Freesound 327992, 215476, CC0)가 `SW_PaperBreak`, `SW_FlowerBreak`, `SW_ToyBreak`를 만들고, `run_game_sounds_editor.py`가 가져와 각 `DA_Package_*`의 `DamageFeedback`에 넣는다. 2인 녹음으로 소리 설정 50%·0%가 먹는 것까지 쟀다. `run_game_sounds_editor.py`는 소리 67개를 모두 다시 저장하니, 돌린 뒤 안 바뀐 `Content/Audio` 파일은 git으로 되돌린다.
 - 시험 도구: `.wp-claude/scratch/breaklook/boxshot.ps1`(2인, 깨짐·테이프·완충재), `final.ps1 -SkipImport`(소리 설정, 거울 가짜 상자, 탄산), `shelf2.ps1`(트럭 선반, 2인). 모두 창고 맵에서 `begin_delivery_phase`로 배달 중을 켜고 돈다. 이전 파일은 `.wp-claude/backup/box_1231/`.
 
-## 캐릭터 조끼가 깎인 것 (2026-12-30, Claude, 게임에 넣음, 진우 플레이 확인 전, 커밋 안 함)
+## 캐릭터 조끼가 깎인 것 (2026-12-30, Claude, 게임에 넣음, 진우 플레이 확인 전, 커밋 1ce8e54)
 - 진우: "캐릭터가 좀 이상해진 것 같기는 한데?", "3인칭으로 봤을 때 말한건데?" 일지 `Docs/DevLog/2026-12-30_courier-vest.md`.
 - **원인**: 12-20 로우폴리의 `build_lp2.py` `vest_wrap`이 테두리에 걸친 칸을 버려서 앞섶·목둘레·아래 모서리가 최대 15cm 깎였다. A가 가장 심하고 B, C도 조금.
 - **고친 파일**(12-20 파일은 그대로 둠): `courier_a/Courier_A1_AnimSet_v07_vest.blend`(13,657정점), `courier_b/Courier_B_AnimSet_v07_vest.blend`(17,897), `courier_c/Courier_C_AnimSet_v13_vest.blend`(14,553). 조끼만 바뀌었다. 도구 `scratch/courier_vest/vest_fix.py`(`<출력> <한 면 정점 수>`), 비교 그림 `vest_cmp.py`, `vest_pose.py`.
@@ -25,7 +34,7 @@
 - 확인: `-WPLookShot`으로 네 캐릭터 앞모습. D는 원래 이상 없음.
 - 1인칭 손도 12-20부터 각지고 엄지가 묻혀 보인다. 진우가 말한 것은 이게 아니어서 건드리지 않았다.
 
-## 로딩 화면 (2026-12-30, Claude, 진우 허락으로 Claude가 빌드 5회(build32~36), 자동 시험 통과, 진우 플레이 확인 전, 커밋 안 함)
+## 로딩 화면 (2026-12-30, Claude, 진우 허락으로 Claude가 빌드 5회(build32~36), 자동 시험 통과, 진우 플레이 확인 전, 커밋 1ce8e54)
 
 - 진우가 고른 것: 맵 이동 = C 밤길 트럭, 게임 시작 = A 송장 바코드.
 - 맵 이동: `UI/TravelLoadingScreen`(게임 인스턴스 서브시스템). `AWeirdPackagePlayerController::PreClientTravel`이나 `PreLoadMapWithContext`에서 켜지고, 새 맵이 다 준비되면 꺼진다(아래). 맵을 읽는 동안은 MoviePlayer가 같은 그림을 이어 그린다(PIE에서는 그동안 멈춰 보임). 미리 보기: `wp.LoadingScreen neighborhood|return|warehouse|menu|off`.
@@ -39,7 +48,7 @@
 - 화면 왼쪽 위에 잠깐 겹치는 "Preparing Shaders" 글씨는 에디터 실행 파일로 켤 때만 엔진이 쓰는 것이다.
 - 일지 `Docs/DevLog/2026-12-30_loading-screen.md`.
 
-## 출발할 때 참가자가 튕기던 것 (2026-12-30, Claude, 진우 허락으로 Claude가 빌드 2회(build30~31), 자동 시험 통과, 진우 플레이 확인 전, 커밋 안 함)
+## 출발할 때 참가자가 튕기던 것 (2026-12-30, Claude, 진우 허락으로 Claude가 빌드 2회(build30~31), 자동 시험 통과, 진우 플레이 확인 전, 커밋 1ce8e54)
 - 진우가 고른 것: "출발할 때 끊김". 일지 `Docs/DevLog/2026-12-30_departure.md`.
 - **원인**: 엔진은 맵 이동 전 `ServerTravelPause` 4초를 `DeltaSeconds`로 센다. 방장이나 참가자가 4초 넘게 멈추면 참가자가 이동을 시작하기 전에 접속이 닫힌다.
 - **해결** `AWeirdPackageGameMode::ProcessServerTravel`: `NextSwitchCountdown`을 크게 잡아 두고, 참가자 접속(`CountGuestsStillHere`)이 모두 닫히면 0으로 만든다. 최소 4초(전과 같음), 최대 `GuestTravelWaitLimit` 20초. 한 프레임은 0.1초까지만 센다.
@@ -48,7 +57,7 @@
 - **시험**: `.wp-claude/scratch/cart/stall.ps1 -Stall '-WPStallHost=8'` 또는 `'-WPStallGuest=10'`, `-New 0/1`(하나에 1~2분). 이전 소스 `.wp-claude/backup/travel/`.
 - **남은 것**: 처음의 8.6초 멈춤이 왜 생겼는지는 모른다. 떨어진 컴퓨터끼리는 시험하지 않았다.
 
-## 깨짐 등급 (2026-12-30, Claude, 진우 허락으로 Claude가 빌드 2회(build28~29), 자동 시험 통과, 진우 플레이 확인 전, 커밋 안 함)
+## 깨짐 등급 (2026-12-30, Claude, 진우 허락으로 Claude가 빌드 2회(build28~29), 자동 시험 통과, 진우 플레이 확인 전, 커밋 1ce8e54)
 - 진우: "나머지 애들도 깨지는 구조 좀 정론화해줘. 깨지기 쉬운 애들은 더 빡세게." 일지 `Docs/DevLog/2026-12-30_fragility.md`.
 - **등급** `EPackageFragility`(`UPackageDefinition::Fragility`, 기본 `Normal`). 보통 = 서류·꽃·인형, 깨지기 쉬움 = 유리·거울·탄산. 정의마다 있던 `DamageImpactSpeedThreshold`는 없앴다.
 - **숫자**는 `DeliveryPackage.h` 한 곳: `NormalBreakSpeed` 800, `FragileBreakSpeed` 650, `FragileThrownBreakSpeed` 150(던진 뒤 `FragileThrownWindow` 3초, 다시 집으면 끝, 완충재를 감으면 안 씀).
@@ -58,7 +67,7 @@
 - **남은 것**: 던진 탄산이 거의 늘 터지는 게 너무 센지. (서류·꽃·인형의 소리와 겉모습은 12-31에 넣었다.)
 - 시험 도구: `.wp-claude/scratch/cart/fragtest.ps1`(약 3분). 이전 소스와 설정은 `.wp-claude/backup/fragility/`.
 
-## 배달 판정 고치기 (2026-12-29, Claude, 진우 허락으로 Claude가 빌드 1회(build27), 자동 시험 통과, 진우 플레이 확인 전, 커밋 안 함)
+## 배달 판정 고치기 (2026-12-29, Claude, 진우 허락으로 Claude가 빌드 1회(build27), 자동 시험 통과, 진우 플레이 확인 전, 커밋 1ce8e54)
 - 진우가 고른 것: "배달 판정 고치기". 일지 `Docs/DevLog/2026-12-29_delivery-check.md`.
 - **원인**: 상자 위에 사람이 서면 안 움직여도 `GetPhysicsLinearVelocity`에 한 프레임치 중력이 남는다(작은 상자 60장 13, 30장 27 cm/s). 기준 25 cm/s를 못 넘어 배달이 안 쳐졌다.
 - **해결**(`DeliveryDropoffZone::TryAcceptSettledPackages`): 속도 대신 자리로 본다. `RequiredSettleTime` 0.3초 동안 `MaximumSettleDrift` 3 cm 안에 있으면 배달. `MaximumAcceptanceSpeed`는 없앴다. **3 cm를 7 cm 넘게 키우지 말 것**: 위로 던진 상자가 꼭대기에서 쳐질 수 있다.
@@ -66,7 +75,7 @@
 - **서류 상자**(12-30, 진우: "덜 깨지게 바꾸기"): 파손 기준 300(기본값) → 800. 실측 24번 중 파손 22 → 4번. 기준은 그 뒤 등급으로 옮겼다(위 절).
 - 시험 도구: `.wp-claude/scratch/cart/drop.ps1`(값), `dropshot.ps1`(사진). 이전 소스는 `.wp-claude/backup/dropoff/`. `-nullrhi` 편집기에서 `spawn_actor_from_class`는 죽는다. PIE에서 `EnableCheats` 뒤 `summon`을 쓴다.
 
-## 손수레·매점 점검 (2026-12-27~28, Claude, 진우 허락으로 Claude가 빌드 8회(build19~26), 자동 시험 통과, 진우 플레이 확인 전, 커밋 안 함)
+## 손수레·매점 점검 (2026-12-27~28, Claude, 진우 허락으로 Claude가 빌드 8회(build19~26), 자동 시험 통과, 진우 플레이 확인 전, 커밋 1ce8e54)
 - 진우가 고른 것: "손수레·매점 점검 (추천)". 일지 `Docs/DevLog/2026-12-27_hand-cart-shop.md`.
 - **주문**: 안 연 상자와 배달 중인 주문은 `SaveShopOrders` → GameInstance `ShopOrderItems` → 창고에서 `RestoreShopOrders`. `ResetRun`이면 지워진다.
 - **손수레 저장**: `SaveHandCarts`가 짐칸 안에 서 있는 손수레(`IsInCargoArea`)도 실은 것으로 센다.

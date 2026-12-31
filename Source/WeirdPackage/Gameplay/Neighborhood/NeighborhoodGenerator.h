@@ -536,6 +536,43 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Neighborhood|Blockout")
 	FLinearColor AlleyColor = FLinearColor(0.22f, 0.2f, 0.18f);
 
+	/**
+	 * The neighbourhood goes out day by day (진우 2026-12-31, "B 꺼져 가는 동네", "조금씩 매일"): up to GloomStartRound it
+	 * looks as placed in the map, from GloomFullRound on it has the values below, in between a step every round.
+	 * Same dawn all through a round. Outside only: the villa interior keeps the map's fog and sky light.
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Neighborhood|Round Look", meta = (ClampMin = "1"))
+	int32 GloomStartRound = 2;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Neighborhood|Round Look", meta = (ClampMin = "2"))
+	int32 GloomFullRound = 9;
+
+	/** Share of the street lamps that are out. Porch lights stay on. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Neighborhood|Round Look", meta = (ClampMin = "0.0", ClampMax = "1.0"))
+	float GloomDeadLampShare = 0.8f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Neighborhood|Round Look", meta = (ClampMin = "0.0"))
+	float GloomFogDensity = 0.17f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Neighborhood|Round Look")
+	FLinearColor GloomFogColor = FLinearColor(0.022f, 0.028f, 0.042f);
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Neighborhood|Round Look", meta = (ClampMin = "0.0"))
+	float GloomSkyLightIntensity = 0.025f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Neighborhood|Round Look", meta = (ClampMin = "0.0", ClampMax = "1.0"))
+	float GloomLitWindowShare = 0.02f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Neighborhood|Round Look", meta = (ClampMin = "0"))
+	int32 GloomHouseMaxLitWindows = 1;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Neighborhood|Round Look", meta = (ClampMin = "0.0", ClampMax = "1.0"))
+	float GloomTowerMaxLitShare = 0.02f;
+
+	/** How far this round's neighbourhood has gone out: 0 as in the map, 1 the values above. Set by the server. */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, ReplicatedUsing = OnRep_Gloom, Category = "Neighborhood|Generated")
+	float Gloom = 0.0f;
+
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, ReplicatedUsing = OnRep_RoadCells, Category = "Neighborhood|Generated")
 	TArray<FNeighborhoodRoadCell> RoadCells;
 
@@ -590,6 +627,9 @@ protected:
 
 	UFUNCTION()
 	void OnRep_Houses();
+
+	UFUNCTION()
+	void OnRep_Gloom();
 
 	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
 
@@ -664,6 +704,19 @@ private:
 
 	/** Street lamps and porch lights for the current plan (every machine; cosmetic). */
 	void RebuildNightLights();
+
+	/** Fog and sky light of the Gloom look, on this machine: only while its camera is outside the villa interior. */
+	void UpdateGloomAir();
+	FTimerHandle GloomTimer;
+	TWeakObjectPtr<class UExponentialHeightFogComponent> GloomFog;
+	TWeakObjectPtr<class USkyLightComponent> GloomSkyLight;
+	TWeakObjectPtr<class AVillaLayoutGenerator> GloomVilla;
+	/** The map's own values, read before the first change. */
+	float MapFogDensity = 0.0f;
+	FLinearColor MapFogColor = FLinearColor::Black;
+	float MapSkyLightIntensity = 0.0f;
+	/** Gloom now on this machine's fog and sky light (0 inside the villa). */
+	float AppliedAirGloom = 0.0f;
 
 	UPROPERTY(Transient)
 	TArray<TObjectPtr<class ULocalLightComponent>> NightLights;

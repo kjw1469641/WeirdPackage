@@ -8,9 +8,14 @@
 #include "GrassInstancedStaticMeshComponent.h"
 #include "Components/PointLightComponent.h"
 #include "Components/SpotLightComponent.h"
+#include "Components/ExponentialHeightFogComponent.h"
 #include "Components/SceneComponent.h"
+#include "Components/SkyLightComponent.h"
 #include "Components/TextRenderComponent.h"
+#include "Camera/PlayerCameraManager.h"
 #include "Engine/CollisionProfile.h"
+#include "Engine/ExponentialHeightFog.h"
+#include "Engine/SkyLight.h"
 #include "Engine/StaticMesh.h"
 #include "Engine/World.h"
 #include "GameFramework/GameStateBase.h"
@@ -55,6 +60,9 @@ namespace
 	constexpr float RoadSlabThickness = 20.0f;
 	constexpr float BollardDiameter = 20.0f;
 	constexpr float BollardHeight = 100.0f;
+
+	/** Half size of the villa interior round its generator: the map's "VillaInterior" post process box. */
+	const FVector VillaInteriorExtent(15000.0f, 15000.0f, 6000.0f);
 
 	constexpr float FenceThickness = 15.0f;
 	constexpr float GatePostSize = 25.0f;
@@ -608,11 +616,32 @@ void ANeighborhoodGenerator::BeginPlay()
 	}
 	// Window lights change on every machine by the same clock (cosmetic, nothing replicates).
 	GetWorldTimerManager().SetTimer(WindowLightTimer, this, &ANeighborhoodGenerator::UpdateWindowLights, 0.5f, true, 0.5f);
+
+	for (TActorIterator<AExponentialHeightFog> It(GetWorld()); It && !GloomFog.IsValid(); ++It)
+	{
+		GloomFog = It->GetComponent();
+		MapFogDensity = GloomFog->FogDensity;
+		MapFogColor = GloomFog->FogInscatteringLuminance;
+	}
+	for (TActorIterator<ASkyLight> It(GetWorld()); It && !GloomSkyLight.IsValid(); ++It)
+	{
+		GloomSkyLight = It->GetLightComponent();
+		MapSkyLightIntensity = GloomSkyLight->Intensity;
+	}
+	for (TActorIterator<AVillaLayoutGenerator> It(GetWorld()); It && !GloomVilla.IsValid(); ++It)
+	{
+		GloomVilla = *It;
+	}
+	AppliedAirGloom = 0.0f;  // OnRep_Gloom may have run before the fog was known
+	UpdateGloomAir();
+	// Often: walking through the villa's door is a teleport, and the fog has to change with it.
+	GetWorldTimerManager().SetTimer(GloomTimer, this, &ANeighborhoodGenerator::UpdateGloomAir, 0.05f, true);
 }
 
 void ANeighborhoodGenerator::EndPlay(const EEndPlayReason::Type EndPlayReason)
 {
 	GetWorldTimerManager().ClearTimer(WindowLightTimer);
+	GetWorldTimerManager().ClearTimer(GloomTimer);
 	GetWorldTimerManager().ClearTimer(GrassRebuildTimer);
 	GetWorldTimerManager().ClearTimer(GrassAddTimer);
 	GrassJob.Reset();  // a planting still running finishes on its own copy of the plan
@@ -669,9 +698,11 @@ bool ANeighborhoodGenerator::GenerateNeighborhood(int32 Seed)
 	const UWorld* World = GetWorld();
 	const AWeirdPackageGameMode* DeliveryGameMode = World ? World->GetAuthGameMode<AWeirdPackageGameMode>() : nullptr;
 	const UWeirdPackageGameInstance* PackageGameInstance = GetGameInstance<UWeirdPackageGameInstance>();
+	const int32 RoundNumber = PackageGameInstance ? PackageGameInstance->GetDeliveryRoundNumber() : 1;
+	Gloom = FMath::Clamp(static_cast<float>(RoundNumber - GloomStartRound) / FMath::Max(1, GloomFullRound - GloomStartRound), 0.0f, 1.0f);
 	FDeliveryWorldBand ResolvedBand;
 	if (const FDeliveryWorldBand* Band = DeliveryGameMode && DeliveryGameMode->RoundDefinition
-		&& DeliveryGameMode->RoundDefinition->ResolveWorldBand(PackageGameInstance ? PackageGameInstance->GetDeliveryRoundNumber() : 1, ResolvedBand)
+		&& DeliveryGameMode->RoundDefinition->ResolveWorldBand(RoundNumber, ResolvedBand)
 		? &ResolvedBand
 		: nullptr)
 	{
@@ -1506,6 +1537,26 @@ void ANeighborhoodGenerator::RebuildNightLights()
 		NightLights.Add(Light);
 	};
 
+	// The lamps that are out this round: drawn by the lamp's place, the same ones on every machine.
+	TArray<TPair<uint32, FIntVector>> LampOrder;
+	for (const FNeighborhoodRoadCell& Road : RoadCells)
+	{
+		for (int32 Lamp = 0; Lamp < (Road.bAlley ? 1 : 2); ++Lamp)
+		{
+			LampOrder.Emplace(HashCombine(HashCombine(GetTypeHash(Road.Cell), GetTypeHash(Lamp)), GetTypeHash(GenerationSeed)), FIntVector(Road.Cell.X, Road.Cell.Y, Lamp));
+		}
+	}
+	LampOrder.Sort([](const TPair<uint32, FIntVector>& A, const TPair<uint32, FIntVector>& B)
+	{
+		return A.Key != B.Key ? A.Key < B.Key : GetTypeHash(A.Value) < GetTypeHash(B.Value);
+	});
+	TSet<FIntVector> DeadLamps;
+	const int32 DeadLampCount = FMath::RoundToInt(LampOrder.Num() * Gloom * GloomDeadLampShare);
+	for (int32 Index = 0; Index < DeadLampCount; ++Index)
+	{
+		DeadLamps.Add(LampOrder[Index].Value);
+	}
+
 	// Street lamps: two per road cell on alternating sides, a quarter cell either way along the road; one in an alley.
 	for (const FNeighborhoodRoadCell& Road : RoadCells)
 	{
@@ -1519,7 +1570,13 @@ void ANeighborhoodGenerator::RebuildNightLights()
 			const FVector Foot = Center + (bAlongX ? FVector(Along, Side * SideOffset, 0.0f) : FVector(Side * SideOffset, Along, 0.0f));
 			LampPoleMesh->AddInstance(FTransform(FRotator::ZeroRotator, Foot + FVector(0.0f, 0.0f, StreetLightHeight * 0.5f),
 				FVector(0.12f, 0.12f, StreetLightHeight / 100.0f)));
-			LampHeadMesh->AddInstance(FTransform(FRotator::ZeroRotator, Foot + FVector(0.0f, 0.0f, StreetLightHeight + 5.0f), FVector(0.6f, 0.6f, 0.25f)));
+			const FTransform HeadTransform(FRotator::ZeroRotator, Foot + FVector(0.0f, 0.0f, StreetLightHeight + 5.0f), FVector(0.6f, 0.6f, 0.25f));
+			if (DeadLamps.Contains(FIntVector(Road.Cell.X, Road.Cell.Y, Lamp)))
+			{
+				LampPoleMesh->AddInstance(HeadTransform);  // the pole's dark material: a lamp that is out
+				continue;
+			}
+			LampHeadMesh->AddInstance(HeadTransform);
 
 			USpotLightComponent* Spot = NewObject<USpotLightComponent>(this, NAME_None, RF_Transient);
 			Spot->SetOuterConeAngle(StreetLightConeAngle);
@@ -1540,6 +1597,37 @@ void ANeighborhoodGenerator::RebuildNightLights()
 		const FVector Location = GetHouseLocalFrame(House).TransformPosition(FVector(HouseFrontOffset + 70.0f, 0.0f, 270.0f));
 		UPointLightComponent* Porch = NewObject<UPointLightComponent>(this, NAME_None, RF_Transient);
 		AddLight(Porch, Location, FRotator::ZeroRotator, PorchLightColor, PorchLightCandela, PorchLightRadius, 2.0f);
+	}
+}
+
+void ANeighborhoodGenerator::UpdateGloomAir()
+{
+	float Target = Gloom;
+	if (Target > 0.0f && GloomVilla.IsValid())
+	{
+		const APlayerController* Viewer = GetWorld()->GetFirstPlayerController();
+		if (Viewer && Viewer->IsLocalController() && Viewer->PlayerCameraManager)
+		{
+			const FVector Offset = Viewer->PlayerCameraManager->GetCameraLocation() - GloomVilla->GetActorLocation();
+			if (FMath::Abs(Offset.X) < VillaInteriorExtent.X && FMath::Abs(Offset.Y) < VillaInteriorExtent.Y && FMath::Abs(Offset.Z) < VillaInteriorExtent.Z)
+			{
+				Target = 0.0f;
+			}
+		}
+	}
+	if (Target == AppliedAirGloom)
+	{
+		return;
+	}
+	AppliedAirGloom = Target;
+	if (UExponentialHeightFogComponent* Fog = GloomFog.Get())
+	{
+		Fog->SetFogDensity(FMath::Lerp(MapFogDensity, GloomFogDensity, Target));
+		Fog->SetFogInscatteringColor(FMath::Lerp(MapFogColor, GloomFogColor, Target));
+	}
+	if (USkyLightComponent* SkyLight = GloomSkyLight.Get())
+	{
+		SkyLight->SetIntensity(FMath::Lerp(MapSkyLightIntensity, GloomSkyLightIntensity, Target));
 	}
 }
 
@@ -1877,7 +1965,9 @@ void ANeighborhoodGenerator::UpdateWindowLights()
 	{
 		TowerWindows += WindowOwner == INDEX_NONE ? 1 : 0;
 	}
-	const int32 TowerMaxLit = FMath::FloorToInt(TowerWindows * TowerMaxLitShare);
+	const int32 TowerMaxLit = FMath::FloorToInt(TowerWindows * FMath::Lerp(TowerMaxLitShare, GloomTowerMaxLitShare, Gloom));
+	const int32 HouseMaxLit = FMath::RoundToInt(FMath::Lerp(static_cast<float>(HouseMaxLitWindows), static_cast<float>(GloomHouseMaxLitWindows), Gloom));
+	const uint32 LitThreshold = static_cast<uint32>(FMath::Lerp(LitWindowShare, GloomLitWindowShare, Gloom) * 10000.0f);
 	int32 TowerLit = 0;
 	bool bChanged = false;
 	for (int32 Index = 0; Index < WindowOwners.Num(); ++Index)
@@ -1888,7 +1978,7 @@ void ANeighborhoodGenerator::UpdateWindowLights()
 		const double Phase = ((WindowHash >> 16) & 0xFFFF) / 65535.0 * Hold;
 		const int64 Slot = static_cast<int64>(FMath::FloorToDouble((Now + Phase) / Hold));
 		const uint32 SlotHash = HashCombine(WindowHash, GetTypeHash(Slot));
-		bool bLit = (SlotHash % 10000) < static_cast<uint32>(LitWindowShare * 10000.0f);
+		bool bLit = (SlotHash % 10000) < LitThreshold;
 		// Limits, in index order (the same on every machine).
 		const int32 WindowOwner = WindowOwners[Index];
 		if (bLit)
@@ -1901,7 +1991,7 @@ void ANeighborhoodGenerator::UpdateWindowLights()
 			else
 			{
 				int32& HouseLit = LitPerHouse.FindOrAdd(WindowOwner);
-				bLit = HouseLit < HouseMaxLitWindows;
+				bLit = HouseLit < HouseMaxLit;
 				HouseLit += bLit ? 1 : 0;
 			}
 		}
@@ -2359,11 +2449,19 @@ void ANeighborhoodGenerator::OnRep_Houses()
 	RebuildHouseMeshes();
 }
 
+void ANeighborhoodGenerator::OnRep_Gloom()
+{
+	RebuildNightLights();
+	UpdateWindowLights();
+	UpdateGloomAir();
+}
+
 void ANeighborhoodGenerator::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const
 {
 	Super::GetLifetimeReplicatedProps(OutLifetimeProps);
 	DOREPLIFETIME(ANeighborhoodGenerator, GenerationSeed);
 	DOREPLIFETIME(ANeighborhoodGenerator, RoadCells);
+	DOREPLIFETIME(ANeighborhoodGenerator, Gloom);
 	DOREPLIFETIME(ANeighborhoodGenerator, Houses);
 	DOREPLIFETIME(ANeighborhoodGenerator, bHasVillaLot);
 	DOREPLIFETIME(ANeighborhoodGenerator, VillaLot);
