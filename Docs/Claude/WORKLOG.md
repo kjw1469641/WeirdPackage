@@ -5,7 +5,15 @@
 
 ---
 
-## 라운드별 동네: 매일 조금씩 꺼져 간다 (2026-12-31, Claude, 진우 허락으로 Claude가 빌드 1회(build40), 두 사람 자동 시험 통과, 진우 플레이 확인 전, 커밋 안 함)
+## 1인칭 손을 매끈하게 (2026-12-31, Claude, 게임에 넣음, 빌드 없음, 자동 시험 통과, 진우 플레이 확인 전, 깃허브에 올림)
+- 진우: "응, 다듬자", 사진을 보고 "이대로 넣어". 일지 `Docs/DevLog/2026-12-31_fp-hands.md`.
+- 네 캐릭터의 `SK_Courier_<X>_FPArms`만 바꿨다(1만 8천~2만 정점). 팔 살 = 작업 파일의 `OLD_HighPoly` 원본, 소매 = 지금 로우폴리.
+- **1인칭 팔은 이제 `scratch/ue_export/export_courier_fparms_smooth.py`로 만든다**(A는 `KEEP_RIG_NAME=1`) → `run_courier_smooth_fparms_editor.py`. 옛 `export_courier_fparms.py`를 다시 돌리면 각진 손으로 돌아간다.
+- 이전 파일: 에셋 `.wp-claude/backup/fparms_1231/`, FBX `scratch/ue_export/_pre_fphands_1231/`.
+- 화면 속도는 이전 팔과 같다(A, C에서 14.6~14.7ms). 걷기·달리기·던지기 중의 손은 안 봤다.
+- 시험 도구: `scratch/fphands/check.ps1`(빈손, 상자 들기, 속도), `preview.ps1`(저장하지 않고 새 팔 미리 보기).
+
+## 라운드별 동네: 매일 조금씩 꺼져 간다 (2026-12-31, Claude, 진우 허락으로 Claude가 빌드 1회(build40), 두 사람 자동 시험 통과, 진우 플레이 확인 전, 커밋 f1316a0)
 - 진우가 고른 것: 시안 "B 꺼져 가는 동네", "조금씩 매일". 일지 `Docs/DevLog/2026-12-31_round-look.md`.
 - `NeighborhoodGenerator`의 `Gloom`(0~1, 서버가 정해 복제) = (라운드 - `GloomStartRound` 2) / (`GloomFullRound` 9 - 2). 1이면 가로등 80% 꺼짐, 안개 0.07 → 0.17, 하늘빛 0.06 → 0.025, 켜진 창 10% → 2%. 값은 `Neighborhood|Round Look`.
 - 꺼질 가로등은 칸·번호·시드의 해시 순서로 정해서 모든 컴퓨터가 같다. 현관등은 안 꺼진다.
@@ -14,7 +22,7 @@
 - 남은 것: 7일차부터 걸어 다닐 만한지 진우가 해 보기. 화면 속도는 안 쟀다(등이 줄기만 한다).
 - 시험 도구: `.wp-claude/scratch/rounds/look.ps1`(빌드 없이 조명 시안), `days.ps1 -Days 2,3,5,7,9`(두 사람 비교와 사진). `-WPStartRound=9`로도 볼 수 있다.
 
-## 깨진 상자의 모습과 소리 (2026-12-31, Claude, 진우 허락으로 Claude가 빌드 3회(build37~39), 게임에 넣음, 자동 시험 통과, 진우 플레이 확인 전, 커밋 1ce8e54)
+## 깨진 상자의 모습과 소리 (2026-12-31, Claude, 진우 허락으로 Claude가 빌드 3회(build37~39), 게임에 넣음, 자동 시험 통과, 진우 플레이 확인 전, 커밋 9718f44)
 - 진우가 고른 것: 모습 = "뚜껑이 터지고 찌그러지는데, 내용물은 따로 없이", "2 중간". 소리 = "상자 소리 + 내용물 조금". 일지 `Docs/DevLog/2026-12-31_break-looks.md`.
 - **모형**: `SourceArt/package_box/build_package_box.py`(블렌더) → `run_package_box_editor.py` → `/Game/Packages/SM_PackageBox`, `SM_PackageBoxBroken`, `MI_PackageBox_*`. 택배 BP 7종의 `PackageMesh`가 `SM_PackageBox`다.
 - **`SM_PackageBox`는 엔진 네모와 똑같이 256cm이고 상자 충돌 하나여야 한다**: 손잡이, 선반 자리, 완충재, 물리가 모두 이 크기를 잰다. 가져오기 스크립트가 검사한다.
@@ -25,16 +33,16 @@
 - **소리**: 진우가 고른 것 = 상자 "1 콰직", 서류 "1 파라락 한 번", 꽃 "1 화분만", 인형 "1 달그락". `SourceArt/sfx/make_breaks.py`(진짜 상자 녹음 Freesound 327992, 215476, CC0)가 `SW_PaperBreak`, `SW_FlowerBreak`, `SW_ToyBreak`를 만들고, `run_game_sounds_editor.py`가 가져와 각 `DA_Package_*`의 `DamageFeedback`에 넣는다. 2인 녹음으로 소리 설정 50%·0%가 먹는 것까지 쟀다. `run_game_sounds_editor.py`는 소리 67개를 모두 다시 저장하니, 돌린 뒤 안 바뀐 `Content/Audio` 파일은 git으로 되돌린다.
 - 시험 도구: `.wp-claude/scratch/breaklook/boxshot.ps1`(2인, 깨짐·테이프·완충재), `final.ps1 -SkipImport`(소리 설정, 거울 가짜 상자, 탄산), `shelf2.ps1`(트럭 선반, 2인). 모두 창고 맵에서 `begin_delivery_phase`로 배달 중을 켜고 돈다. 이전 파일은 `.wp-claude/backup/box_1231/`.
 
-## 캐릭터 조끼가 깎인 것 (2026-12-30, Claude, 게임에 넣음, 진우 플레이 확인 전, 커밋 1ce8e54)
+## 캐릭터 조끼가 깎인 것 (2026-12-30, Claude, 게임에 넣음, 진우 플레이 확인 전, 커밋 9718f44)
 - 진우: "캐릭터가 좀 이상해진 것 같기는 한데?", "3인칭으로 봤을 때 말한건데?" 일지 `Docs/DevLog/2026-12-30_courier-vest.md`.
 - **원인**: 12-20 로우폴리의 `build_lp2.py` `vest_wrap`이 테두리에 걸친 칸을 버려서 앞섶·목둘레·아래 모서리가 최대 15cm 깎였다. A가 가장 심하고 B, C도 조금.
 - **고친 파일**(12-20 파일은 그대로 둠): `courier_a/Courier_A1_AnimSet_v07_vest.blend`(13,657정점), `courier_b/Courier_B_AnimSet_v07_vest.blend`(17,897), `courier_c/Courier_C_AnimSet_v13_vest.blend`(14,553). 조끼만 바뀌었다. 도구 `scratch/courier_vest/vest_fix.py`(`<출력> <한 면 정점 수>`), 비교 그림 `vest_cmp.py`, `vest_pose.py`.
 - 원본 겉면과의 거리는 평균 0.04~0.16cm, 최대 1.2cm.
 - **게임에 넣음** (진우: "바꿔야지"): `run_courier_vest_import_editor.py`가 A·B·C의 몸 메시만 바꾼다. 뼈대·동작·재질·물리 에셋은 그대로이고, 전과 다르면 저장하지 않는다. FBX는 `scratch/ue_export/_vest_1230/`(`ue_export/<X>`의 몸 FBX도 같은 것으로 바꿔 둠). 바꾸기 전 에셋과 FBX는 `.wp-claude/backup/vest_1230/`.
 - 확인: `-WPLookShot`으로 네 캐릭터 앞모습. D는 원래 이상 없음.
-- 1인칭 손도 12-20부터 각지고 엄지가 묻혀 보인다. 진우가 말한 것은 이게 아니어서 건드리지 않았다.
+- 1인칭 손도 12-20부터 각지고 엄지가 묻혀 보였다. 12-31에 고쳤다(위 항목).
 
-## 로딩 화면 (2026-12-30, Claude, 진우 허락으로 Claude가 빌드 5회(build32~36), 자동 시험 통과, 진우 플레이 확인 전, 커밋 1ce8e54)
+## 로딩 화면 (2026-12-30, Claude, 진우 허락으로 Claude가 빌드 5회(build32~36), 자동 시험 통과, 진우 플레이 확인 전, 커밋 9718f44)
 
 - 진우가 고른 것: 맵 이동 = C 밤길 트럭, 게임 시작 = A 송장 바코드.
 - 맵 이동: `UI/TravelLoadingScreen`(게임 인스턴스 서브시스템). `AWeirdPackagePlayerController::PreClientTravel`이나 `PreLoadMapWithContext`에서 켜지고, 새 맵이 다 준비되면 꺼진다(아래). 맵을 읽는 동안은 MoviePlayer가 같은 그림을 이어 그린다(PIE에서는 그동안 멈춰 보임). 미리 보기: `wp.LoadingScreen neighborhood|return|warehouse|menu|off`.
@@ -48,7 +56,7 @@
 - 화면 왼쪽 위에 잠깐 겹치는 "Preparing Shaders" 글씨는 에디터 실행 파일로 켤 때만 엔진이 쓰는 것이다.
 - 일지 `Docs/DevLog/2026-12-30_loading-screen.md`.
 
-## 출발할 때 참가자가 튕기던 것 (2026-12-30, Claude, 진우 허락으로 Claude가 빌드 2회(build30~31), 자동 시험 통과, 진우 플레이 확인 전, 커밋 1ce8e54)
+## 출발할 때 참가자가 튕기던 것 (2026-12-30, Claude, 진우 허락으로 Claude가 빌드 2회(build30~31), 자동 시험 통과, 진우 플레이 확인 전, 커밋 9718f44)
 - 진우가 고른 것: "출발할 때 끊김". 일지 `Docs/DevLog/2026-12-30_departure.md`.
 - **원인**: 엔진은 맵 이동 전 `ServerTravelPause` 4초를 `DeltaSeconds`로 센다. 방장이나 참가자가 4초 넘게 멈추면 참가자가 이동을 시작하기 전에 접속이 닫힌다.
 - **해결** `AWeirdPackageGameMode::ProcessServerTravel`: `NextSwitchCountdown`을 크게 잡아 두고, 참가자 접속(`CountGuestsStillHere`)이 모두 닫히면 0으로 만든다. 최소 4초(전과 같음), 최대 `GuestTravelWaitLimit` 20초. 한 프레임은 0.1초까지만 센다.
@@ -57,7 +65,7 @@
 - **시험**: `.wp-claude/scratch/cart/stall.ps1 -Stall '-WPStallHost=8'` 또는 `'-WPStallGuest=10'`, `-New 0/1`(하나에 1~2분). 이전 소스 `.wp-claude/backup/travel/`.
 - **남은 것**: 처음의 8.6초 멈춤이 왜 생겼는지는 모른다. 떨어진 컴퓨터끼리는 시험하지 않았다.
 
-## 깨짐 등급 (2026-12-30, Claude, 진우 허락으로 Claude가 빌드 2회(build28~29), 자동 시험 통과, 진우 플레이 확인 전, 커밋 1ce8e54)
+## 깨짐 등급 (2026-12-30, Claude, 진우 허락으로 Claude가 빌드 2회(build28~29), 자동 시험 통과, 진우 플레이 확인 전, 커밋 9718f44)
 - 진우: "나머지 애들도 깨지는 구조 좀 정론화해줘. 깨지기 쉬운 애들은 더 빡세게." 일지 `Docs/DevLog/2026-12-30_fragility.md`.
 - **등급** `EPackageFragility`(`UPackageDefinition::Fragility`, 기본 `Normal`). 보통 = 서류·꽃·인형, 깨지기 쉬움 = 유리·거울·탄산. 정의마다 있던 `DamageImpactSpeedThreshold`는 없앴다.
 - **숫자**는 `DeliveryPackage.h` 한 곳: `NormalBreakSpeed` 800, `FragileBreakSpeed` 650, `FragileThrownBreakSpeed` 150(던진 뒤 `FragileThrownWindow` 3초, 다시 집으면 끝, 완충재를 감으면 안 씀).
@@ -67,7 +75,7 @@
 - **남은 것**: 던진 탄산이 거의 늘 터지는 게 너무 센지. (서류·꽃·인형의 소리와 겉모습은 12-31에 넣었다.)
 - 시험 도구: `.wp-claude/scratch/cart/fragtest.ps1`(약 3분). 이전 소스와 설정은 `.wp-claude/backup/fragility/`.
 
-## 배달 판정 고치기 (2026-12-29, Claude, 진우 허락으로 Claude가 빌드 1회(build27), 자동 시험 통과, 진우 플레이 확인 전, 커밋 1ce8e54)
+## 배달 판정 고치기 (2026-12-29, Claude, 진우 허락으로 Claude가 빌드 1회(build27), 자동 시험 통과, 진우 플레이 확인 전, 커밋 9718f44)
 - 진우가 고른 것: "배달 판정 고치기". 일지 `Docs/DevLog/2026-12-29_delivery-check.md`.
 - **원인**: 상자 위에 사람이 서면 안 움직여도 `GetPhysicsLinearVelocity`에 한 프레임치 중력이 남는다(작은 상자 60장 13, 30장 27 cm/s). 기준 25 cm/s를 못 넘어 배달이 안 쳐졌다.
 - **해결**(`DeliveryDropoffZone::TryAcceptSettledPackages`): 속도 대신 자리로 본다. `RequiredSettleTime` 0.3초 동안 `MaximumSettleDrift` 3 cm 안에 있으면 배달. `MaximumAcceptanceSpeed`는 없앴다. **3 cm를 7 cm 넘게 키우지 말 것**: 위로 던진 상자가 꼭대기에서 쳐질 수 있다.
@@ -75,7 +83,7 @@
 - **서류 상자**(12-30, 진우: "덜 깨지게 바꾸기"): 파손 기준 300(기본값) → 800. 실측 24번 중 파손 22 → 4번. 기준은 그 뒤 등급으로 옮겼다(위 절).
 - 시험 도구: `.wp-claude/scratch/cart/drop.ps1`(값), `dropshot.ps1`(사진). 이전 소스는 `.wp-claude/backup/dropoff/`. `-nullrhi` 편집기에서 `spawn_actor_from_class`는 죽는다. PIE에서 `EnableCheats` 뒤 `summon`을 쓴다.
 
-## 손수레·매점 점검 (2026-12-27~28, Claude, 진우 허락으로 Claude가 빌드 8회(build19~26), 자동 시험 통과, 진우 플레이 확인 전, 커밋 1ce8e54)
+## 손수레·매점 점검 (2026-12-27~28, Claude, 진우 허락으로 Claude가 빌드 8회(build19~26), 자동 시험 통과, 진우 플레이 확인 전, 커밋 9718f44)
 - 진우가 고른 것: "손수레·매점 점검 (추천)". 일지 `Docs/DevLog/2026-12-27_hand-cart-shop.md`.
 - **주문**: 안 연 상자와 배달 중인 주문은 `SaveShopOrders` → GameInstance `ShopOrderItems` → 창고에서 `RestoreShopOrders`. `ResetRun`이면 지워진다.
 - **손수레 저장**: `SaveHandCarts`가 짐칸 안에 서 있는 손수레(`IsInCargoArea`)도 실은 것으로 센다.
@@ -169,7 +177,7 @@
 - 고친 것
   1. 서 있던 마지막 사람이 나가면 쓰러진 사람만 남아 판이 끝나지 않았다 → `AWeirdPackageGameState::CheckAllPlayersDowned`를 나갈 때도 부른다(`HandlePlayerLeft`, 다음 틱). 나간 사람이 투표 인원에 남던 것도 같이 고침.
   2. 방장이 나가거나 접속에 실패하면 참가자가 `GameDefaultMap`(창고)에 혼자 떨어졌다 → 메뉴로 보내고 이유를 보여 준다(`UWeirdPackageGameInstance::HandleMapLoaded`). 엔진이 기본 맵을 먼저 연 뒤 메뉴로 한 번 더 넘어간다.
-  3. `DebugStartRound`가 11로 커밋돼 있었다(4fb7e4f) → 0. 게임 오버 뒤에도 11라운드로 돌아갔다.
+  3. `DebugStartRound`가 11로 커밋돼 있었다(525fadb) → 0. 게임 오버 뒤에도 11라운드로 돌아갔다.
   4. 자동 시험의 트럭 운전: 새 창고 벽에 먼저 부딪혀 뛰어내리기가 시험되지 않았다 → 관성 주행 3초를 1초로.
 - 진우 결정
   - 메뉴에서 '방 만들기'는 항상 1라운드부터 새로(`StartNewRun`). 유니폼 색과 고른 캐릭터는 남는다.
@@ -229,7 +237,7 @@
 - 따로 발견했던 `throw_hit` 실패는 해결했다(위 항목).
 - 일지 `Docs/DevLog/2026-12-23_sound-effects.md`.
 
-## 정전 복도를 어둠으로 채움 (2026-12-23, Claude, 진우 요청으로 Claude가 빌드, 자동 촬영 완료, PIE 미확인, 커밋 2a566f2)
+## 정전 복도를 어둠으로 채움 (2026-12-23, Claude, 진우 요청으로 Claude가 빌드, 자동 촬영 완료, PIE 미확인, 커밋 d9538fa)
 - 진우: 밖에서 보면 검어서 반대편이 안 보이고, 안에서는 짧은 손전등 빛만 보여야 한다(공포게임처럼).
 - `AVillaCorridorHazards::BuildDarkness`(각 화면에서 로컬로 만듦):
   - 복도 크기 큐브에 `/Game/Villa/Materials/M_VillaDarkness`(`configure_villa_darkness_material.py`)를 씌운다. 시선이 큐브 안을 지난 거리로 까매진다(`BlackoutClearDistance` 120, `BlackoutDarkDistance` 450).
@@ -241,7 +249,7 @@
 - 남은 것: PIE(덫·구멍과 겹칠 때 피할 만한지, 멀티에서 남의 손전등).
 - 일지 `Docs/DevLog/2026-12-22_villa-lighting.md`.
 
-## 빌라 조명 구조 개편 (2026-12-22, Claude, 진우 요청으로 Claude가 빌드, 자동 촬영 완료, PIE 미확인, 커밋 2a566f2)
+## 빌라 조명 구조 개편 (2026-12-22, Claude, 진우 요청으로 Claude가 빌드, 자동 촬영 완료, PIE 미확인, 커밋 d9538fa)
 - 11-16에 정해 둔 개편이다(아래 "PIE 피드백 반영 2차"). 맵 조명(동네·빌라·창고)은 11-25에 이미 적용돼 있었다. 688줄의 "남은 것: 실제 맵 조명 적용"은 지난 기록이다.
 - 발견: 빌라 메시가 그림자를 안 만들었다(`SetCastShadow(false)`). 그래서 11-16의 "정전 옆 등 그림자 켜기"는 효과가 없었고, 정전은 노출 -1.5 후처리로만 어두웠다.
 - 고침(`AVillaModule`):
@@ -257,7 +265,7 @@
 - 남은 것: PIE(돌아다닐 때 프레임·그림자), 비교가 끝나면 옛 조명 코드 삭제, `L_Villa`에는 노출 고정 박스가 없음.
 - 일지 `Docs/DevLog/2026-12-22_villa-lighting.md`.
 
-## 캐릭터별 1인칭 카메라 높이 (2026-12-21, Claude, 진우 요청으로 Claude가 빌드, 자동 테스트 완료, PIE 미확인, 커밋 2a566f2)
+## 캐릭터별 1인칭 카메라 높이 (2026-12-21, Claude, 진우 요청으로 Claude가 빌드, 자동 테스트 완료, PIE 미확인, 커밋 d9538fa)
 - 눈 높이(Blender, `Eye_Dark` 가운데, 발에서): A 141.2, B 130.6, C 128.5, D 136.7cm. A의 카메라는 154cm(캡슐 +64)로 눈보다 13cm 위다. 다른 캐릭터도 같은 13cm 위로 맞췄다. 카메라는 B 143, C 141, D 149cm가 됐다.
 - `UCourierLookDefinition::CameraHeightOffset`(B −10.6, C −12.7, D −4.5, `configure_courier_look_camera.py` SUCCESS)을 추가했다. `ApplyCourierLook`가 카메라 상대 위치와 `BaseEyeHeight`를 옮긴다. 시험 인자는 `-WPCameraHeight=`, 조사 스크립트는 `audit_courier_camera.py`다.
 - 든 상자도 카메라를 따라 내려가서 들기가 좋아졌다. 3인칭 걷기 손 거리는 B 12.7→10.2, C 18.8→14.4, D 24.3→20.4cm이고, 팔 늘어남 최대는 1.30 이하 그대로다.
@@ -265,7 +273,7 @@
 - 남은 것: 카메라 앞뒤 위치는 A 그대로(캡슐 가운데)다. 직접 플레이 확인 전이다.
 - 일지 `Docs/DevLog/2026-12-21_courier-camera-height.md`.
 
-## 라운드 결과 영수증 + 캐릭터 바꾸기 치트 (2026-12-21, Claude, 진우 요청으로 Claude가 빌드 2회, 자동 테스트 완료, PIE 미확인, 커밋 2a566f2)
+## 라운드 결과 영수증 + 캐릭터 바꾸기 치트 (2026-12-21, Claude, 진우 요청으로 Claude가 빌드 2회, 자동 테스트 완료, PIE 미확인, 커밋 d9538fa)
 - 영수증(진우: 성공/실패와 평점 오르내림, 미배달 개수 또는 "미배달 없음"):
   - 판정 줄을 30pt로 키웠고 실패는 빨강(`UDeliveryPaperHUDWidget::ReceiptVerdict`).
   - 평점 줄은 `팀 평점 A → B (±C)`다. 실패면 "1.0 이하 실패"를 붙인다.
@@ -276,7 +284,7 @@
 - 평점 0 바닥(12-22, 진우 "0에서 멈추기", Claude 빌드): `CommitRoundRating`·`InitializeTeamRating`에서 `Max(0, …)`. `LastRoundRatingChange`는 실제 바뀐 양이다. 치트 테스트로 "2.5 → 0.0 (-2.5)", 도장 0.0을 확인했다.
 - 일지 `Docs/DevLog/2026-12-21_round-result.md`.
 
-## C 들기 손 거리 고침 + 캐릭터별 몸 앞면 (2026-12-21, Claude, 진우 요청으로 Claude가 빌드, 게임 확인 완료, 커밋 1f0d2df)
+## C 들기 손 거리 고침 + 캐릭터별 몸 앞면 (2026-12-21, Claude, 진우 요청으로 Claude가 빌드, 게임 확인 완료, 커밋 6e914d2)
 - 원인: 상자가 몸에 박히지 않게 하는 몸 앞면 표(`BodyFrontProfile`)가 C++에 A1 것(배 40cm) 하나뿐이었다. 그래서 B·C·D도 상자를 A 배 앞까지 밀어 들었다. 게다가 C는 팔이 28cm(A 62)인데 상자를 A 높이에, 손잡이는 상자 옆면 가운데에 잡았다.
 - 고침(C++): `UCourierLookDefinition`에 `CarryGripPullBack`(손잡이를 몸 쪽으로), `CarryHoldDrop`(상자 낮춤), `BodyFrontProfile`(비면 A 것). `ADeliveryPackage::GetHandGripWorldTransforms`에 `PullBack` 인자를 넣었다. 손 IK·손 닿는 거리·테스트 측정은 `AWeirdPackageCharacter::GetCarryGripWorldTransforms` 하나로 통일했다. 시험용 인자 `-WPCarryGripBack= -WPCarryHoldDrop= -WPCarryReach= -WPCarryPivot= -WPCarryA1Front`.
 - 데이터: `Content/Python/data/courier_body_front.json`(Blender로 잰 A·B·C·D 몸 앞면, `scratch/carry/body_front.py`, `make_profiles.py`). `configure_courier_look_carry.py`가 B·C·D DA에 넣는다. C 값: 손 닿는 거리 34, 회전 중심 30, 당김 16, 낮춤 32(진우가 시안 2를 고름). SUCCESS. 이전 DA는 `E:\unreal\.wp-claude\backup\look_1221`.
@@ -286,7 +294,7 @@
 - 남은 것: C 1인칭 28cm(1인칭 팔은 2배 늘어남), C 잡은 직후 서 있을 때 39cm.
 - 일지 `Docs/DevLog/2026-12-21_courier-carry-hands.md`.
 
-## 넘어질 때 바닥 잠김 고침 (2026-12-20, Claude, 진우 요청으로 Claude가 빌드, 게임 확인 완료, 커밋 0639c2f)
+## 넘어질 때 바닥 잠김 고침 (2026-12-20, Claude, 진우 요청으로 Claude가 빌드, 게임 확인 완료, 커밋 e9b549d)
 - 원인: 네 캐릭터 뼈대 맨 위 뼈(B·C·D `root`, A `A1_Rig`)에 100배 크기가 있다. 엔진 `PerformBlendPhysicsBones`가 그 크기로 두 번 나눠서, 래그돌 중 보이는 몸이 물리 몸체보다 골반 높이만큼 발 쪽으로 밀려 그려졌다(바닥 아래로 들어가 보임, 일어날 때도 그 자세에서 시작). 물리 몸체 자체는 바닥 위였다.
 - 고침: 맨 위 뼈에 충돌 없는 작은 몸체(구 3cm, 1kg)를 골반에 완전 고정(`UCourierEditorTools::AddRagdollRootAnchor`, `configure_courier_ragdoll_root_anchor.py`). PA 4개 적용, 이전은 `E:\unreal\.wp-claude\backup\pa_1220`. PA 생성 스크립트 두 개도 끝에 붙인다.
 - 확인: `-WPRagdollProbe`(골반 뼈·몸체 높이 기록) + 쇼케이스 4명. 뼈-몸체 차이 0.1~0.2cm(전 45~62cm), 누운 몸·일어나기 모두 바닥 위. 쇼케이스 카메라는 벽에 막히면 다른 쪽에서 찍는다.
@@ -464,7 +472,7 @@
 - 수정 (**빌드 대기**): 상자를 든 채 빌라 입구를 못 쓰던 문제. 원인은 캐릭터가 들고 있을 때 상호작용 대상을 아예 안 찾고 E = 내려놓기였던 것(포탈 자체는 `TeleportWithHeldPackage`로 들고 이동 지원). `IInteractable::CanInteractWhileCarrying`(기본 false) 추가, `AVillaEntrancePortal`만 true. 들고 있을 땐 이 값이 true인 대상만 포커스(시선 트레이스에서 든 상자 제외), E 우선순위: 선반 슬롯 > 들고 쓸 수 있는 대상 > 내려놓기. 서버 `ServerInteractWithActor`도 같은 조건 검사.
 - 실제 배송 맵이 생기면: `BP_DeliveryGameMode`의 `DeliveryMap`만 바꾸고, 새 맵에 `DeliveryTruckArrivalAnchor`(바닥 높이, 트럭+경사로 공간)와 종료 존을 두면 된다.
 
-- ①② 사용자 PIE 확인 완료, 커밋 `cc7ad74` 푸시 (2026-11-05).
+- ①② 사용자 PIE 확인 완료, 커밋 `bd45e48` 푸시 (2026-11-05).
 
 ### 빌라 절차적 생성 점검 (2026-11-05, 코드 읽기 + 에디터에서 시드 1~100 생성)
 - 결과: **100/100 성공**, 모듈 28~40개(평균 32), 층 2~3, 배달 존 23~27개(실주소 6 + 가짜 호수). 내부는 x=200000에 생성되고 범위 약 232m × 279m, 높이 ~12.5m. 맵의 다른 물체와 겹침 없음.
@@ -900,7 +908,7 @@
   - 테스트: `cli_exit_ragdoll`에 트럭 속도·시간·구르기 끝, 호스트 하차 영상 `rag_exit_###`. 테스트 트럭 하차 속도가 133~454로 들쭉날쭉(정해진 시간만 가속), 두 번은 300 미만이라 레그돌이 안 났다.
   - ffmpeg: `E:\unreal\.wp-claude\tools\ffmpeg\extract\ffmpeg-9.1-essentials_build\bin\ffmpeg.exe`(진우 승인).
   - 개발 일지: `Docs/DevLog/2026-11-24_gait-sway-ragdoll.md`.
-  - 진우(결과 영상 보고): "훨씬 낫긴 하다 … 여기까지만 해 놓고 넘어가자." (17차 결과는 커밋 `3b077d2`로 푸시)
+  - 진우(결과 영상 보고): "훨씬 낫긴 하다 … 여기까지만 해 놓고 넘어가자." (17차 결과는 커밋 `5f0b032`로 푸시)
 - **18차 (2026-11-24, 1인칭 손 재측정·대형 상자 손 위치, 빌드·자동 테스트·기본값 확인, PIE 미확인, 커밋 안 함)**:
   - "손 4~6cm 모자람"은 `hand_to_grip`(손목~그립, 오프셋 섞임) 탓이었다. 손바닥~상자 면 1.2~5.0cm로 진우가 그대로 두기로 했다.
   - 대형 "팔이 상자로 들어감": 팔은 상자 밖(1.5cm 이상)이고, 화면보다 넓은 상자 옆면을 잡은 손이 화면 끝에서 잘려 보였다. 어깨 40·46, 앞면 잡기(반려, 코드 삭제)를 거쳐 대형만 `FirstPersonGripBelowEyeBySize` Z 60(v2b)으로 정했다.
@@ -911,10 +919,10 @@
 - **20차 (2026-11-24, 3인칭 들기 사진 카메라, 진우 지시로 Claude가 빌드 2회, 커밋 안 함)**: "왼쪽 뒤에서 찍힘"은 버그가 아니었다(로그상 보는 방향·몸통·메시·상자 방향 모두 같음, 70°가 거의 옆). 기준을 보는 방향으로 바꾸고 방향 로그(`SRV shot facing`)와 `-WPTpYaw=`를 넣었다. 35°는 상자가 얼굴·손을 가려 진우가 70°로 되돌리게 했다(되돌림은 다음 빌드부터). 개발 일지 `Docs/DevLog/2026-11-24_tp-shot-camera.md`.
 - **21차 (2026-11-24, body_profile 이동, 커밋 안 함)**: `body_profile.json`을 scratch에서 `Content/Python/data/`로 복사(SHA-1 같음), `courier_anim_lib.load_body_profile` 기본 경로를 거기로. `verify_body_profile.py`로 새 경로·대기 팔 몸 밖(0.00cm) 확인. 개발 일지 `Docs/DevLog/2026-11-24_body-profile-move.md`.
 - **22차 (2026-11-24, 동시 집기 테스트, 진우 지시로 Claude가 빌드 2회, 커밋 안 함)**: 2라운드(클라 먼저)를 늘 호스트가 이기던 원인은 시합 직전 넘어짐 레그돌로 클라가 약 2m 굴러가 집기 한도(225cm) 밖 270cm에 있던 것(`CONTEST_CHECK` 진단 로그로 확인). 일어선 뒤 제자리로 되돌림(`bContestRespot`), 시합 일정 +2초(서버·클라), 판정 `first_asker_wins` 추가. 2회 모두 2라운드 클라 승. 개발 일지 `Docs/DevLog/2026-11-24_contest-grab-test.md`.
-- **23차 (2026-11-24, 빌라 호수·층 규칙, 진우 지시로 Claude가 빌드, DA 수정, 커밋 안 함)**: 진우 결정 "기본 일치 + 가끔 어긋남, 어느 층이든". `FDeliveryWorldBand`·`UVillaGenerationDefinition`에 `MisplacedUnitChance`, `AssignDeliveryAddresses`에서 주문마다 확률로 다른 층 문(0이면 난수 안 씀, 예전과 동일). `DA_Round_Test` 구간 0/0.15/0.30…(`configure_misplaced_unit_chance.py`). 검증 `verify_villa_misplaced_units.py`: 0→0/270, 0.3→67/270, 1→270/270, 디코이 0, 결정론 0; 기존 determinism 60/0, door_capacity 실패 0. 실제 경로는 `-WPStartRound=5`(GameMode 명령줄, 새로 추가) 자동 테스트 2회로 확인: 마지막 배치 기준 4/9, 0/8 다른 층(합 24%), 배송 4/4·3/3, 복귀 후 라운드 6. 커밋 `085db0b` 푸시. 개발 일지 `Docs/DevLog/2026-11-24_villa-unit-floor-rule.md`.
+- **23차 (2026-11-24, 빌라 호수·층 규칙, 진우 지시로 Claude가 빌드, DA 수정, 커밋 안 함)**: 진우 결정 "기본 일치 + 가끔 어긋남, 어느 층이든". `FDeliveryWorldBand`·`UVillaGenerationDefinition`에 `MisplacedUnitChance`, `AssignDeliveryAddresses`에서 주문마다 확률로 다른 층 문(0이면 난수 안 씀, 예전과 동일). `DA_Round_Test` 구간 0/0.15/0.30…(`configure_misplaced_unit_chance.py`). 검증 `verify_villa_misplaced_units.py`: 0→0/270, 0.3→67/270, 1→270/270, 디코이 0, 결정론 0; 기존 determinism 60/0, door_capacity 실패 0. 실제 경로는 `-WPStartRound=5`(GameMode 명령줄, 새로 추가) 자동 테스트 2회로 확인: 마지막 배치 기준 4/9, 0/8 다른 층(합 24%), 배송 4/4·3/3, 복귀 후 라운드 6. 커밋 `a223ebc` 푸시. 개발 일지 `Docs/DevLog/2026-11-24_villa-unit-floor-rule.md`.
 - **24차 (2026-11-24, PIE 미확인 항목 정리, 문서만)**: `Docs/Claude/PIE_CHECKLIST.md`. 진우 확인이 기록된 것은 빼고 영역별(캐릭터·빌라·동네·뒤쪽 라운드·2인)로 묶음. **발견: 걷기·달리기 300/500으로 바꾼 뒤 방해 값을 다시 맞추지 않음**. 잔디깎이 400/540/660(달리기보다 빠름), 바닥 함정 520~600cm(점프로 못 넘을 수 있음), 경비견 280/340. 고칠지는 PIE 뒤 진우 결정.
 - **25차 (2026-11-24, 바닥 함정 길이, 진우 지시로 Claude가 빌드, 커밋 안 함)**: 진우 "바닥 함정 길이만, 나머지 둘(잔디깎이·경비견)은 괜찮아". 점프 0.86초(420/중력 1), 넘는 구멍 걸어서 약 325·달려서 약 500cm(`audit_jump_and_trap_lengths.py`). `FloorTrapLengthByLevel` 520/560/600 → 340/365/395. `verify_villa_hazards.py` `JUMP_REACH` 780 → 500, `WALK_JUMP_REACH` 325 추가. BP·맵 2곳 새 값 확인, 방해 검증 오류 0. 개발 일지 `Docs/DevLog/2026-11-24_floor-trap-length.md`.
-- **26차 (2026-11-24, 진우 PIE 피드백 1, 빌드 3회(Claude 1·진우 2), 커밋 안 함)**: 걸음 좌우 기울기만 50%(`ROLL_SHARE`, 클립 16개 재생성). 팔 내림 `IdleArmLower` 6 → -4(음수가 몸 쪽, 6은 실제로 바깥이었음), 대기·걷기·달리기 모두(들기·1인칭 제외). 남이 든 택배 잡기 표시 제거(`UpdatePackageFocus`). 들기 힘: 따라오기 15→40, 속도 1500→4000, 가속 6000→60000, 회전 12→30/80→600, 목표 전송 30→60Hz(닿을 때 힘 제한 그대로). 빠른 회전 지연 199→14~31cm(서버 196→8~51). 구르기 몸통만 구동은 진우 반려 → 몸 전체로 되돌림. 테스트: `carry_flick`, `-WPOldCarryDrive`, `-WPIdleArm=`. 개발 일지 `Docs/DevLog/2026-11-24_pie-feedback-1.md`. 상자 맞음 구르기 적용 여부, 경사·계단 구르기, 테스트 트럭 속도 고정은 미정으로 남김. 이어서 팔 -4° 게임 속 영상용 `-WPAnimShowcase`(자동 테스트, 호스트가 1/4 속도로 촬영, 상자는 클라이언트가 돌아와 멈추면 앞에 놓음)와 `scratch/run_showcase.ps1` 추가. 3번 찍어 대기·걷기·달리기·들고 걷기·들고 달리기 영상 완성(빌드는 진우 2회). 커밋 9c0d77e.
+- **26차 (2026-11-24, 진우 PIE 피드백 1, 빌드 3회(Claude 1·진우 2), 커밋 안 함)**: 걸음 좌우 기울기만 50%(`ROLL_SHARE`, 클립 16개 재생성). 팔 내림 `IdleArmLower` 6 → -4(음수가 몸 쪽, 6은 실제로 바깥이었음), 대기·걷기·달리기 모두(들기·1인칭 제외). 남이 든 택배 잡기 표시 제거(`UpdatePackageFocus`). 들기 힘: 따라오기 15→40, 속도 1500→4000, 가속 6000→60000, 회전 12→30/80→600, 목표 전송 30→60Hz(닿을 때 힘 제한 그대로). 빠른 회전 지연 199→14~31cm(서버 196→8~51). 구르기 몸통만 구동은 진우 반려 → 몸 전체로 되돌림. 테스트: `carry_flick`, `-WPOldCarryDrive`, `-WPIdleArm=`. 개발 일지 `Docs/DevLog/2026-11-24_pie-feedback-1.md`. 상자 맞음 구르기 적용 여부, 경사·계단 구르기, 테스트 트럭 속도 고정은 미정으로 남김. 이어서 팔 -4° 게임 속 영상용 `-WPAnimShowcase`(자동 테스트, 호스트가 1/4 속도로 촬영, 상자는 클라이언트가 돌아와 멈추면 앞에 놓음)와 `scratch/run_showcase.ps1` 추가. 3번 찍어 대기·걷기·달리기·들고 걷기·들고 달리기 영상 완성(빌드는 진우 2회). 커밋 6d6523a.
 - **27차 (2026-11-25, 빠른 회전 때 상자가 나중에 혼자 돎, 빌드 3회(Claude), 커밋 안 함)**: 진우 PIE "상자 자체가 돌아버린다"(잡기 표시는 "안 뜬다. 좋다"). 원인: 회전 구동 속도 상한 720°/s라 빠른 휘두르기에 방향이 뒤처지고 멈춘 뒤 따라잡음. `HeldPackageRotationRate` 30→60, 회전 속도 상한 4π→12π. 대형 2회: 멈춘 뒤 남는 각도 3~12°→0°. 몸 회전 속도 미리 더하기(+다듬기)는 더 나빠서 버림(코드 지움). 테스트: `carry_flick`이 목표 방향 기준 `max_turn_behind`, `turn_left_at_stop`, 서버 `max_turn_behind`; `-WPCarryTurnRate=`, `-WPFlickFrames`(호스트 1/4 속도, 1인칭 0.1초마다). 개발 일지 `2026-11-25_carry-flick-turn.md`. PIE로 볼 것: 실제 마우스 느낌, 벽에 대고 돌릴 때 뻣뻣함, 2인 서버 쪽 어긋남.
 - **28차 (2026-11-25, 드림코어 룩 조사, 코드 변경 없음)**: 진우 "이제 맵 때깔 좀 맞추자… 드림코어 느낌 보고 학습해봐". Steam 게임 7개(Dreamcore, Rabbit Hole, POOLS, Millennium Dream 등)와 YouTube 영상 2개를 보고 `Docs/Claude/DREAMCORE_LOOK.md`에 정리(정의, 빛·색·공간·소품·효과, 작품별 메모, 맵별 후보). 다음: 지금 맵 기준 사진 → 룩 미리보기 2~3개 → 진우 선택. 진우 요청: **선택지를 줄 때는 사진을 몇 장씩 붙여서**. 결정: 밖은 B(바랜 파스텔)지만 새벽 어둠 + 주황 가로등·안개, 실내(빌라·창고)는 D(형광등·타일·꽃무늬 벽지·긴 복도), 눈·문구 가끔. 추가 결정:
   - 동네는 미국식 교외(똑같은 집 반복)
@@ -968,14 +976,14 @@
     - 고침: 배치 해시와 0.5초 지연 한 번 심기(빌드 전).
   - 옵션: 자동 테스트 `-WPGrassPerf`, `-WPNoGrass`, `-WPGrassSpacing=` 등. 측정 스크립트 `scratch/run_grass_perf.ps1`.
   - 쓰지 않는 `M_NeighborhoodMeadow` 삭제.
-  - 커밋 전에 할 일: `Docs/ThirdPartyCredits.md`에 Cozy Nature(ATRV Studio, Fab 무료) 추가. (했음, 커밋 d5d12a9)
+  - 커밋 전에 할 일: `Docs/ThirdPartyCredits.md`에 Cozy Nature(ATRV Studio, Fab 무료) 추가. (했음, 커밋 0f2a19b)
 
-  맵 적용(진우 "좋아, 맵에 적용", 커밋 d5d12a9 뒤):
+  맵 적용(진우 "좋아, 맵에 적용", 커밋 0f2a19b 뒤):
   - 생성기 가로등·현관등(`bNightLights`, 끄는 옵션 `-WPNoNightLights`, `-WPNoLampGlow`, `-WPLampGlowRadius=`).
   - 빌라 천장등(색, ×3, ×1.6)과 실내 단색(`bInteriorColors`).
   - 맵 `L_Neighborhood` 새벽 조명·안개·PPV(`configure_neighborhood_dawn_look.py`).
   - 사양: 다 켜고 10.5ms(풀만 9.2ms). 측정 스크립트 `scratch/run_light_perf.ps1`.
-  - 커밋 b28ac16 푸시(맵, VillaModule 실내색, 조명 옵션).
+  - 커밋 cc29ded 푸시(맵, VillaModule 실내색, 조명 옵션).
   - 남은 것: 라운드별 변화, 빌라 겉모습(타워) 안쪽 입구 연결 확인, PIE로 실제 플레이 느낌.
 
   창고 실내(진우가 사진 보고 **B 바랜 사무 창고** → "그대로 맵에 적용", 개발 일지 `2026-11-25_warehouse-interior.md`):
@@ -1011,7 +1019,7 @@
   - 실제 게임이 미리보기 캡처보다 약 3스톱 밝다. 창고 노출을 -4로 바꿨다. **동네도 실제 게임 밝기 확인 필요.**
   - 빌드 뒤 확인: 디버그 끄기, 도장, 스티커, 배달 맵 스크린샷. 영수증 중복 줄은 `RoundResultBodyText`로 고침(빌드·확인 완료).
   - 동네 노출: 진우가 -2를 골라서 거리 EV 2 → 0, 빌라 실내 3 → 1(`configure_neighborhood_dawn_look.py`). `-WPExposureSweep`은 시야·타이밍 문제로 아직 못 씀.
-  - 커밋 9b6aa79 푸시.
+  - 커밋 85eef47 푸시.
 
   메인 메뉴(2026-11-26, 개발 일지 `2026-11-26_main-menu.md`):
   - **시작 맵**: 진우 요청으로 `GameDefaultMap`을 다시 창고(DeliveryTestMap)로 돌렸다. 메인 메뉴는 "메뉴로 나가기"나 L_MainMenu를 직접 열어서 쓴다.
@@ -1029,14 +1037,14 @@
     - 닉네임: 참가자는 엔진이 `GetNickname()`(컴퓨터 ID)으로 덮어써서 `UWeirdPackageLocalPlayer`를 만들었다(LocalPlayerClassName). 빌드 뒤 참가자가 Courier01로 들어오는 것을 확인했다.
     - 남은 것: 키 바꾸기, 실제 마우스로 눌러 보기, 적용한 값이 실제로 바뀌는지.
   - 남은 것: 실패 메시지 화면 확인, 패키징 쿡 목록, 외부 접속 포트 포워딩(나중에 Steam).
-  - 커밋 f7c62fa 푸시.
+  - 커밋 c6c587d 푸시.
 
   배송 일지·마감 확인 창(2026-11-26, 개발 일지 `2026-11-26_paper-journal.md`):
   - 진우가 A 클립보드 장부를 골랐다.
   - `UDeliveryJournalWidget`·`UDeliveryJournalEntryWidget`·`UDeliveryRoundEndConfirmationWidget`가 WBP 없이 코드로 그린다.
   - 공용 부품은 `PaperWidgetStyle.h`에 있다.
   - BP 전환은 `configure_paper_journal.py`가 한다.
-  - `-WPJournalShot`으로 찍었고, 자동 테스트도 통과했다. 커밋 8bbe32b 푸시.
+  - `-WPJournalShot`으로 찍었고, 자동 테스트도 통과했다. 커밋 9f2ce20 푸시.
   - **진우(2026-11-26): 지금까지 만든 UI(HUD, 메뉴, 설정, 일시정지, 일지)는 프로토타입이다. 나중에 다시 손본다.**
 
   상점 1단계(2026-11-27, 설계 `Docs/Claude/SHOP_DESIGN.md`, 개발 일지 `2026-11-27_shop.md`):
@@ -1459,7 +1467,7 @@
   - 배달 완료된 택배는 일부러 안 건드림(배달 판정 되돌리기 없음).
 
 ### 마당 방해 ⑤ 인체감지등 (문 숨김 방식으로 수정·빌드 완료, PIE 확인됨, 커밋 안 함, 2026-11-11)
-- 2~4번 방해(문패·택배함·대문)는 커밋 `ac7c7ad`로 푸시됨. 1차 빌드 실패: 람다가 static `CubeMesh`를 캡처 → 캡처 제거.
+- 2~4번 방해(문패·택배함·대문)는 커밋 `c2ec3db`로 푸시됨. 1차 빌드 실패: 람다가 static `CubeMesh`를 캡처 → 캡처 제거.
 - `Gameplay/Neighborhood/MotionLightHazard.h/.cpp` `AMotionLightHazard`(AYardHazard), C++ 블록아웃:
   - 서버 BeginPlay에서 집 앞벽 가운데(마당 X = `HouseFrontOffset`)로 이동. 현관 위 등(LampHousing) + 스포트라이트(그림자 끔).
   - 마당 안 + 등에서 `DetectDistance`(800) 안의 플레이어가 `MoveSpeedThreshold`(20) 넘게 움직이면 켜짐.
@@ -1510,7 +1518,7 @@
 - 구간 가중치는 이미 들어 있음(R1-2: 개 1.0 / 문패 0.5 → 방해가 나오면 1/3 확률로 문패).
 - 확인할 것: 도로에서 가짜 번호가 보이는지, 가까이 가서 보면 진짜로 바뀌는지, 보고 있는 동안은 안 바뀌는지, 클라이언트도 같은 번호인지.
 
-### 번지·호수 명패 (빌드·PIE 확인 완료, 커밋 `cfd52a7`, 2026-11-10)
+### 번지·호수 명패 (빌드·PIE 확인 완료, 커밋 `ef78b3f`, 2026-11-10)
 - 배경: TextRender 기본 폰트(RobotoDistanceField)에 한글이 없어 "번지/호/빌라"가 깨짐. 한글 오프라인 폰트를 만들어 봤으나
   기본 텍스트 머티리얼이 디스턴스 필드용이라 일반 페이지(RGB 전부 흰색)는 글자가 꽉 찬 사각형으로 나옴. 진우 결정으로 폰트 방식은 버리고
   **명패 위에 숫자만** 적는 방식으로 변경(폰트 에셋·스크립트 삭제).
@@ -1528,7 +1536,7 @@
 - 번지판 판(파랑·흰 테두리)이 안 보이고 숫자만 떠 있던 버그: `AddressPlateMesh`/`AddressPlateFrameMesh`에 큐브 메시를 안 넣었음 → 생성자 큐브 목록에 추가. PIE 확인됨.
 - 조사 스크립트: `audit_villa_door_surfaces.py`(모듈별 문 슬롯·DoorZoneDistance 출력).
 
-### 동네 생성기 커밋 `be4aa9e` 푸시 (2026-11-10)
+### 동네 생성기 커밋 `e3c7c8c` 푸시 (2026-11-10)
 - 입력 모드 복원·질량 경고 수정: 사용자 PIE 확인 완료(경고 없음, 복귀 후 정상 입력).
 - 남은 것: ~~한글 폰트~~(명패 방식으로 해결), 마당 방해 나머지 7종, 결과 화면 복귀 버튼(WBP), 빌라 문 메시.
 
@@ -1578,7 +1586,7 @@
 
 ---
 
-## 최근 완료: 트럭 짐칸·선반·운전석 칸 (2026-11-04, 커밋 `3204571` 푸시)
+## 최근 완료: 트럭 짐칸·선반·운전석 칸 (2026-11-04, 커밋 `ae81959` 푸시)
 
 사용자 판단: 차량은 거의 끝. 아래는 참고 기록. PIE 확인 항목은 남아 있으면 이어서 볼 것.
 
@@ -1686,7 +1694,7 @@
 
 ### 2026-11-03
 - **트럭 루트 본**: FBX 루트 본 roll 90 / scale 100 때문에 Chaos 서스펜션이 옆을 향해 WheelLoad 0N → 넘어짐. UE 에셋에서 identity로 리셋해 해결 (사용자 PIE 확인). 이후 1.25배 작업에서 블렌더 빌드 자체를 고쳐 근본 해결.
-- 감속(IdleBrakeInput), 하차 후 주차, 좌석별 하차 지점, 핸드브레이크 스페이스. 커밋 `f283f03` 푸시.
+- 감속(IdleBrakeInput), 하차 후 주차, 좌석별 하차 지점, 핸드브레이크 스페이스. 커밋 `631bb7b` 푸시.
 - Git 도입: GitHub private 저장소, `.gitignore`, 첫 커밋.
 - **트럭 #1**: 운전자가 접속을 끊으면 트럭이 삭제되던 문제 수정.
   `AWeirdPackagePlayerController::PawnLeavingGame()`에서 트럭 좌석을 먼저 해제한다 (`ADeliveryTruck::ReleaseOccupantForLeavingController`). 운전자 캐릭터는 지우고 트럭은 남긴다.

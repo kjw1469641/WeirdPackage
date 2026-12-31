@@ -118,7 +118,7 @@
 
 ## 4. 지금 상태 (2026-11-22)
 
-- 마지막 커밋: `16957da` (2026-11-18, "2인 멀티 자동 테스트 추가, 테스트로 찾은 버그 수정"). 그 뒤 작업은 **전부 미커밋**.
+- 마지막 커밋: `9f363ae` (2026-11-18, "2인 멀티 자동 테스트 추가, 테스트로 찾은 버그 수정"). 그 뒤 작업은 **전부 미커밋**.
 - 미커밋 변경(수정): `.gitignore`, `Content/Character/BP_DeliveryCharacter.uasset`, `Docs/Claude/WORKLOG.md`, `Scripts/run_autotest.ps1`, `Core/WeirdPackageAutoTest.cpp/.h`, `Gameplay/DeliveryPackage.cpp/.h`, `Gameplay/Vehicles/DeliveryTruck.cpp`, `Gameplay/Villa/VillaCorridorHazards.cpp/.h`, `Player/WeirdPackageCharacter.cpp/.h`, `WeirdPackage.Build.cs`.
 - 미추적(새 파일): `Content/Character/CourierA1/`(새 캐릭터 메시·애니·머티리얼), `Player/CourierAnimInstance.cpp/.h`, `Player/CourierEditorTools.cpp/.h`, `Content/Python/`의 courier·fp 관련 스크립트 다수, `Docs/Claude/images/`, `Docs/Claude/HANDOFF.md`(이 문서). `Content/Python/__pycache__/`는 올리지 말 것.
 - 마지막 빌드: 성공(2026-11-22, 15차 코드). 마지막 자동 테스트: 소·중·대 모두 통과, 배송 2/2.

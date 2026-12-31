@@ -93,6 +93,7 @@
 - 푸시 토큰은 `E:\unreal\.wp-git\token.txt`에 있다. **절대 출력하거나 커밋하지 않는다.** 푸시할 때만 URL에 넣는다:
   `git -c credential.helper= push "https://x-access-token:<TOKEN>@github.com/kjw1469641/WeirdPackage.git" main`
 - 사용자가 "올려줘"라고 하면: 변경 내용을 보고 한국어 커밋 메시지(요약 한 줄 + 항목)를 써서 커밋하고 푸시한다.
+- **커밋은 진우 이름으로만 남긴다** (2026-12-31 진우). `Co-Authored-By: Claude` 줄을 넣지 않는다. 이메일은 계정 번호가 붙은 `147119421+kjw1469641@users.noreply.github.com`(저장소 설정에 있음).
 - **에셋을 크게 바꾸는 스크립트를 돌리기 전에는 먼저 커밋한다.** 되돌릴 수 있게.
 - `.gitignore`는 Binaries, Intermediate, Saved, DerivedDataCache, IDE 파일을 제외한다.
 - `E:\unreal\.wp-git\push.bat`, `run_unreal.bat`은 Cowork 시절 수동 실행용이다. Code 세션에서는 직접 명령을 쓴다.

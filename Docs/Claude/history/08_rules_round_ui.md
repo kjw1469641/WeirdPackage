@@ -110,7 +110,7 @@ CLAUDE.md, 초기 조사 결과, 코드 기본값으로 다시 맞춘 11-03 무�
 
 ### 3-4. 빌라 주소를 "N번지 M호"로 (11-10)
 - 진우: "택배에 써 있는 배달 주소는 빌라같은 경우에는 몇 번지 몇 호 이렇게 나와야 하니까."
-- 결과: `BuildRoundHouseAddresses`가 빌라 번지(`RoundVillaNumber`)를 먼저 뽑는다. 빌라 라벨은 `MakeVillaUnitAddress`로 "{번지}번지 {호}호"가 된다(번지가 없으면 "{호}호"). 미끼 문과 쓰지 않는 라벨도 같은 형식이다. 커밋 `cfd52a7`.
+- 결과: `BuildRoundHouseAddresses`가 빌라 번지(`RoundVillaNumber`)를 먼저 뽑는다. 빌라 라벨은 `MakeVillaUnitAddress`로 "{번지}번지 {호}호"가 된다(번지가 없으면 "{호}호"). 미끼 문과 쓰지 않는 라벨도 같은 형식이다. 커밋 `ef78b3f`.
 
 ### 3-5. 주문 18개와 가짜 배송지 (11-13, 5장과 연결)
 - 18개 주문을 위해 바꾼 데이터(`configure_round_definition.py`, 백업 `scratch\backup_difficulty\`):
@@ -148,7 +148,7 @@ CLAUDE.md, 초기 조사 결과, 코드 기본값으로 다시 맞춘 11-03 무�
 
 ### 4-1. 출발 판정을 트럭 슬롯으로 (11-04~05, 트럭 문서와 겹침)
 - 진우: "넘어가기 전에 지금 트럭 선반에 실린게 TruckCargoZone 처럼 출발 판정 + 맵 이동 이런거 다 되는거야?" 이어서 "너 말대로 두 개 있을 이유가 없다." → `TruckCargoZone`을 지우고 슬롯 기준(`BeginDispatchFromTruck`, `FDispatchPackageSnapshot::CargoSlotIndex`)으로 바꿨다. 터미널은 "필수 상자 N개 부족" → "출발 [E]".
-- 진우 PIE(11-05): 창고 → 출발 → 빌라 도착, 트럭과 슬롯 복원 정상. 커밋 `cc7ad74`.
+- 진우 PIE(11-05): 창고 → 출발 → 빌라 도착, 트럭과 슬롯 복원 정상. 커밋 `bd45e48`.
 
 ### 4-2. 배송 맵을 동네로 바꾸고, 종료 존을 트럭 옆으로 (11-10)
 - `configure_neighborhood_delivery_map.py`: `BP_DeliveryGameMode.DeliveryMap` = `L_Neighborhood`. 라운드 종료 존이 트럭 뒤 경사로 자리에 있어서 트럭 옆 (-200,-450,100)으로 옮겼다.
@@ -167,7 +167,7 @@ CLAUDE.md, 초기 조사 결과, 코드 기본값으로 다시 맞춘 11-03 무�
 - 진우: "라운드 넘어갈 때 이 인풋 모드 다시 바꿔야 할 것 같은데? 일반 3인친 인풋으로다가?"
 - 원인: 결과 화면의 UI 입력 모드와 커서가 서버 트래블 뒤에도 남아 있었다.
 - 수정: `PlayerController::BeginPlay`(로컬)에서 `FInputModeGameOnly` + 커서 숨김.
-- 진우: "어어 지금은 아주 잘 돼. 경고도 안 뜨고" → 커밋 `be4aa9e`(동네 생성기 전체와 같이 올림).
+- 진우: "어어 지금은 아주 잘 돼. 경고도 안 뜨고" → 커밋 `e3c7c8c`(동네 생성기 전체와 같이 올림).
 
 ### 4-5. 라운드 재시작 시 클라이언트가 끊김 (11-13, 멀티 문서와 겹침)
 - 멀티 점검을 준비하다 `RestartCurrentRound`를 `ServerTravel`로 바꿨다. 자세한 건 `MULTI_TEST.md`와 멀티 문서에 있다.
@@ -237,7 +237,7 @@ CLAUDE.md, 초기 조사 결과, 코드 기본값으로 다시 맞춘 11-03 무�
   - **평소엔 0.** 테스트가 끝나면 돌려 놓아야 한다.
 - PIE: 11-17 PIE 3차에서 "디버그 라운드 OK".
 - 같이 쓰는 디버그 칸: `DebugForcedHazards`(동네), `DebugForcedVillaHazards`, `bDebugUnlockRoundGatedModules`(빌라). 모두 평소엔 비워 둔다.
-- 커밋: 라운드 난이도·택배함·게임 오버·위협 방해·빌라 방해·디버그 시작 라운드를 한 번에 `a2b4444`로 올렸다(11-16 07:37 KST).
+- 커밋: 라운드 난이도·택배함·게임 오버·위협 방해·빌라 방해·디버그 시작 라운드를 한 번에 `3e90c07`로 올렸다(11-16 07:37 KST).
 
 ### 6-4. 크기 비율 구간 (11-16)
 - R.E.P.O.의 "초반엔 작은 것, 후반엔 크고 무거운 것"을 따라 계약 구간마다 중형·대형 비율을 넣었다(표 10-1). 테스트: `DebugStartRound` 5 이상.
@@ -294,7 +294,7 @@ CLAUDE.md, 초기 조사 결과, 코드 기본값으로 다시 맞춘 11-03 무�
 - 1차 PIE. 진우: "잘 보이는데 이거 문에서 너무 떨어져 있는데 좀 조절 좀 해주고. 문에 붙이든지 문 위로 보내든지 …"
   호수판이 배달 존 중심(문 앞 70cm)에 떠 있었다 → `SetPlateSurfaceOffset`(복제)으로 `DoorZoneDistance − 문 두께 6 − 판 두께 2.6 − 0.3`만큼 당겨 문 패널 표면에 붙였다.
 - 오해 하나: 진우가 Claude의 앞 설명("번지판에 숫자만 있는 것: 네, 의도한 거예요 …")을 그대로 붙여 보내며 물었다. Claude는 또 "숫자만 넣은 건 의도"라고 답했다. 진우: "ㄴㄴ 그거 말고 빌라 내부 호수판처럼 그런거 없냐고 물어본거라고." 실제로는 번지판의 판 메시(`AddressPlateMesh`/`AddressPlateFrameMesh`)에 큐브를 안 넣어서 숫자만 떠 있던 **버그**였다 → 생성자 큐브 목록에 추가했다.
-- 진우: "좋다" → "그대로 올려줘 그냥" → 커밋 `cfd52a7`.
+- 진우: "좋다" → "그대로 올려줘 그냥" → 커밋 `ef78b3f`.
 
 ### 8-4. 그 뒤
 - 바뀌는 문패(11-10, 방해 문서)가 이 번지판 숫자를 바꾼다(`SetHousePlateNumber`).
@@ -453,7 +453,7 @@ CLAUDE.md, 초기 조사 결과, 코드 기본값으로 다시 맞춘 11-03 무�
   - 백업: `backup_difficulty\`, `backup_decoy\`, `backup_package_sizes_20261116\`
 - 에셋: `Content\DA\DA_Round_Test`, `Content\DA\DA_Package_Documents`, `Content\testBP\BP_Package_Documents`, `Content\Game\BP_DeliveryGameMode`(`DebugStartRound`)
 - 문서: `Docs\Claude\WORKLOG.md`(번지·호수 명패, 전체 루프 PIE 결과, 라운드 난이도 1단계, 택배함 진짜/가짜, 평점 실패 = 게임 오버, 디버그 시작 라운드, 택배 크기, PIE 피드백 1~3차, 남은 이슈), `TECH_NOTES.md` 10절, `PORTFOLIO.md`
-- 커밋(대화 기록 기준): `cc7ad74`(트럭 슬롯 출발), `be4aa9e`(동네 생성기 + Enter 복귀·입력 모드), `cfd52a7`(명패), `a2b4444`(난이도·택배함·게임 오버·디버그 라운드 등), `16957da`(11-18 자동 테스트, FText 수정이 여기에 들어간 것으로 보이지만 확인 못 함)
+- 커밋(대화 기록 기준): `bd45e48`(트럭 슬롯 출발), `e3c7c8c`(동네 생성기 + Enter 복귀·입력 모드), `ef78b3f`(명패), `3e90c07`(난이도·택배함·게임 오버·디버그 라운드 등), `9f363ae`(11-18 자동 테스트, FText 수정이 여기에 들어간 것으로 보이지만 확인 못 함)
 
 ---
 

@@ -32,7 +32,7 @@ WeirdPackage는 리슨 서버 기반 협동 게임인데, 개발자는 진우 �
   2. 검토 보고는 항목마다 위치, 증상, 확신도("plausible to likely", "confirmed" 등)를 달았다. Claude는 하나씩 코드로 다시 확인했다. 예를 들어 "들고 있는 상자는 괜찮다. 물리 on/off가 replicated movement로 간다. 하지만 선반에 붙은 상자는 그걸 못 받는다"를 확인한 뒤 6건을 모두 고쳤다(목록은 6장).
   3. 검토에서 **괜찮다**고 본 것도 점검표에 남겼다: 동네·빌라 생성(서버만 생성하고 클라는 복제 데이터로 빌드), 번지판·호수판, 미로 시드, 대문·택배함·인형 상태, 트래블 경로, PlayerController가 `GetPlayerController(0)`을 쓰지 않는 것.
 - **점검표 구성**: 창고 / 동네 도착 / 마당 방해 8종(클라 창 기준) / 라운드 끝·복귀, 맨 아래 결과 기록 표. 방해를 강제로 띄우는 `DebugForcedHazards`는 A(미로·폭우·대문·택배함)와 B(인형·경비견·감지등·문패) 두 번으로 나눴다(미로가 인형·경비견과 같은 집에 나오면 안 되기 때문). "트래블은 디스크의 맵을 읽으니 맵을 저장해야 한다"는 함정도 적었다.
-- **결과**: 빌드 성공. 진우: "대충 괜찮은 것 같은데?" → "커밋하고 푸시" → 커밋 `a3569d2`. 진우가 실제 2인 PIE를 어디까지 돌렸는지는 대화에 자세히 없다. `MULTI_TEST.md` 결과 기록 표는 비어 있고 WORKLOG 제목도 "2인 PIE 미확인"이다 **(미확인)**.
+- **결과**: 빌드 성공. 진우: "대충 괜찮은 것 같은데?" → "커밋하고 푸시" → 커밋 `7d0abfd`. 진우가 실제 2인 PIE를 어디까지 돌렸는지는 대화에 자세히 없다. `MULTI_TEST.md` 결과 기록 표는 비어 있고 WORKLOG 제목도 "2인 PIE 미확인"이다 **(미확인)**.
 
 ### 1-2. 11-17: 자동 테스트 직전의 상태
 
@@ -73,7 +73,7 @@ WeirdPackage는 리슨 서버 기반 협동 게임인데, 개발자는 진우 �
   - **운전/관성(drive, coast)**: 클라이언트가 실제 RPC로 타서 W 1.5초 → 3초 손 떼기(속도 샘플) → 브레이크 → 하차 → 8초 뒤 주차 확인.
 - **결과**: 동시 집기는 두 라운드 모두 정확히 한 명(먼저 요청한 쪽)만 들었고 클라이언트 화면도 같았다. W를 떼면 451 → 407cm/s(초당 약 15cm/s 감속, 관성 주행). 하차 후 정지, 주차 감쇠 적용, 속도 0.
 - 부수 발견: 7m/s로 내리면 빈 트럭이 창고 바닥 끝(x≈3800)을 넘어 떨어진 적이 있다(창고에 바깥 벽 없음).
-- 진우: "올려줘" → 커밋 `16957da` "2인 멀티 자동 테스트 추가, 테스트로 찾은 버그 수정". 이 커밋이 이 문서 기간의 **마지막 커밋**이다. 이후 작업은 모두 미커밋(HANDOFF 4장).
+- 진우: "올려줘" → 커밋 `9f363ae` "2인 멀티 자동 테스트 추가, 테스트로 찾은 버그 수정". 이 커밋이 이 문서 기간의 **마지막 커밋**이다. 이후 작업은 모두 미커밋(HANDOFF 4장).
 
 ### 1-5. 11-18 저녁 ~ 11-19: 캐릭터가 들어오면서 애니메이션 검증으로 확장 (CourierA1 1~7차)
 
@@ -244,7 +244,7 @@ WeirdPackage는 리슨 서버 기반 협동 게임인데, 개발자는 진우 �
 
 ## 6. 멀티플레이 대응 변경 목록
 
-### 6-1. 11-13 클라이언트 전용 문제 6건 (커밋 `a3569d2`)
+### 6-1. 11-13 클라이언트 전용 문제 6건 (커밋 `7d0abfd`)
 
 | # | 문제 | 원인 | 수정 |
 |---|---|---|---|
@@ -346,4 +346,4 @@ WeirdPackage는 리슨 서버 기반 협동 게임인데, 개발자는 진우 �
 - 에디터 검증: `E:\unreal\WeirdPackage\Content\Python\verify_villa_determinism.py`, `verify_villa_door_capacity.py`, `verify_villa_hazards.py`, `verify_neighborhood_roads.py`, `verify_neighborhood_lot_capacity.py` (참고: `verify_villa_generation.py`는 초기 스크립트로 기대값이 낡아 원래 실패, `verify_delivery_truck_*`는 트럭 BP 설정 검사)
 - 문서: `E:\unreal\WeirdPackage\Docs\Claude\MULTI_TEST.md`, `WORKLOG.md`("2인 멀티 자동 테스트", "멀티 점검 준비", CourierA1 1~15차), `HANDOFF.md` 3장, `TECH_NOTES.md` 4·11장, `PORTFOLIO.md` 7장, `MapAnalysis_적용후보.md`(1-7 결정론 검사, "클라 생성 완료 후 스폰")
 - 멀티 수정 코드(11-13): `Gameplay/DeliveryPackage.*`(`StoredInTruck` OnRep, `PackageDefinition` 복제), `Gameplay/Vehicles/DeliveryTruck.cpp`(탑승 캐릭터 관련성), `Gameplay/Neighborhood/YardHazard.*`(`GetPlayerView`, 넷 컬), `Core/WeirdPackageGameMode.cpp`(`RestartCurrentRound`)
-- 커밋: `a3569d2`(11-13 멀티 수정), `16957da`(11-18 자동 테스트 + 버그 수정). 이후는 미커밋.
+- 커밋: `7d0abfd`(11-13 멀티 수정), `9f363ae`(11-18 자동 테스트 + 버그 수정). 이후는 미커밋.

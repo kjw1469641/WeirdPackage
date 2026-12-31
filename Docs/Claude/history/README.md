@@ -45,7 +45,7 @@
 11. **브레이크 값**: Codex가 감속 0.04를 넣은 8분 뒤 같은 문제를 Claude가 원인(`bReverseAsBrake`)부터 다시 고쳐 0.15로 바꿨다. `CoastingBrakeInput` 이름은 Codex가 만들었다.
 12. **"Cowork 시절"이라는 표현**: Claude 문서들이 11-03 이전을 "Cowork 시절"로 적었지만 그 대부분은 Codex 기록에 있다. 다만 루트 본 스크립트와 백업 커밋은 Codex 기록에도 없어서, 제3의 세션(Cowork)도 있었던 것으로 보인다.
 13. **반영 안 된 Codex 시기 결정**: 이름 장난감 규칙 재설계 보류(10-28)가 CLAUDE.md에 없다. 유리 "안전 표면" 아이디어, 경비견 NavMesh 보류도 Claude 기록에 없다.
-14. **누가 했는지**: Space 핸드브레이크는 Codex가 구현했는데 Claude 커밋 `f283f03` 목록에 들어 있다. TruckCargoZone 삭제와 선반 18칸은 Claude가 11-03에 했다(진우가 Codex에 "별도 작업"이라고 알린 것). 들기의 PhysicsHandle → CarryAnchor 전환은 Codex가 08-03에 했고 진우가 08-04에 확인했다.
+14. **누가 했는지**: Space 핸드브레이크는 Codex가 구현했는데 Claude 커밋 `631bb7b` 목록에 들어 있다. TruckCargoZone 삭제와 선반 18칸은 Claude가 11-03에 했다(진우가 Codex에 "별도 작업"이라고 알린 것). 들기의 PhysicsHandle → CarryAnchor 전환은 Codex가 08-03에 했고 진우가 08-04에 확인했다.
 
 ## 기록이 없는 것
 
